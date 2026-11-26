@@ -19,8 +19,52 @@ pub const BASS_BOOST_MAX_DB: f32 = 12.0;
 /// The output gain's range, in decibels.
 pub const GAIN_RANGE_DB: (f32, f32) = (-12.0, 6.0);
 
-/// What the user set: on or off, the gain of each band, the bass boost and the output gain,
-/// all in decibels.
+/// How many filters the advanced (parametric) view can have.
+pub const MAX_FILTERS: usize = 10;
+
+/// The shape of one parametric filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilterKind {
+    #[default]
+    Peak,
+    LowShelf,
+    HighShelf,
+}
+
+/// One filter of the advanced view: shape, centre (or corner) frequency, gain and width.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParamFilter {
+    pub kind: FilterKind,
+    pub frequency: f32,
+    pub gain: f32,
+    pub q: f32,
+}
+
+impl Default for ParamFilter {
+    fn default() -> Self {
+        Self {
+            kind: FilterKind::Peak,
+            frequency: 1_000.0,
+            gain: 0.0,
+            q: 1.0,
+        }
+    }
+}
+
+impl ParamFilter {
+    fn biquad(&self, sample_rate: f32) -> Biquad {
+        let frequency = self.frequency.clamp(10.0, sample_rate * 0.49);
+        let q = self.q.clamp(0.1, 20.0);
+        match self.kind {
+            FilterKind::Peak => Biquad::peaking(frequency, self.gain, q, sample_rate),
+            FilterKind::LowShelf => Biquad::shelf(frequency, self.gain, q, sample_rate, false),
+            FilterKind::HighShelf => Biquad::shelf(frequency, self.gain, q, sample_rate, true),
+        }
+    }
+}
+
+/// What the user set: on or off, the simple view's bands or the advanced view's filters, the
+/// bass boost and the output gain, all in decibels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EqSettings {
     pub enabled: bool,
@@ -29,6 +73,10 @@ pub struct EqSettings {
     pub bass_boost: f32,
     /// Added after everything, on top of the automatic preamp.
     pub gain_db: f32,
+    /// Use the parametric filters instead of the ten bands.
+    pub advanced: bool,
+    pub filters: [ParamFilter; MAX_FILTERS],
+    pub filter_count: usize,
 }
 
 impl Default for EqSettings {
@@ -38,6 +86,9 @@ impl Default for EqSettings {
             gains: [0.0; 10],
             bass_boost: 0.0,
             gain_db: 0.0,
+            advanced: false,
+            filters: [ParamFilter::default(); MAX_FILTERS],
+            filter_count: 0,
         }
     }
 }
@@ -45,20 +96,30 @@ impl Default for EqSettings {
 impl EqSettings {
     /// True when the equalizer would change the sound.
     pub fn is_active(&self) -> bool {
-        self.enabled
-            && (self.gains.iter().any(|g| g.abs() > 0.01)
-                || self.bass_boost > 0.01
-                || self.gain_db.abs() > 0.01)
+        self.enabled && (!self.filters(48_000.0).is_empty() || self.gain_db.abs() > 0.01)
+    }
+
+    /// The advanced view's filters in use.
+    pub fn param_filters(&self) -> &[ParamFilter] {
+        &self.filters[..self.filter_count.min(MAX_FILTERS)]
     }
 
     /// The filters for a stream at `sample_rate`.
     fn filters(&self, sample_rate: f32) -> Vec<Biquad> {
-        let mut filters: Vec<Biquad> = EQ_BANDS
-            .iter()
-            .zip(self.gains)
-            .filter(|(band, gain)| gain.abs() > 0.01 && **band < sample_rate / 2.0)
-            .map(|(band, gain)| Biquad::peaking(*band, gain, EQ_Q, sample_rate))
-            .collect();
+        let mut filters: Vec<Biquad> = if self.advanced {
+            self.param_filters()
+                .iter()
+                .filter(|f| f.gain.abs() > 0.01 && f.frequency < sample_rate / 2.0)
+                .map(|f| f.biquad(sample_rate))
+                .collect()
+        } else {
+            EQ_BANDS
+                .iter()
+                .zip(self.gains)
+                .filter(|(band, gain)| gain.abs() > 0.01 && **band < sample_rate / 2.0)
+                .map(|(band, gain)| Biquad::peaking(*band, gain, EQ_Q, sample_rate))
+                .collect()
+        };
         if self.bass_boost > 0.01 {
             filters.push(Biquad::low_shelf(
                 BASS_BOOST_HZ,
@@ -135,6 +196,50 @@ impl Biquad {
         }
     }
 
+    /// A low or high shelf with quality `q` (RBJ cookbook; AutoEq's shelves use Q too).
+    pub fn shelf(frequency: f32, gain_db: f32, q: f32, sample_rate: f32, high: bool) -> Self {
+        let a = 10f64.powf(f64::from(gain_db) / 40.0);
+        let w0 = 2.0 * PI * f64::from(frequency) / f64::from(sample_rate);
+        let cos = w0.cos();
+        let alpha = w0.sin() / (2.0 * f64::from(q));
+        let sq = 2.0 * a.sqrt() * alpha;
+        let (b0, b1, b2, a0, a1, a2) = if high {
+            (
+                a * ((a + 1.0) + (a - 1.0) * cos + sq),
+                -2.0 * a * ((a - 1.0) + (a + 1.0) * cos),
+                a * ((a + 1.0) + (a - 1.0) * cos - sq),
+                (a + 1.0) - (a - 1.0) * cos + sq,
+                2.0 * ((a - 1.0) - (a + 1.0) * cos),
+                (a + 1.0) - (a - 1.0) * cos - sq,
+            )
+        } else {
+            (
+                a * ((a + 1.0) - (a - 1.0) * cos + sq),
+                2.0 * a * ((a - 1.0) - (a + 1.0) * cos),
+                a * ((a + 1.0) - (a - 1.0) * cos - sq),
+                (a + 1.0) + (a - 1.0) * cos + sq,
+                -2.0 * ((a - 1.0) + (a + 1.0) * cos),
+                (a + 1.0) + (a - 1.0) * cos - sq,
+            )
+        };
+        Self {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+        }
+    }
+
+    /// A filter that leaves the sound as it is.
+    pub const IDENTITY: Biquad = Biquad {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
+
     /// A low shelf with slope 1 (RBJ cookbook).
     pub fn low_shelf(frequency: f32, gain_db: f32, sample_rate: f32) -> Self {
         let a = 10f64.powf(f64::from(gain_db) / 40.0);
@@ -165,35 +270,73 @@ impl Biquad {
     }
 }
 
-/// The running state of the equalizer for one stream: a chain of filters per channel.
+/// Filter slots in the running equalizer: every band or filter, plus the bass boost.
+const SLOTS: usize = MAX_FILTERS + 1;
+/// How quickly a change is reached: about 30 ms to get most of the way there.
+const GLIDE: f64 = 0.0015;
+
+/// The running state of the equalizer for one stream: a fixed chain of filter slots per
+/// channel. A new setting is not applied at once: every slot glides from its current
+/// coefficients to the new ones over a few tens of milliseconds, and the filters keep their
+/// state, so moving a slider while the music plays never clicks or crackles.
 pub struct Equalizer {
     channels: usize,
-    filters: Vec<Biquad>,
-    /// Two state values per filter and channel.
+    current: [Biquad; SLOTS],
+    target: [Biquad; SLOTS],
+    /// Two state values per slot and channel.
     state: Vec<[f64; 2]>,
-    preamp: f32,
+    level: f64,
+    target_level: f64,
+    /// The chain does something (or is still gliding back to nothing).
     active: bool,
+    sample_rate: f32,
 }
 
 impl Equalizer {
     pub fn new(settings: &EqSettings, channels: usize, sample_rate: u32) -> Self {
-        let active = settings.is_active();
-        let filters = if active {
-            settings.filters(sample_rate as f32)
-        } else {
-            Vec::new()
-        };
-        Self {
+        let mut eq = Self {
             channels,
-            state: vec![[0.0; 2]; filters.len() * channels],
-            filters,
-            preamp: 10f32.powf(settings.level_db() / 20.0),
-            active,
+            current: [Biquad::IDENTITY; SLOTS],
+            target: [Biquad::IDENTITY; SLOTS],
+            state: vec![[0.0; 2]; SLOTS * channels],
+            level: 1.0,
+            target_level: 1.0,
+            active: false,
+            sample_rate: sample_rate as f32,
+        };
+        eq.retarget(settings);
+        eq.current = eq.target;
+        eq.level = eq.target_level;
+        eq.active = !(eq.target.iter().all(Biquad::is_identity) && (eq.level - 1.0).abs() < 1e-9);
+        eq
+    }
+
+    /// Takes a new setting, reached gradually.
+    pub fn retarget(&mut self, settings: &EqSettings) {
+        let mut target = [Biquad::IDENTITY; SLOTS];
+        let mut level = 1.0;
+        if settings.is_active() {
+            for (slot, filter) in target.iter_mut().zip(settings.filters(self.sample_rate)) {
+                *slot = filter;
+            }
+            level = 10f64.powf(f64::from(settings.level_db()) / 20.0);
         }
+        self.target = target;
+        self.target_level = level;
+        self.active = true;
     }
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    fn settled(&self) -> bool {
+        (self.level - self.target_level).abs() < 1e-6
+            && self
+                .current
+                .iter()
+                .zip(&self.target)
+                .all(|(c, t)| c.close_to(t))
     }
 
     /// Processes one interleaved frame in place.
@@ -201,9 +344,17 @@ impl Equalizer {
         if !self.active {
             return;
         }
+        // Glide towards the target.
+        for (c, t) in self.current.iter_mut().zip(&self.target) {
+            c.approach(t, GLIDE);
+        }
+        self.level += (self.target_level - self.level) * GLIDE;
         for (channel, sample) in frame.iter_mut().enumerate().take(self.channels) {
-            let mut x = f64::from(*sample * self.preamp);
-            for (k, f) in self.filters.iter().enumerate() {
+            let mut x = f64::from(*sample) * self.level;
+            for (k, f) in self.current.iter().enumerate() {
+                if f.is_identity() {
+                    continue;
+                }
                 let s = &mut self.state[k * self.channels + channel];
                 let y = f.b0 * x + s[0];
                 s[0] = f.b1 * x - f.a1 * y + s[1];
@@ -212,6 +363,42 @@ impl Equalizer {
             }
             *sample = x as f32;
         }
+        // Nothing left to do: stop spending time on it.
+        if self.settled()
+            && (self.level - 1.0).abs() < 1e-9
+            && self.target.iter().all(Biquad::is_identity)
+        {
+            self.current = self.target;
+            self.level = 1.0;
+            self.active = false;
+            self.state.iter_mut().for_each(|s| *s = [0.0; 2]);
+        }
+    }
+}
+
+impl Biquad {
+    fn is_identity(&self) -> bool {
+        self.close_to(&Biquad::IDENTITY)
+    }
+
+    fn close_to(&self, other: &Biquad) -> bool {
+        (self.b0 - other.b0).abs() < 1e-7
+            && (self.b1 - other.b1).abs() < 1e-7
+            && (self.b2 - other.b2).abs() < 1e-7
+            && (self.a1 - other.a1).abs() < 1e-7
+            && (self.a2 - other.a2).abs() < 1e-7
+    }
+
+    fn approach(&mut self, target: &Biquad, step: f64) {
+        if self.close_to(target) {
+            *self = *target;
+            return;
+        }
+        self.b0 += (target.b0 - self.b0) * step;
+        self.b1 += (target.b1 - self.b1) * step;
+        self.b2 += (target.b2 - self.b2) * step;
+        self.a1 += (target.a1 - self.a1) * step;
+        self.a2 += (target.a2 - self.a2) * step;
     }
 }
 
@@ -428,6 +615,58 @@ mod tests {
             (level - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.03,
             "{level}"
         );
+    }
+
+    #[test]
+    fn changes_glide_without_jumps() {
+        let mut settings = EqSettings {
+            enabled: true,
+            ..EqSettings::default()
+        };
+        settings.gains[3] = 9.0;
+        let mut eq = Equalizer::new(&EqSettings::default(), 1, 48_000);
+        let tone = sine(48_000, 250.0, 9_600);
+        let mut out = Vec::new();
+        for (i, sample) in tone.iter().enumerate() {
+            if i == 2_400 {
+                eq.retarget(&settings);
+            }
+            let mut frame = [*sample];
+            eq.process_frame(&mut frame);
+            out.push(frame[0]);
+        }
+        // No sample-to-sample jump bigger than the tone itself makes.
+        let max_step = out
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        let tone_step = 2.0 * std::f32::consts::PI * 250.0 / 48_000.0;
+        assert!(max_step < tone_step * 1.6, "{max_step}");
+    }
+
+    #[test]
+    fn parametric_filters_shape_the_curve() {
+        let mut settings = EqSettings {
+            enabled: true,
+            advanced: true,
+            filter_count: 2,
+            ..EqSettings::default()
+        };
+        settings.filters[0] = ParamFilter {
+            kind: FilterKind::LowShelf,
+            frequency: 105.0,
+            gain: 6.0,
+            q: 0.7,
+        };
+        settings.filters[1] = ParamFilter {
+            kind: FilterKind::HighShelf,
+            frequency: 8_000.0,
+            gain: -4.0,
+            q: 0.7,
+        };
+        assert!((settings.curve_db(30.0, 48_000.0) - 6.0).abs() < 0.6);
+        assert!((settings.curve_db(18_000.0, 48_000.0) + 4.0).abs() < 0.6);
+        assert!(settings.curve_db(1_000.0, 48_000.0).abs() < 0.5);
     }
 
     #[test]

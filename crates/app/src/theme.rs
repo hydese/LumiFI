@@ -1,5 +1,6 @@
-//! LumiFi colours, taken from the approved design: black and the red-orange #F0613D, with a
-//! light variant. The user picks system, light or dark in Settings › Aspetto.
+//! LumiFi colours: LumiPDF's palette (the Lumi family's reference, see docs/FAMIGLIA-LUMI.md)
+//! with LumiFi's own red-orange accent #F0613D. The user picks system, light or dark in
+//! Settings › Aspetto.
 
 use gpui::{App, Rgba, Window, WindowAppearance, rgb, rgba};
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,8 @@ pub struct Theme {
     pub sidebar: Rgba,
     /// Cards, the mini player strip.
     pub surface: Rgba,
+    /// Menus and popups, a step above the surface.
+    pub raised: Rgba,
     /// The panel over the cover in the square mini player.
     pub scrim: Rgba,
     pub hairline: Rgba,
@@ -75,26 +78,28 @@ impl Theme {
         }
     }
 
+    /// LumiPDF's dark palette (the family's reference), with LumiFi's accent.
     pub fn dark() -> Self {
         Self {
             dark: true,
-            ground: rgb(0x0d0d0e),
-            bar: rgb(0x131314),
-            sidebar: rgb(0x101011),
-            surface: rgb(0x18181a),
-            scrim: rgba(0x0a0a0bc2),
+            ground: rgb(0x161618),
+            bar: rgb(0x1c1c1f),
+            sidebar: rgb(0x19191b),
+            surface: rgb(0x1f1f22),
+            raised: rgb(0x26262a),
+            scrim: rgba(0x08080abf),
             hairline: rgba(0xffffff14),
-            hairline_strong: rgba(0xffffff29),
-            field: rgba(0xffffff0f),
-            text: rgb(0xf3f2f0),
-            muted: rgb(0xa3a3a7),
-            faint: rgb(0x8b8b90),
-            track: rgba(0xffffff29),
+            hairline_strong: rgba(0xffffff26),
+            field: rgba(0xffffff12),
+            text: rgb(0xececea),
+            muted: rgb(0x97979a),
+            faint: rgb(0x75757a),
+            track: rgba(0xffffff1a),
             accent: rgb(ACCENT),
             on_accent: rgb(ON_ACCENT),
             accent_text: rgb(0xff9b80),
-            accent_soft: rgba(0xf0613d29),
-            hover: rgba(0xffffff0d),
+            accent_soft: rgba(0xf0613d38),
+            hover: rgba(0xffffff12),
             pressed: rgba(0xffffff1c),
             segment: rgba(0xffffff0f),
             segment_on: rgba(0xffffff1f),
@@ -102,30 +107,32 @@ impl Theme {
         }
     }
 
+    /// LumiPDF's light palette, with LumiFi's accent.
     pub fn light() -> Self {
         Self {
             dark: false,
-            ground: rgb(0xf7f6f4),
-            bar: rgb(0xfaf9f7),
-            sidebar: rgb(0xf0efec),
+            ground: rgb(0xf6f6f4),
+            bar: rgb(0xfafaf8),
+            sidebar: rgb(0xf1f1ef),
             surface: rgb(0xffffff),
-            scrim: rgba(0xfaf9f7d6),
+            raised: rgb(0xffffff),
+            scrim: rgba(0xfafaf8d9),
             hairline: rgba(0x00000014),
-            hairline_strong: rgba(0x0000002e),
+            hairline_strong: rgba(0x00000026),
             field: rgba(0x0000000d),
-            text: rgb(0x1c1c1e),
+            text: rgb(0x1d1d1f),
             muted: rgb(0x6e6e73),
-            faint: rgb(0x6e6e73),
-            track: rgba(0x0000001f),
+            faint: rgb(0x8e8e93),
+            track: rgba(0x00000014),
             accent: rgb(ACCENT),
             on_accent: rgb(ON_ACCENT),
             accent_text: rgb(0xc2401f),
             accent_soft: rgba(0xf0613d1c),
-            hover: rgba(0x0000000a),
+            hover: rgba(0x0000000d),
             pressed: rgba(0x00000014),
             segment: rgba(0x0000000d),
             segment_on: rgb(0xffffff),
-            switch_off: rgba(0x00000029),
+            switch_off: rgba(0x00000024),
         }
     }
 }

@@ -13,9 +13,7 @@ use lumifi_engine::format_time;
 use super::parts::{
     TrackRow, cover, label, play_dot, row_actions, table_header, thousands, track_row,
 };
-use super::{
-    CONTENT_PAD, LibraryWindow, Page, QUEUE_WIDTH, SIDEBAR_COMPACT, SIDEBAR_WIDTH, SearchMore,
-};
+use super::{CONTENT_PAD, LibraryWindow, Page, SIDEBAR_COMPACT, SIDEBAR_WIDTH, SearchMore};
 use crate::library::LibraryData;
 use crate::lyrics::{Lyrics, LyricsState, current_line};
 use crate::playlists::FAVORITES;
@@ -126,7 +124,11 @@ impl LibraryWindow {
         } else {
             SIDEBAR_WIDTH
         };
-        let queue = if self.queue_open { QUEUE_WIDTH } else { 0.0 };
+        let queue = if self.queue_open {
+            self.queue_width_now
+        } else {
+            0.0
+        };
         f32::from(window.viewport_size().width) - sidebar - queue - 2.0 * CONTENT_PAD
     }
 
@@ -795,6 +797,38 @@ impl LibraryWindow {
             .into_any_element()
     }
 
+    /// The automatic playlist of one of the library's folders: every track in it, in folder
+    /// order.
+    pub(super) fn folder_list(
+        &self,
+        folder: &std::path::Path,
+        cx: &gpui::App,
+    ) -> crate::playlists::Playlist {
+        let data = self.library.read(cx).data();
+        let mut tracks: Vec<PathBuf> = data
+            .tracks
+            .iter()
+            .filter(|t| t.path.starts_with(folder))
+            .map(|t| t.path.clone())
+            .collect();
+        tracks.sort();
+        crate::playlists::Playlist {
+            name: folder_name(folder),
+            tracks,
+        }
+    }
+
+    pub(super) fn render_folder(
+        &self,
+        folder: &std::path::Path,
+        theme: &Theme,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let list = self.folder_list(folder, cx);
+        self.render_list(list, true, theme, compact, cx)
+    }
+
     pub(super) fn render_playlist(
         &self,
         name: &str,
@@ -805,7 +839,21 @@ impl LibraryWindow {
         let Some(list) = self.playlists.read(cx).get(name).cloned() else {
             return div().into_any_element();
         };
-        let favorites = list.is_favorites();
+        self.render_list(list, false, theme, compact, cx)
+    }
+
+    /// A playlist page. `automatic`: a folder's playlist, which follows the folder and cannot
+    /// be renamed or edited.
+    fn render_list(
+        &self,
+        list: crate::playlists::Playlist,
+        automatic: bool,
+        theme: &Theme,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = list.name.as_str();
+        let favorites = list.is_favorites() && !automatic;
         let count = list.tracks.len();
         let paths = list.tracks.clone();
         let list_name = list.name.clone();
@@ -820,7 +868,7 @@ impl LibraryWindow {
             None,
             true,
             true,
-            Some(list_name.clone()),
+            (!automatic).then(|| list_name.clone()),
             compact,
             theme,
             cx,
@@ -853,7 +901,13 @@ impl LibraryWindow {
                             .items_center()
                             .justify_center()
                             .child(icon(
-                                if favorites { "heart-filled" } else { "playlist" },
+                                if favorites {
+                                    "heart-filled"
+                                } else if automatic {
+                                    "folder"
+                                } else {
+                                    "playlist"
+                                },
                                 56.,
                                 if favorites { theme.on_accent } else { theme.faint },
                             )),
@@ -870,7 +924,7 @@ impl LibraryWindow {
                                     .text_size(px(11.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.muted)
-                                    .child("PLAYLIST"),
+                                    .child(if automatic { "CARTELLA" } else { "PLAYLIST" }),
                             )
                             .map(|d| match renaming {
                                 Some(input) => d.child(
@@ -894,11 +948,11 @@ impl LibraryWindow {
                                         .text_size(px(30.))
                                         .font_weight(FontWeight::BOLD)
                                         .truncate()
-                                        .when(!favorites, |d| d.cursor_pointer())
+                                        .when(!favorites && !automatic, |d| d.cursor_pointer())
                                         .child(list.name.clone())
                                         .on_click(cx.listener(
                                             move |this, event: &ClickEvent, window, cx| {
-                                                if !favorites && event.click_count() >= 2 {
+                                                if !favorites && !automatic && event.click_count() >= 2 {
                                                     this.start_rename(list_name.clone(), window, cx)
                                                 }
                                             },
@@ -954,7 +1008,9 @@ impl LibraryWindow {
                                 .px(px(10.))
                                 .py(px(20.))
                                 .text_color(theme.muted)
-                                .child(if name == FAVORITES {
+                                .child(if automatic {
+                                    "In questa cartella non c'è ancora musica."
+                                } else if name == FAVORITES {
                                     "Tocca il cuore accanto a un brano, o tasto destro › Aggiungi ai Preferiti."
                                 } else {
                                     "Tasto destro su un brano o un album › Aggiungi a questa playlist."
@@ -1372,7 +1428,8 @@ impl LibraryWindow {
             .flex()
             .items_center()
             .gap(px(48.))
-            .px(px(56.))
+            .pl(px(56.))
+            .pr(px(32.))
             .py(px(28.))
             .child(
                 div()
@@ -1391,7 +1448,8 @@ impl LibraryWindow {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .max_w(px(620.))
+                    // The lyrics take the room up to the right edge (they used to stop at 620).
+                    .max_w(px(980.))
                     .flex()
                     .flex_col()
                     .gap(px(22.))
@@ -1474,4 +1532,13 @@ fn artist_row(
                 }),
         )
         .into_any_element()
+}
+
+/// A folder's name as shown in the sidebar: its last part ("Musica"), or the whole path for a
+/// drive's root.
+pub(super) fn folder_name(folder: &std::path::Path) -> String {
+    folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| folder.display().to_string())
 }

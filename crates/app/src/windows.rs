@@ -22,6 +22,8 @@ struct Windows {
     /// Maximized or not, with the size it goes back to.
     library_bounds: Option<WindowBounds>,
     equalizer: Option<WindowHandle<crate::eq_panel::EqWindow>>,
+    /// The queue docked to the strip.
+    strip_queue: Option<WindowHandle<crate::strip_queue::StripQueue>>,
 }
 
 impl Global for Windows {}
@@ -158,6 +160,7 @@ pub fn toggle_library(cx: &mut App) {
         return;
     }
     let mini = windows(cx).mini.take();
+    sync_strip_queue(None, 1.0, false, cx);
     if let Some(handle) = mini
         && let Ok(origin) = handle.update(cx, |_, window, _| window.bounds().origin)
     {
@@ -180,6 +183,73 @@ pub fn remember_maximized(bounds: &WindowBounds, cx: &mut App) {
     }
 }
 
+/// Where the strip's queue goes for a strip at `strip`: under it, or above it when the strip
+/// is docked at the bottom of the screen.
+fn strip_queue_bounds(strip: Bounds<Pixels>, scale: f32, above: bool) -> Bounds<Pixels> {
+    use crate::strip_queue::{GAP, HEIGHT};
+    let size = size(strip.size.width, px((HEIGHT * scale).round()));
+    let gap = px((GAP * scale).round());
+    let y = if above {
+        strip.origin.y - size.height - gap
+    } else {
+        strip.origin.y + strip.size.height + gap
+    };
+    Bounds::new(point(strip.origin.x, y), size)
+}
+
+/// Shows, moves or hides the queue docked to the strip. `strip` is the strip's place, or None
+/// when the strip is gone or the queue is switched off.
+pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, cx: &mut App) {
+    let existing = windows(cx).strip_queue;
+    let open = existing.filter(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
+    match (strip, open) {
+        (None, Some(handle)) => {
+            windows(cx).strip_queue = None;
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        (None, None) => windows(cx).strip_queue = None,
+        (Some(strip), Some(handle)) => {
+            let bounds = strip_queue_bounds(strip, scale, above);
+            let _ = handle.update(cx, |_, window, _| {
+                if (f32::from(window.bounds().size.height) - f32::from(bounds.size.height)).abs()
+                    > 1.0
+                    || (f32::from(window.bounds().size.width) - f32::from(bounds.size.width)).abs()
+                        > 1.0
+                {
+                    window.resize(bounds.size);
+                }
+                crate::platform::move_to(window, bounds.origin);
+            });
+        }
+        (Some(strip), None) => {
+            let bounds = strip_queue_bounds(strip, scale, above);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: None,
+                kind: WindowKind::PopUp,
+                focus: false,
+                show: true,
+                is_resizable: false,
+                is_minimizable: false,
+                window_background: if cfg!(target_os = "macos") {
+                    WindowBackgroundAppearance::Transparent
+                } else {
+                    WindowBackgroundAppearance::Opaque
+                },
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                app_id: Some("lumifi".into()),
+                ..Default::default()
+            };
+            match cx.open_window(options, |window, cx| {
+                cx.new(|cx| crate::strip_queue::StripQueue::new(window, cx))
+            }) {
+                Ok(handle) => windows(cx).strip_queue = Some(handle),
+                Err(error) => log::error!("cannot open the strip's queue: {error}"),
+            }
+        }
+    }
+}
+
 /// Opens the equalizer in its own window, or brings it forward.
 pub fn open_equalizer(cx: &mut App) {
     if let Some(handle) = windows(cx).equalizer
@@ -189,14 +259,38 @@ pub fn open_equalizer(cx: &mut App) {
     {
         return;
     }
+    open_equalizer_window(cx);
+}
+
+/// The EQ button of the player bar: opens the equalizer, or closes it if it is open.
+pub fn toggle_equalizer(cx: &mut App) {
+    if let Some(handle) = windows(cx).equalizer.take()
+        && handle
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+    {
+        return;
+    }
+    open_equalizer_window(cx);
+}
+
+/// The equalizer window is open.
+pub fn equalizer_is_open(cx: &App) -> bool {
+    cx.try_global::<Windows>()
+        .and_then(|w| w.equalizer)
+        .is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()))
+}
+
+fn open_equalizer_window(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(800.), px(720.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("Equalizzatore · LumiFi".into()),
-            appears_transparent: false,
-            traffic_light_position: None,
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.), px(13.))),
         }),
+        window_decorations: Some(gpui::WindowDecorations::Client),
         kind: WindowKind::Normal,
         is_resizable: true,
         is_minimizable: true,

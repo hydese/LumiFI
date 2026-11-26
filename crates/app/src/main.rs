@@ -15,11 +15,14 @@ mod platform;
 mod playback;
 mod playlists;
 mod queue;
+mod queue_drag;
 mod settings;
 mod settings_page;
+mod strip_queue;
 mod text_input;
 mod theme;
 mod updates;
+mod whatsnew;
 mod widgets;
 mod windows;
 
@@ -72,7 +75,7 @@ fn main() {
         let resume = settings.resume;
         let volume = settings.volume;
         let folders = settings.folders.clone();
-        let beta = settings.beta;
+        let (beta, check_updates) = (settings.beta, settings.check_updates);
         let settings_model = SettingsModel::install(settings, cx);
         let playback = Playback::install(volume, cx);
         // The equalizer and ReplayGain follow the settings while the music plays.
@@ -84,8 +87,7 @@ fn main() {
         Library::install(folders, cx);
         playlists::Playlists::install(cx);
         lyrics::LyricsModel::install(cx);
-        // Always look for a new version; the settings only decide whether to ask first.
-        updates::Updates::install(true, beta, cx);
+        updates::Updates::install(check_updates, beta, cx);
 
         actions::bind_keys(cx);
         text_input::bind_keys(cx);

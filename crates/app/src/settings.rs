@@ -70,7 +70,7 @@ impl GainMode {
 }
 
 /// The equalizer for one output device.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct EqProfile {
     pub enabled: bool,
@@ -80,17 +80,135 @@ pub struct EqProfile {
     /// The boost used when bass boost is switched on again.
     pub bass_amount: f32,
     pub gain_db: f32,
+    /// The advanced (parametric) view is in use.
+    pub advanced: bool,
+    pub filters: Vec<FilterSetting>,
+    /// Where the advanced filters came from (an AutoEq profile's name), if anywhere.
+    pub filters_name: String,
+}
+
+/// One parametric filter, as saved.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FilterSetting {
+    pub kind: FilterType,
+    pub frequency: f32,
+    pub gain: f32,
+    pub q: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FilterType {
+    #[default]
+    Peak,
+    LowShelf,
+    HighShelf,
+}
+
+impl FilterType {
+    pub fn label(self) -> &'static str {
+        match self {
+            FilterType::Peak => "Peak",
+            FilterType::LowShelf => "Low shelf",
+            FilterType::HighShelf => "High shelf",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            FilterType::Peak => FilterType::LowShelf,
+            FilterType::LowShelf => FilterType::HighShelf,
+            FilterType::HighShelf => FilterType::Peak,
+        }
+    }
 }
 
 impl EqProfile {
-    pub fn engine(self) -> lumifi_engine::dsp::EqSettings {
+    pub fn engine(&self) -> lumifi_engine::dsp::EqSettings {
+        use lumifi_engine::dsp::{FilterKind, MAX_FILTERS, ParamFilter};
+        let mut filters = [ParamFilter::default(); MAX_FILTERS];
+        for (slot, f) in filters.iter_mut().zip(&self.filters) {
+            *slot = ParamFilter {
+                kind: match f.kind {
+                    FilterType::Peak => FilterKind::Peak,
+                    FilterType::LowShelf => FilterKind::LowShelf,
+                    FilterType::HighShelf => FilterKind::HighShelf,
+                },
+                frequency: f.frequency,
+                gain: f.gain,
+                q: f.q,
+            };
+        }
         lumifi_engine::dsp::EqSettings {
             enabled: self.enabled,
             gains: self.gains,
             bass_boost: self.bass_boost,
             gain_db: self.gain_db,
+            advanced: self.advanced,
+            filters,
+            filter_count: self.filters.len().min(MAX_FILTERS),
         }
     }
+}
+
+/// Reads an AutoEq "ParametricEQ.txt": `Filter 1: ON PK Fc 105 Hz Gain 4.5 dB Q 0.70`. The
+/// preamp line is ignored (LumiFi works out its own); filters that are off are skipped.
+pub fn parse_autoeq(text: &str) -> Vec<FilterSetting> {
+    let mut filters = Vec::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words
+            .first()
+            .is_none_or(|w| !w.eq_ignore_ascii_case("filter"))
+        {
+            continue;
+        }
+        if !words.iter().any(|w| w.eq_ignore_ascii_case("on")) {
+            continue;
+        }
+        let after = |key: &str| {
+            words
+                .iter()
+                .position(|w| w.eq_ignore_ascii_case(key))
+                .and_then(|i| words.get(i + 1))
+                .and_then(|v| v.replace(',', ".").parse::<f32>().ok())
+        };
+        let kind = if words.iter().any(|w| {
+            matches!(
+                w.to_ascii_uppercase().as_str(),
+                "LSC" | "LS" | "LSQ" | "LSF"
+            )
+        }) {
+            FilterType::LowShelf
+        } else if words.iter().any(|w| {
+            matches!(
+                w.to_ascii_uppercase().as_str(),
+                "HSC" | "HS" | "HSQ" | "HSF"
+            )
+        }) {
+            FilterType::HighShelf
+        } else if words
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case("PK") || w.eq_ignore_ascii_case("PEQ"))
+        {
+            FilterType::Peak
+        } else {
+            continue;
+        };
+        let (Some(frequency), Some(gain)) = (after("fc"), after("gain")) else {
+            continue;
+        };
+        let q = after("q").unwrap_or(if kind == FilterType::Peak { 1.0 } else { 0.707 });
+        filters.push(FilterSetting {
+            kind,
+            frequency,
+            gain,
+            q,
+        });
+        if filters.len() == lumifi_engine::dsp::MAX_FILTERS {
+            break;
+        }
+    }
+    filters
 }
 
 /// A preset the user saved.
@@ -166,6 +284,16 @@ pub struct Settings {
     pub eq_presets: Vec<EqPreset>,
     /// The library window was maximized when it closed.
     pub library_maximized: bool,
+    /// Look for a new version at launch (on by default; it can be turned off, as in LumiPDF).
+    pub check_updates: bool,
+    /// The version whose "Novità" were last shown.
+    pub seen_version: String,
+    /// Width of the queue panel in the library.
+    pub queue_width: f32,
+    /// The queue under the strip mini player is open.
+    pub strip_queue: bool,
+    /// Play through the device alone (WASAPI exclusive mode).
+    pub exclusive: bool,
 }
 
 impl Default for Settings {
@@ -189,6 +317,11 @@ impl Default for Settings {
             eq: BTreeMap::new(),
             eq_presets: Vec::new(),
             library_maximized: false,
+            check_updates: true,
+            seen_version: String::new(),
+            queue_width: 320.0,
+            strip_queue: false,
+            exclusive: false,
         }
     }
 }
@@ -230,7 +363,7 @@ impl Settings {
     pub fn eq_profile(&self) -> EqProfile {
         self.eq
             .get(self.output_device.as_deref().unwrap_or(""))
-            .copied()
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -329,6 +462,17 @@ mod tests {
         let json = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
         assert_eq!(settings.eq_profile().gains[2], 3.0);
+    }
+
+    #[test]
+    fn reads_autoeq_profiles() {
+        let text = "Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 4.5 dB Q 0.70\nFilter 2: ON PK Fc 230 Hz Gain -2.0 dB Q 1.20\nFilter 3: OFF PK Fc 900 Hz Gain 1 dB Q 1\nFilter 4: ON HSC Fc 10000 Hz Gain 2,5 dB Q 0.7\n";
+        let filters = parse_autoeq(text);
+        assert_eq!(filters.len(), 3);
+        assert_eq!(filters[0].kind, FilterType::LowShelf);
+        assert_eq!(filters[1].gain, -2.0);
+        assert_eq!(filters[2].kind, FilterType::HighShelf);
+        assert_eq!(filters[2].gain, 2.5);
     }
 
     #[test]

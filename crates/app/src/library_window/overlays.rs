@@ -25,6 +25,9 @@ impl LibraryWindow {
         if let Some(menu) = self.render_menu(theme, cx) {
             layers.push(menu);
         }
+        if let Some(release) = self.whats_new.clone() {
+            layers.push(self.render_whats_new(release, theme, cx));
+        }
         if self.updates.read(cx).dialog_open {
             layers.push(self.render_update_dialog(theme, cx));
         }
@@ -106,7 +109,7 @@ impl LibraryWindow {
                                 .max_w(px(320.))
                                 .p(px(4.))
                                 .rounded(px(10.))
-                                .bg(theme.surface)
+                                .bg(theme.raised)
                                 .border_1()
                                 .border_color(theme.hairline_strong)
                                 .shadow_lg()
@@ -134,7 +137,7 @@ impl LibraryWindow {
                     .pt(px(26.))
                     .pb(px(22.))
                     .rounded(px(16.))
-                    .bg(theme.surface)
+                    .bg(theme.raised)
                     .border_1()
                     .border_color(theme.hairline_strong)
                     .shadow_lg()
@@ -232,6 +235,136 @@ impl LibraryWindow {
                                         this.updates.update(cx, |u, cx| u.set_dialog(false, cx))
                                     })),
                             ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// "Novità": the notes of this version, as LumiPDF shows them after an update.
+    fn render_whats_new(
+        &self,
+        release: crate::whatsnew::Release,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tag_colors = |tag: &str| match tag {
+            "new" => (theme.accent_soft, theme.accent_text),
+            "better" => (
+                gpui::rgba(if theme.dark { 0x16a4e238 } else { 0x16a4e21c }),
+                gpui::rgb(if theme.dark { 0x5abdf2 } else { 0x007eb0 }),
+            ),
+            _ => (
+                gpui::rgba(if theme.dark { 0x1cb65738 } else { 0x1cb6571c }),
+                gpui::rgb(if theme.dark { 0x76c788 } else { 0x00893d }),
+            ),
+        };
+        modal_backdrop(theme)
+            .child(
+                div()
+                    .id("whats-new")
+                    .occlude()
+                    .w(px(520.))
+                    .max_h(px(620.))
+                    .rounded(px(16.))
+                    .bg(theme.raised)
+                    .border_1()
+                    .border_color(theme.hairline_strong)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .px(px(28.))
+                            .pt(px(26.))
+                            .pb(px(14.))
+                            .flex()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(logo(44., theme))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .font_family(crate::theme::title_font())
+                                            .text_size(px(20.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(format!("Novità di {}", release.title)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .text_color(theme.muted)
+                                            .child(format!("Versione {}", release.version)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("whats-new-items")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px(px(28.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(14.))
+                            .children(release.items.iter().map(|item| {
+                                let (bg, fg) = tag_colors(&item.tag);
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .px(px(7.))
+                                                    .py(px(1.))
+                                                    .rounded(px(6.))
+                                                    .bg(bg)
+                                                    .text_color(fg)
+                                                    .text_size(px(11.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(crate::whatsnew::tag_label(&item.tag)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(item.title.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(theme.muted)
+                                            .line_height(px(19.))
+                                            .child(item.text.clone()),
+                                    )
+                            })),
+                    )
+                    .child(
+                        div()
+                            .px(px(28.))
+                            .pt(px(16.))
+                            .pb(px(22.))
+                            .flex()
+                            .justify_end()
+                            .child(button("whats-new-ok", "Continua", true, theme).on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.whats_new = None;
+                                    this.settings.update(cx, |s, cx| {
+                                        s.update(cx, |v| {
+                                            v.seen_version = env!("CARGO_PKG_VERSION").to_owned()
+                                        })
+                                    });
+                                    cx.notify();
+                                }),
+                            )),
                     ),
             )
             .into_any_element()
@@ -571,7 +704,7 @@ impl LibraryWindow {
                     .pt(px(28.))
                     .pb(px(24.))
                     .rounded(px(16.))
-                    .bg(theme.surface)
+                    .bg(theme.raised)
                     .border_1()
                     .border_color(theme.hairline)
                     .shadow_lg()

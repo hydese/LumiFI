@@ -395,6 +395,7 @@ impl SettingsPage {
         let start = value.start_with;
         let resume = value.resume;
         let beta = value.beta;
+        let check_updates = value.check_updates;
         let update_state = updates(cx).read(cx).state.clone();
         let update_status: SharedString = match &update_state {
             UpdateState::Idle => "Non ancora controllato".into(),
@@ -479,6 +480,15 @@ impl SettingsPage {
                         .child(update_button)
                         .into_any_element(),
                     row(
+                        "Cerca aggiornamenti all'avvio",
+                        Some("LumiFi controlla su GitHub se c'è una versione nuova. È l'unica volta che va in rete da solo."),
+                        switch(check_updates, theme).id("check-updates").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| this.change(cx, |v| v.check_updates = !v.check_updates),
+                        )),
+                        theme,
+                    )
+                    .into_any_element(),
+                    row(
                         "Versioni beta",
                         Some("Ricevi le novità prima degli altri. Possono avere qualche difetto; torni alla versione stabile quando vuoi."),
                         switch(beta, theme).id("beta").on_click(cx.listener(
@@ -504,7 +514,7 @@ impl SettingsPage {
                                     div()
                                         .text_size(px(12.))
                                         .text_color(theme.muted)
-                                        .child("LumiFi controlla a ogni avvio se c'è una versione nuova."),
+                                        .child("Quando c'è una versione nuova."),
                                 ),
                         )
                         .child(
@@ -701,8 +711,14 @@ impl SettingsPage {
                     .into_any_element(),
                     row(
                         "Modalità esclusiva",
-                        Some("Mentre LumiFi suona, le altre app non usano l'uscita. Utile con un DAC."),
-                        badge("In arrivo", theme),
+                        Some("Mentre LumiFi suona, le altre app non usano l'uscita. Utile con un DAC. La libreria audio di LumiFi non la permette ancora: arriva appena la aggiunge."),
+                        // Off and not yet switchable: cpal has no exclusive mode yet.
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(badge("In arrivo", theme))
+                            .child(div().opacity(0.4).child(switch(false, theme).id("exclusive"))),
                         theme,
                     )
                     .into_any_element(),
@@ -1185,7 +1201,7 @@ fn about(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                         .child("Fatto da")
                         .child(link("author", "hydese", AUTHOR))
                         .child("·")
-                        .child(link("handle", "@hydesee", AUTHOR)),
+                        .child(link("handle", "@hydesee", "https://x.com/hydesee")),
                 )
                 .child(
                     div()
@@ -1198,7 +1214,9 @@ fn about(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                 .child(
                     outline_button("whats-new", "Mostra le novità di questa versione", theme)
                         .mt(px(6.))
-                        .on_click(|_, _, cx| cx.open_url(RELEASES)),
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(crate::whatsnew::ShowWhatsNew), cx)
+                        }),
                 ),
         )
         .child(

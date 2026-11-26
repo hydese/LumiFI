@@ -28,6 +28,7 @@ static ICONS: &[(&str, &[u8])] = icons![
     "expand",
     "external",
     "folder",
+    "grip",
     "grid",
     "heart",
     "heart-filled",

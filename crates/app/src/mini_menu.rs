@@ -197,7 +197,7 @@ impl Render for MiniMenu {
             .track_focus(&self.focus)
             .size_full()
             .p(px(6.))
-            .bg(theme.surface)
+            .bg(theme.raised)
             .border_1()
             .border_color(theme.hairline_strong)
             .text_color(theme.text)

@@ -23,7 +23,7 @@ use crate::theme::Theme;
 use crate::widgets::{SlideEvent, slider};
 
 /// Height of the square's extra controls (times, buttons, volume) when they are up.
-const SQUARE_EXTRA: f32 = 102.0;
+const SQUARE_EXTRA: f32 = 88.0;
 
 /// The design's size of each shape, in points at 100%.
 pub fn base_size(style: MiniStyle) -> (f32, f32) {
@@ -91,6 +91,9 @@ pub struct MiniPlayer {
     /// The square's controls are up; `epoch` restarts the animation at each change.
     expanded: bool,
     epoch: usize,
+    /// Where the mouse went down on the cover: a release without moving goes back to the
+    /// library, moving drags the window.
+    press: Option<Point<Pixels>>,
     _hide: Option<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -113,15 +116,20 @@ impl MiniPlayer {
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 this.keep_size(window, cx);
-                this.leave_dock_if_moved(window, cx)
+                this.leave_dock_if_moved(window, cx);
+                this.sync_queue(window, cx);
             }),
+            // The docked queue goes with the strip.
+            cx.on_release(|_, cx| crate::windows::sync_strip_queue(None, 1.0, false, cx)),
         ];
+        cx.defer_in(window, |this: &mut Self, window, cx| {
+            this.sync_queue(window, cx)
+        });
         // Never maximized, never another size than the one chosen (Windows can hand over the
         // maximized state of the library window it replaces).
         cx.defer_in(window, |this: &mut Self, window, cx| {
             this.keep_size(window, cx)
         });
-        let paused = playback.read(cx).is_paused();
         if value.mini_dock != Dock::Free {
             cx.defer_in(window, |this: &mut Self, window, cx| this.place(window, cx));
         }
@@ -134,8 +142,9 @@ impl MiniPlayer {
             dock: value.mini_dock,
             drag: Drag::None,
             hovered: false,
-            expanded: paused,
+            expanded: false,
             epoch: 0,
+            press: None,
             _hide: None,
             _subscriptions: subscriptions,
         }
@@ -159,6 +168,54 @@ impl MiniPlayer {
         } else if redocked {
             cx.defer_in(window, |this, window, cx| this.place(window, cx));
         }
+        self.sync_queue(window, cx);
+    }
+
+    /// Shows, moves or hides the queue docked to the strip.
+    fn sync_queue(&self, window: &Window, cx: &mut Context<Self>) {
+        let show = self.style == MiniStyle::Strip && self.settings.read(cx).value.strip_queue;
+        let strip = show.then(|| window.bounds());
+        let (scale, above) = (self.scale, self.dock == Dock::Bottom);
+        cx.defer(move |cx| crate::windows::sync_strip_queue(strip, scale, above, cx));
+    }
+
+    /// The cover: press and move to drag the window, press and release to open the library.
+    fn cover_press(
+        &self,
+        element: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        element
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    this.press = Some(e.position);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, _| {
+                if let Some(start) = this.press {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        this.press = None;
+                        return;
+                    }
+                    let moved = (f32::from(e.position.x - start.x)).abs()
+                        + (f32::from(e.position.y - start.y)).abs();
+                    if moved > 4.0 {
+                        this.press = None;
+                        platform::start_drag(window);
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseUpEvent, window, cx| {
+                    if this.press.take().is_some() {
+                        window.dispatch_action(Box::new(ToggleLibrary), cx);
+                    }
+                }),
+            )
     }
 
     /// Puts the window back to its size if something maximized or stretched it.
@@ -220,8 +277,7 @@ impl MiniPlayer {
                 .timer(Duration::from_millis(500))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let paused = this.playback.read(cx).is_paused();
-                if !this.hovered && !paused {
+                if !this.hovered {
                     this.set_expanded(false, cx);
                 }
             });
@@ -288,18 +344,13 @@ impl Render for MiniPlayer {
         // The rem carries the scale: every length below is in design points through `u`.
         window.set_rem_size(px(16.0 * self.scale));
         let theme = Theme::current(window, cx);
-        // Paused, the square keeps its controls up.
-        if self.playback.read(cx).is_paused() && !self.expanded {
-            self.expanded = true;
-            self.epoch += 1;
-        }
         let content = match self.style {
             MiniStyle::Strip => self.render_strip(&theme, window, cx),
             MiniStyle::Square if self.is_tiny() => self.render_tiny(&theme, cx),
             MiniStyle::Square => self.render_square(&theme, cx),
         };
         let radius = if self.style == MiniStyle::Strip {
-            14.
+            12.
         } else {
             16.
         };
@@ -320,10 +371,9 @@ impl Render for MiniPlayer {
             .text_color(theme.text)
             .font_family(crate::theme::ui_font(cx))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(*hovered, cx)))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
-                let dy = f32::from(event.delta.pixel_delta(window.line_height()).y);
-                this.playback
-                    .update(cx, |p, cx| p.set_volume(p.volume() + dy / 400.0, cx));
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                let delta = event.delta;
+                this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));
                 save_volume(cx);
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -484,11 +534,12 @@ impl MiniPlayer {
             Drag::Seek(at) => at,
             _ => self.progress(cx),
         };
-        let content = div().h(u(height)).flex().items_center().child(plain_track(
-            progress,
-            theme.track,
-            theme.accent,
-        ));
+        // A small round knob follows the orange part.
+        let content = div()
+            .h(u(height))
+            .flex()
+            .items_center()
+            .child(knob_track_sized(progress, theme.track, theme.accent, 10.));
         let this = cx.entity().downgrade();
         slider(
             "progress",
@@ -539,6 +590,7 @@ impl MiniPlayer {
             _ => self.progress(cx),
         };
         let hovered = self.hovered;
+        let cover_group = SharedString::from("strip-cover");
         let at = |left: f32, top: f32| div().absolute().left(u(left)).top(u(top));
 
         // The title scrolls when it does not fit: a pause, a slow glide to the end, a pause.
@@ -572,7 +624,7 @@ impl MiniPlayer {
                 .shape_line(line.clone().into(), font_size, &runs, None)
                 .width,
         );
-        let room = 264.0 * self.scale;
+        let room = 226.0 * self.scale;
         let overflow = (text_width - room).max(0.0);
         let text = div()
             .flex()
@@ -656,8 +708,20 @@ impl MiniPlayer {
             },
         );
 
-        // Library and settings: barely there, and only with the mouse over the strip.
-        let corner = |id: &'static str, name: &'static str, action: Box<dyn gpui::Action>| {
+        // Over the title: a dimmed "LumiFi" at rest; under the mouse, the way to the library,
+        // the settings, the equalizer and the docked queue.
+        let queue_open = self.settings.read(cx).value.strip_queue;
+        let shuffle_color = if playback.is_shuffled() {
+            theme.accent
+        } else {
+            theme.muted
+        };
+        let (repeat_icon, repeat_color) = match playback.repeat() {
+            Repeat::Off => ("repeat", theme.muted),
+            Repeat::All => ("repeat", theme.accent),
+            Repeat::One => ("repeat-one", theme.accent),
+        };
+        let corner = |id: &'static str, name: &'static str, lit: bool| {
             div()
                 .id(id)
                 .size(u(18.))
@@ -666,74 +730,120 @@ impl MiniPlayer {
                 .justify_center()
                 .rounded(u(4.))
                 .cursor_pointer()
-                .opacity(0.45)
+                .when(!lit, |d| d.opacity(0.55))
                 .hover(|d| d.opacity(1.).bg(theme.hover))
-                .child(icon(name, 11., theme.text))
+                .child(icon(name, 11., if lit { theme.accent } else { theme.text }))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
         };
+        let corners = div()
+            .flex()
+            .gap(u(2.))
+            .child(
+                corner("strip-library", "expand", false)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLibrary), cx)),
+            )
+            .child(
+                corner("strip-settings", "settings", false)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
+            )
+            .child(
+                corner("strip-eq", "eq", crate::windows::equalizer_is_open(cx))
+                    .on_click(|_, _, cx| cx.defer(crate::windows::toggle_equalizer)),
+            )
+            .child(
+                corner("strip-queue", "queue", queue_open).on_click(cx.listener(
+                    |this, _: &gpui::ClickEvent, _, cx| {
+                        this.settings
+                            .update(cx, |s, cx| s.update(cx, |v| v.strip_queue = !v.strip_queue));
+                    },
+                )),
+            );
+        let small =
+            |id: &'static str, name: &'static str, color: Rgba, action: Box<dyn gpui::Action>| {
+                div()
+                    .id(id)
+                    .w(u(18.))
+                    .h(u(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(icon(name, 12., color))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+            };
 
-        let cover_group = SharedString::from("strip-cover");
         div()
             .absolute()
             .inset_0()
             .when(cfg!(target_os = "macos"), |d| {
                 d.border_1().border_color(theme.hairline).rounded(u(12.))
             })
-            // The cover: under the mouse it darkens and shows the way back to the library.
+            // The cover: under the mouse it darkens and shows the way back to the library; drag
+            // it to move the strip.
             .child(
-                at(0., 0.)
-                    .id("strip-cover")
-                    .group(cover_group.clone())
-                    .size(u(72.))
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .child(self.cover(theme, cx))
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(gpui::rgba(0x00000080))
-                            .opacity(0.)
-                            .group_hover(cover_group, |s| s.opacity(1.))
-                            .child(icon("expand", 20., gpui::rgb(0xffffff))),
-                    )
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLibrary), cx)),
+                self.cover_press(
+                    at(0., 0.)
+                        .id("strip-cover")
+                        .group(cover_group.clone())
+                        .size(u(72.))
+                        .overflow_hidden()
+                        .child(self.cover(theme, cx))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(gpui::rgba(0x00000080))
+                                .opacity(0.)
+                                .group_hover(cover_group, |s| s.opacity(1.))
+                                .child(icon("expand", 20., gpui::rgb(0xffffff))),
+                        ),
+                    cx,
+                ),
             )
-            .when(hovered, |d| {
-                d.child(
-                    at(84., 3.)
-                        .flex()
-                        .child(corner("strip-library", "expand", Box::new(ToggleLibrary)))
-                        .child(corner("strip-settings", "settings", Box::new(OpenSettings))),
-                )
+            .child(if hovered {
+                at(84., 2.).child(corners).into_any_element()
+            } else {
+                at(88., 5.)
+                    .text_size(u(10.))
+                    .line_height(u(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.faint)
+                    .opacity(0.7)
+                    .child("LumiFi")
+                    .into_any_element()
             })
             .child(
                 at(88., 22.)
-                    .w(u(264.))
+                    .w(u(226.))
                     .h(u(18.))
                     .overflow_hidden()
                     .text_size(u(13.))
                     .line_height(u(18.))
                     .child(title_view),
             )
-            .child(at(88., 44.).w(u(264.)).child(seek))
+            .child(at(88., 44.).w(u(226.)).child(seek))
             .child(
-                at(368., 15.)
-                    .w(u(96.))
+                at(330., 15.)
+                    .w(u(136.))
                     .h(u(26.))
                     .flex()
                     .items_center()
                     .justify_between()
+                    .child(small(
+                        "shuffle",
+                        "shuffle",
+                        shuffle_color,
+                        Box::new(ToggleShuffle),
+                    ))
                     .child(button(
                         "previous",
-                        24.,
+                        22.,
                         26.,
-                        icon("previous", 16., theme.text),
+                        icon("previous", 15., theme.text),
                         Previous,
                     ))
                     .child(
@@ -749,13 +859,19 @@ impl MiniPlayer {
                     )
                     .child(button(
                         "next",
-                        24.,
+                        22.,
                         26.,
-                        icon("next", 16., theme.text),
+                        icon("next", 15., theme.text),
                         Next,
+                    ))
+                    .child(small(
+                        "repeat",
+                        repeat_icon,
+                        repeat_color,
+                        Box::new(CycleRepeat),
                     )),
             )
-            .child(at(376., 45.).w(u(80.)).child(volume_slider))
+            .child(at(358., 45.).w(u(80.)).child(volume_slider))
             .into_any_element()
     }
 
@@ -773,14 +889,14 @@ impl MiniPlayer {
             .inset_0()
             // A click on the cover goes back to the library; dragging elsewhere moves the window.
             .child(
-                div()
-                    .id("tiny-cover")
-                    .absolute()
-                    .inset_0()
-                    .cursor_pointer()
-                    .child(self.cover(theme, cx))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLibrary), cx)),
+                self.cover_press(
+                    div()
+                        .id("tiny-cover")
+                        .absolute()
+                        .inset_0()
+                        .child(self.cover(theme, cx)),
+                    cx,
+                ),
             )
             .when(self.hovered, |d| {
                 d.child(
@@ -862,6 +978,7 @@ impl MiniPlayer {
             .overflow_hidden()
             .flex()
             .flex_col()
+            .pt(u(4.))
             .gap(u(7.))
             .child(self.times(theme, cx))
             .child(
@@ -928,8 +1045,17 @@ impl MiniPlayer {
         div()
             .absolute()
             .inset_0()
-            // The cover fills the window; it takes no clicks, so it moves the window too.
-            .child(div().absolute().inset_0().child(self.cover(theme, cx)))
+            // The cover fills the window: drag it to move the window, click it for the library.
+            .child(
+                self.cover_press(
+                    div()
+                        .id("square-cover")
+                        .absolute()
+                        .inset_0()
+                        .child(self.cover(theme, cx)),
+                    cx,
+                ),
+            )
             .when(expanded, |d| {
                 d.child(
                     div()
@@ -974,13 +1100,13 @@ impl MiniPlayer {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .pt(u(11.))
-                    .px(u(14.))
-                    .pb(u(12.))
+                    .pt(u(8.))
+                    .px(u(12.))
+                    .pb(u(8.))
                     .bg(theme.scrim)
                     .flex()
                     .flex_col()
-                    .gap(u(7.))
+                    .gap(u(3.))
                     .child(
                         div()
                             .flex()
@@ -988,20 +1114,20 @@ impl MiniPlayer {
                             .gap(u(1.))
                             .child(
                                 div()
-                                    .text_size(u(13.))
+                                    .text_size(u(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .truncate()
                                     .child(title),
                             )
                             .child(
                                 div()
-                                    .text_size(u(11.5))
+                                    .text_size(u(11.))
                                     .text_color(theme.muted)
                                     .truncate()
                                     .child(subtitle),
                             ),
                     )
-                    .child(self.progress_view(22., theme, cx))
+                    .child(self.progress_view(16., theme, cx))
                     .child(extra),
             )
             .into_any_element()
@@ -1010,6 +1136,11 @@ impl MiniPlayer {
 
 /// A 4-point bar with a 12-point round knob at `fraction`.
 fn knob_track(fraction: f32, track: Rgba, fill: Rgba) -> impl IntoElement {
+    knob_track_sized(fraction, track, fill, 12.)
+}
+
+/// A 4-point bar with a round knob of `knob` points at `fraction`.
+fn knob_track_sized(fraction: f32, track: Rgba, fill: Rgba, knob: f32) -> impl IntoElement {
     let fraction = fraction.clamp(0.0, 1.0);
     div()
         .w_full()
@@ -1027,23 +1158,13 @@ fn knob_track(fraction: f32, track: Rgba, fill: Rgba) -> impl IntoElement {
         .child(
             div()
                 .absolute()
-                .top(u(-4.))
+                .top(u(2. - knob / 2.))
                 .left(gpui::relative(fraction))
-                .ml(u(-6.))
-                .size(u(12.))
+                .ml(u(-knob / 2.))
+                .size(u(knob))
                 .rounded_full()
                 .bg(fill),
         )
-}
-
-fn plain_track(fraction: f32, track: Rgba, fill: Rgba) -> impl IntoElement {
-    div().w_full().h(u(4.)).rounded(u(2.)).bg(track).child(
-        div()
-            .h_full()
-            .w(gpui::relative(fraction.clamp(0.0, 1.0)))
-            .rounded(u(2.))
-            .bg(fill),
-    )
 }
 
 #[cfg(test)]

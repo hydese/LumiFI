@@ -265,6 +265,15 @@ impl Queue {
     }
 
     /// Moves the track at `from` to `to` (both in play order); the same track keeps playing.
+    /// Takes out everything after the playing track.
+    pub fn clear_after(&mut self) -> bool {
+        let mut changed = false;
+        while self.order.len() > self.position + 1 {
+            changed |= self.remove_at(self.position + 1);
+        }
+        changed
+    }
+
     pub fn move_item(&mut self, from: usize, to: usize) {
         let n = self.order.len();
         if from >= n || to >= n || from == to {

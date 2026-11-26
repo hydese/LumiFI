@@ -7,8 +7,9 @@ use gpui::{
     uniform_list,
 };
 
+use super::LibraryWindow;
 use super::parts::{cover, label};
-use super::{LibraryWindow, QUEUE_WIDTH};
+use crate::queue_drag::QueueDrag;
 use crate::theme::Theme;
 use crate::widgets::icon;
 
@@ -25,15 +26,37 @@ impl LibraryWindow {
         const SHOWN_NEXT: usize = 50;
         let shown = (count.saturating_sub(at)).min(SHOWN_NEXT + 1);
         let hidden = next.saturating_sub(SHOWN_NEXT);
+        let accent = theme.accent;
         div()
-            .w(px(QUEUE_WIDTH))
+            .w(px(self.queue_width(cx)))
             .h_full()
             .flex_none()
+            .relative()
             .flex()
             .flex_col()
             .bg(theme.sidebar)
             .border_l_1()
             .border_color(theme.hairline)
+            // The left edge: drag it to make the queue wider or narrower.
+            .child(
+                div()
+                    .id("queue-resize")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-3.))
+                    .w(px(6.))
+                    .cursor_col_resize()
+                    .hover(|d| d.bg(theme.hairline_strong))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                            this.resizing_queue = true;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
             .child(
                 div()
                     .h(px(52.))
@@ -118,7 +141,7 @@ impl LibraryWindow {
                                 div()
                                     .id(("queue-row", position))
                                     .group(group.clone())
-                                    .mx(px(8.))
+                                    .w_full()
                                     .h(px(52.))
                                     .px(px(8.))
                                     .flex()
@@ -129,6 +152,29 @@ impl LibraryWindow {
                                     .when(current, |d| d.bg(theme.accent_soft))
                                     .when(!current, |d| d.hover(|d| d.bg(theme.hover)))
                                     .when(past, |d| d.opacity(0.5))
+                                    // Drag a row to move it; drop it on another row.
+                                    .when(!current, |d| {
+                                        let title = info.title.clone();
+                                        d.on_drag(
+                                            QueueDrag { position, title },
+                                            |drag, _, _, cx| cx.new(|_| drag.clone()),
+                                        )
+                                    })
+                                    .drag_over::<QueueDrag>(move |style, _, _, _| {
+                                        style.border_t_2().border_color(accent)
+                                    })
+                                    .on_drop({
+                                        let this = this.clone();
+                                        move |drag: &QueueDrag, _, cx| {
+                                            let from = drag.position;
+                                            let _ = this.update(cx, |this, cx| {
+                                                this.playback.update(cx, |p, cx| {
+                                                    // The playing track stays where it is.
+                                                    p.move_in_queue(from, position.max(at + 1), cx)
+                                                })
+                                            });
+                                        }
+                                    })
                                     .child(cover(info.cover.as_deref(), Some(36.), 4., &theme))
                                     .child(
                                         div()
@@ -227,7 +273,9 @@ impl LibraryWindow {
                             .collect()
                     })
                     .track_scroll(self.queue_scroll.clone())
-                    .flex_1(),
+                    .flex_1()
+                    .w_full()
+                    .px(px(8.)),
                 )
                 .when(hidden > 0, |d| {
                     d.child(

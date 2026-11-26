@@ -1,0 +1,31 @@
+{
+  "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
+  "releases": [
+    {
+      "version": "0.6.0",
+      "date": "2026-11-26",
+      "title": "LumiFi 0.6",
+      "items": [
+        { "tag": "new", "title": "La coda attaccata alla striscia", "text": "Il pulsante coda sopra il titolo apre la coda sotto il mini player, come nel disegno. Si chiude con lo stesso pulsante. Nella striscia ci sono anche shuffle e repeat." },
+        { "tag": "new", "title": "Sposta i brani della coda", "text": "Trascina un brano della coda su o giù per cambiarne il posto. Il bordo della coda nella libreria si trascina per allargarla o stringerla." },
+        { "tag": "new", "title": "Equalizzatore avanzato e AutoEq", "text": "La vista Avanzata ha filtri parametrici (picco, scaffale basso e alto) con frequenza, guadagno e Q. Importa un profilo AutoEq delle tue cuffie da un file ParametricEQ.txt." },
+        { "tag": "new", "title": "Una playlist per ogni cartella", "text": "Ogni cartella che aggiungi alla libreria ha la sua playlist, che si aggiorna da sola." },
+        { "tag": "new", "title": "Novità", "text": "Dopo ogni aggiornamento LumiFi mostra una volta cosa è cambiato, come LumiPDF. Si rivede da Impostazioni › Informazioni." },
+        { "tag": "better", "title": "Come LumiPDF", "text": "Stessi colori, stesse misure e stessi font di LumiPDF, così i programmi della famiglia si somigliano davvero. Il controllo degli aggiornamenti si può spegnere, come in LumiPDF." },
+        { "tag": "better", "title": "Equalizzatore più morbido", "text": "Muovendo i cursori mentre suona, il suono cambia gradualmente, senza click. La finestra dell'equalizzatore ha la barra di LumiFi e il pulsante EQ la apre e la chiude." },
+        { "tag": "better", "title": "Mini player", "text": "Il quadrato a riposo è più compatto e la barra ha la pallina. I comandi scendono anche in pausa. Trascinando la copertina sposti il mini player; con un clic torni alla libreria. La rotella cambia il volume del 2% per scatto." },
+        { "tag": "better", "title": "Testi più larghi", "text": "La colonna dei testi occupa più spazio verso destra." }
+      ]
+    },
+    {
+      "version": "0.5.0",
+      "date": "2026-11-20",
+      "title": "LumiFi 0.5",
+      "items": [
+        { "tag": "new", "title": "Striscia nuova", "text": "Titolo e comandi su una riga, barra e volume sotto; il titolo lungo scorre." },
+        { "tag": "new", "title": "Shuffle vero", "text": "Ogni ordine ha la stessa probabilità, e alla fine dell'album la musica continua con brani a caso." },
+        { "tag": "new", "title": "Selezione multipla", "text": "Ctrl+clic, Maiusc+clic e Ctrl+A; il tasto destro agisce su tutti i brani scelti." }
+      ]
+    }
+  ]
+}

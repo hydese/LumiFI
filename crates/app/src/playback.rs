@@ -46,6 +46,8 @@ struct Session {
 }
 
 pub struct Playback {
+    /// Scrolling not yet turned into volume steps (touchpads send small deltas).
+    wheel: f32,
     queue: Queue,
     engine: Engine,
     /// A track is open in the engine.
@@ -99,6 +101,7 @@ impl Playback {
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0x9E37_79B9);
         Self {
+            wheel: 0.0,
             queue: Queue::new(seed ^ crate::queue::Rng::from_entropy().next_u64()),
             engine: Engine::new(),
             loaded: false,
@@ -410,6 +413,15 @@ impl Playback {
         }
     }
 
+    /// "Svuota": everything after the playing track goes.
+    pub fn clear_upcoming(&mut self, cx: &mut Context<Self>) {
+        if self.queue.clear_after() {
+            self.queue_gapless();
+            self.save_session();
+            cx.notify();
+        }
+    }
+
     pub fn move_in_queue(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         self.queue.move_item(from, to);
         self.queue_gapless();
@@ -546,6 +558,23 @@ impl Playback {
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         self.muted = !self.muted;
         self.apply_volume(cx);
+    }
+
+    /// The mouse wheel over a volume: 2% a notch, up for louder. Touchpad scrolling adds up
+    /// until it makes a notch (about 40 pixels).
+    pub fn wheel_volume(&mut self, delta: gpui::ScrollDelta, cx: &mut Context<Self>) {
+        let notches = match delta {
+            gpui::ScrollDelta::Lines(lines) => lines.y,
+            gpui::ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 40.0,
+        };
+        self.wheel += notches;
+        let steps = self.wheel.trunc();
+        if steps == 0.0 {
+            return;
+        }
+        self.wheel -= steps;
+        let volume = ((self.volume * 50.0).round() + steps) / 50.0;
+        self.set_volume(volume, cx);
     }
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {

@@ -118,9 +118,10 @@ cargo run --release -p lumifi-cli -- devices
 2. **v0.2 — Mini player:** musica locale, coda.
 3. **v0.3 — Libreria e interfaccia:** app completa, scansione delle cartelle, album e artisti,
    impostazioni, playlist, ricerca, testi sincronizzati.
-4. **v0.6 — Qualità ed EQ** *(in corso)*: uscita sempre aperta, gapless, ricampionatore,
-   ReplayGain ed equalizzatore a 10 bande fatti; poi vista parametrica, AutoEq e modalità
-   esclusiva.
+4. **v0.6 — Qualità ed EQ:** uscita sempre aperta, gapless, ricampionatore, ReplayGain,
+   equalizzatore a 10 bande e parametrico con import AutoEq, striscia con la coda attaccata,
+   coda da trascinare, una playlist per cartella, aspetto identico a LumiPDF. La modalità
+   esclusiva arriva quando cpal la supporterà.
 5. **v1.0 — Servizi:** Spotify, telecomando di Music.app, Last.fm, aggiornamenti automatici.
 
 ## Licenza

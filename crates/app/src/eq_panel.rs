@@ -13,7 +13,7 @@ use crate::playback::playback;
 use crate::settings::{EQ_BANDS, EQ_PRESETS, EqPreset, Settings, SettingsModel, settings};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::Theme;
-use crate::widgets::{SlideEvent, badge, icon, segment, segments, slider, switch, vertical_slider};
+use crate::widgets::{SlideEvent, icon, segment, segments, slider, switch, vertical_slider};
 
 /// "+4,5 dB", "−2 dB", "0 dB".
 pub fn format_db(db: f32) -> String {
@@ -58,6 +58,8 @@ enum Drag {
     Band(usize),
     Bass,
     Gain,
+    /// A node of the advanced view, dragged on the graph.
+    Node(usize),
 }
 
 pub struct EqPanel {
@@ -69,6 +71,10 @@ pub struct EqPanel {
     menu_open: bool,
     /// Naming a new preset.
     naming: Option<Entity<TextInput>>,
+    /// Where the graph was drawn last, for dragging its nodes.
+    graph_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// A problem with the last AutoEq import.
+    import_error: Option<SharedString>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -85,6 +91,8 @@ impl EqPanel {
             drag: Drag::None,
             menu_open: false,
             naming: None,
+            graph_bounds: Default::default(),
+            import_error: None,
             _subscriptions: subscriptions,
         }
     }
@@ -125,9 +133,124 @@ impl EqPanel {
                     let (low, high) = GAIN_RANGE_DB;
                     profile.gain_db = half_db(low + fraction * (high - low));
                 }
-                Drag::None => {}
+                Drag::None | Drag::Node(_) => {}
             }
         });
+    }
+
+    /// Where on the graph a point is, as frequency and gain (None outside the graph).
+    fn graph_value(&self, position: gpui::Point<gpui::Pixels>) -> Option<(f32, f32)> {
+        let bounds = self.graph_bounds.get()?;
+        let fx = (f32::from(position.x - bounds.origin.x) / f32::from(bounds.size.width))
+            .clamp(0.0, 1.0);
+        let fy = (f32::from(position.y - bounds.origin.y) / f32::from(bounds.size.height))
+            .clamp(0.0, 1.0);
+        let frequency = 10f32.powf(20f32.log10() + fx * 3.0);
+        let gain = 12.0 - fy * 24.0;
+        Some((frequency, gain))
+    }
+
+    /// Mouse down on the graph: picks the nearest node of the advanced view.
+    fn grab_node(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        let Some(bounds) = self.graph_bounds.get() else {
+            return;
+        };
+        let profile = self.settings.read(cx).value.eq_profile();
+        let curve = EqSettings {
+            enabled: true,
+            ..profile.engine()
+        };
+        let nearest = profile
+            .filters
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let x = f32::from(bounds.origin.x)
+                    + graph_x(f.frequency) * f32::from(bounds.size.width);
+                let y = f32::from(bounds.origin.y)
+                    + graph_y(curve.curve_db(f.frequency, 48_000.0))
+                        * f32::from(bounds.size.height);
+                let d = ((x - f32::from(position.x)).powi(2) + (y - f32::from(position.y)).powi(2))
+                    .sqrt();
+                (i, d)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, d)) = nearest
+            && d < 16.0
+        {
+            self.drag = Drag::Node(i);
+            cx.notify();
+        }
+    }
+
+    fn move_node(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Drag::Node(index) = self.drag else {
+            return;
+        };
+        let Some((frequency, gain)) = self.graph_value(position) else {
+            return;
+        };
+        if done {
+            self.drag = Drag::None;
+        }
+        self.change(cx, !done, move |v| {
+            let p = v.eq_profile_mut();
+            if let Some(f) = p.filters.get_mut(index) {
+                f.frequency = (frequency.round()).clamp(20.0, 20_000.0);
+                f.gain = half_db(gain).clamp(-12.0, 12.0);
+                p.filters_name.clear();
+            }
+        });
+    }
+
+    fn import_autoeq(&mut self, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Importa".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = answer.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let filters = crate::settings::parse_autoeq(&text);
+            let name = path
+                .file_stem()
+                .map(|s| {
+                    s.to_string_lossy()
+                        .replace("ParametricEQ", "")
+                        .trim()
+                        .to_owned()
+                })
+                .unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                if filters.is_empty() {
+                    this.import_error =
+                        Some("Questo file non sembra un profilo AutoEq (ParametricEQ.txt).".into());
+                    cx.notify();
+                    return;
+                }
+                this.import_error = None;
+                this.change(cx, false, move |v| {
+                    let p = v.eq_profile_mut();
+                    p.filters = filters;
+                    p.filters_name = name;
+                    p.advanced = true;
+                    p.enabled = true;
+                });
+            });
+        })
+        .detach();
     }
 
     fn start_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -210,8 +333,9 @@ impl EqPanel {
         };
 
         // The response curve, drawn as in the design (without preamp and gain: the shape).
+        let graph_bounds = self.graph_bounds.clone();
         let graph = gpui::canvas(
-            |_, _, _| (),
+            move |bounds, _, _| graph_bounds.set(Some(bounds)),
             move |bounds, _, window, _| {
                 let left = f32::from(bounds.origin.x);
                 let top = f32::from(bounds.origin.y);
@@ -305,12 +429,30 @@ impl EqPanel {
                     "0".into()
                 })
         });
-        let nodes = EQ_BANDS
-            .iter()
-            .zip(gains)
-            .enumerate()
-            .filter(|(_, (_, gain))| gain.abs() > 0.01)
-            .map(|(i, (f, _))| {
+        let advanced = profile.advanced;
+        let node_points: Vec<(usize, f32)> = if advanced {
+            profile
+                .filters
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (i, f.frequency))
+                .collect()
+        } else {
+            EQ_BANDS
+                .iter()
+                .zip(gains)
+                .enumerate()
+                .filter(|(_, (_, gain))| gain.abs() > 0.01)
+                .map(|(i, (f, _))| (i, *f))
+                .collect()
+        };
+        let dragged_node = match self.drag {
+            Drag::Node(i) => Some(i),
+            _ => None,
+        };
+        let nodes = node_points.into_iter().map(|(i, f)| {
+            let f = &f;
+            {
                 let db = curve_settings.curve_db(*f, 48_000.0);
                 div()
                     .absolute()
@@ -320,7 +462,11 @@ impl EqPanel {
                     .mt(px(-9.))
                     .size(px(18.))
                     .rounded_full()
-                    .bg(theme.surface)
+                    .bg(if dragged_node == Some(i) {
+                        line
+                    } else {
+                        theme.surface
+                    })
                     .border_2()
                     .border_color(line)
                     .flex()
@@ -329,7 +475,8 @@ impl EqPanel {
                     .text_size(px(9.5))
                     .font_weight(FontWeight::BOLD)
                     .child((i + 1).to_string())
-            });
+            }
+        });
 
         let entity = cx.entity().downgrade();
         let drag = self.drag;
@@ -687,7 +834,7 @@ impl EqPanel {
                             .w(px(240.))
                             .p(px(4.))
                             .rounded(px(10.))
-                            .bg(theme.surface)
+                            .bg(theme.raised)
                             .border_1()
                             .border_color(theme.hairline)
                             .shadow_lg()
@@ -786,11 +933,25 @@ impl EqPanel {
                             .gap(px(8.))
                             .child(
                                 segments(&theme)
-                                    .child(segment("eq-simple", "Semplice", true, &theme))
                                     .child(
-                                        segment("eq-advanced", "Avanzata", false, &theme)
-                                            .opacity(0.5)
-                                            .cursor_default(),
+                                        segment("eq-simple", "Semplice", !advanced, &theme)
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, _, cx| {
+                                                    this.change(cx, false, |v| {
+                                                        v.eq_profile_mut().advanced = false
+                                                    })
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        segment("eq-advanced", "Avanzata", advanced, &theme)
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, _, cx| {
+                                                    this.change(cx, false, |v| {
+                                                        v.eq_profile_mut().advanced = true
+                                                    })
+                                                },
+                                            )),
                                     ),
                             )
                             .when(!self.in_window, |d| {
@@ -819,7 +980,51 @@ impl EqPanel {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(selector)
+                    .when(!advanced, |d| d.child(selector))
+                    .when(advanced, |d| {
+                        d.child(
+                            div()
+                                .h(px(32.))
+                                .px(px(12.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(theme.hairline)
+                                .bg(theme.field)
+                                .text_size(px(12.5))
+                                .child(div().text_color(theme.muted).child("Profilo"))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                                    if profile.filters_name.is_empty() {
+                                        SharedString::from("Personalizzato")
+                                    } else {
+                                        SharedString::from(format!(
+                                            "{} · AutoEq",
+                                            profile.filters_name
+                                        ))
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .id("eq-import")
+                                .h(px(32.))
+                                .px(px(12.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(8.))
+                                .bg(theme.accent_soft)
+                                .text_color(theme.accent_text)
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .cursor_pointer()
+                                .child("Importa profilo AutoEq")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.import_autoeq(cx)
+                                })),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(
                         div()
@@ -847,7 +1052,41 @@ impl EqPanel {
                             .left(px(34.))
                             .right(px(14.))
                             .children(db_labels)
-                            .children(nodes),
+                            .children(nodes)
+                            .when(advanced, |d| {
+                                d.child(
+                                    div()
+                                        .id("eq-graph-drag")
+                                        .absolute()
+                                        .inset_0()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                                this.grab_node(e.position, cx)
+                                            }),
+                                        )
+                                        .on_mouse_move(cx.listener(
+                                            |this, e: &gpui::MouseMoveEvent, _, cx| {
+                                                if e.pressed_button == Some(MouseButton::Left) {
+                                                    this.move_node(e.position, false, cx)
+                                                }
+                                            },
+                                        ))
+                                        .on_mouse_up(
+                                            MouseButton::Left,
+                                            cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+                                                this.move_node(e.position, true, cx)
+                                            }),
+                                        )
+                                        .on_mouse_up_out(
+                                            MouseButton::Left,
+                                            cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+                                                this.move_node(e.position, true, cx)
+                                            }),
+                                        ),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -859,17 +1098,28 @@ impl EqPanel {
                             .children(freq_labels),
                     ),
             )
-            .child(
+            .when(!advanced, |d| {
+                d.child(
+                    div()
+                        .px(px(8.))
+                        .py(px(12.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(theme.hairline)
+                        .flex()
+                        .when(!enabled, |d| d.opacity(0.6))
+                        .children(bands),
+                )
+            })
+            .when(advanced, |d| {
+                d.child(self.filter_cards(&profile, &theme, cx))
+            })
+            .children(self.import_error.clone().map(|error| {
                 div()
-                    .px(px(8.))
-                    .py(px(12.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(theme.hairline)
-                    .flex()
-                    .when(!enabled, |d| d.opacity(0.6))
-                    .children(bands),
-            )
+                    .text_size(px(12.))
+                    .text_color(theme.accent_text)
+                    .child(error)
+            }))
             .child(
                 div()
                     .flex()
@@ -903,26 +1153,211 @@ impl EqPanel {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .opacity(0.55)
-                                    .child(div().text_size(px(12.)).child("Importa profilo AutoEq"))
-                                    .child(badge("In arrivo", &theme)),
+                            .when(
+                                advanced && profile.filters.len() < lumifi_engine::dsp::MAX_FILTERS,
+                                |d| {
+                                    d.child(
+                                        outline_button("eq-add", "Aggiungi filtro", &theme)
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, _, cx| {
+                                                    this.change(cx, false, |v| {
+                                                        let p = v.eq_profile_mut();
+                                                        p.filters
+                                                            .push(crate::settings::FilterSetting {
+                                                            kind: crate::settings::FilterType::Peak,
+                                                            frequency: 1_000.0,
+                                                            gain: 0.0,
+                                                            q: 1.0,
+                                                        });
+                                                        p.filters_name.clear();
+                                                        p.enabled = true;
+                                                    })
+                                                },
+                                            )),
+                                    )
+                                },
                             )
                             .child(outline_button("eq-reset", "Azzera", &theme).on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.change(cx, false, |v| {
+                                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.change(cx, false, move |v| {
                                         let p = v.eq_profile_mut();
-                                        p.gains = [0.0; 10];
+                                        if advanced {
+                                            p.filters.clear();
+                                            p.filters_name.clear();
+                                        } else {
+                                            p.gains = [0.0; 10];
+                                        }
                                         p.bass_boost = 0.0;
                                         p.gain_db = 0.0;
                                     })
                                 }),
                             )),
                     ),
+            )
+            .into_any_element()
+    }
+}
+
+impl EqPanel {
+    /// The advanced view's filters as cards, as in the design: number and shape, Q, frequency,
+    /// gain. Click the shape to change it, − and + to change Q, × to remove.
+    fn filter_cards(
+        &self,
+        profile: &crate::settings::EqProfile,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if profile.filters.is_empty() {
+            return div()
+                .px(px(16.))
+                .py(px(18.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(theme.hairline)
+                .text_color(theme.muted)
+                .child(
+                    "Nessun filtro. Aggiungine uno, o importa il profilo AutoEq delle tue cuffie.",
+                )
+                .into_any_element();
+        }
+        let fmt_f = |f: f32| {
+            if f >= 1000.0 {
+                format!(
+                    "{} kHz",
+                    ((f / 100.0).round() / 10.0).to_string().replace('.', ",")
+                )
+            } else {
+                format!("{} Hz", f.round())
+            }
+        };
+        let cards = profile.filters.iter().enumerate().map(|(i, f)| {
+            let f = *f;
+            let group = SharedString::from(format!("eq-card-{i}"));
+            let small = |id: (&'static str, usize), label: &'static str| {
+                div()
+                    .id(id)
+                    .size(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(theme.muted)
+                    .hover(|d| d.bg(theme.hover).text_color(theme.text))
+                    .child(label)
+            };
+            let change_q = move |factor: f32| {
+                move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    this.change(cx, false, move |v| {
+                        if let Some(f) = v.eq_profile_mut().filters.get_mut(i) {
+                            f.q = ((f.q * factor * 100.0).round() / 100.0).clamp(0.1, 10.0);
+                        }
+                    })
+                }
+            };
+            div()
+                .group(group.clone())
+                .relative()
+                .w(px(143.))
+                .px(px(9.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.hairline)
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .text_size(px(10.5))
+                        .text_color(theme.muted)
+                        .child(
+                            div()
+                                .id(("eq-kind", i))
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(theme.text))
+                                .child(format!("{} · {}", i + 1, f.kind.label()))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.change(cx, false, move |v| {
+                                        if let Some(f) = v.eq_profile_mut().filters.get_mut(i) {
+                                            f.kind = f.kind.next();
+                                        }
+                                    })
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    small(("eq-q-down", i), "−")
+                                        .on_click(cx.listener(change_q(1.0 / 1.2))),
+                                )
+                                .child(format!("Q {}", format!("{:.2}", f.q).replace('.', ",")))
+                                .child(
+                                    small(("eq-q-up", i), "+").on_click(cx.listener(change_q(1.2))),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(fmt_f(f.frequency)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(if f.gain >= 0.0 {
+                            theme.accent_text
+                        } else {
+                            theme.muted
+                        })
+                        .child(format_db(f.gain)),
+                )
+                .child(
+                    div()
+                        .id(("eq-remove", i))
+                        .absolute()
+                        .top(px(-7.))
+                        .right(px(-7.))
+                        .size(px(18.))
+                        .rounded_full()
+                        .bg(theme.raised)
+                        .border_1()
+                        .border_color(theme.hairline_strong)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .opacity(0.)
+                        .group_hover(group, |s| s.opacity(1.))
+                        .child(icon("close", 9., theme.muted))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.change(cx, false, move |v| {
+                                let p = v.eq_profile_mut();
+                                if i < p.filters.len() {
+                                    p.filters.remove(i);
+                                    p.filters_name.clear();
+                                }
+                            })
+                        })),
+                )
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(cards)
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(11.5))
+                    .text_color(theme.faint)
+                    .child("Trascina i punti sulla curva per cambiare frequenza e guadagno."),
             )
             .into_any_element()
     }
@@ -978,16 +1413,90 @@ impl Render for EqWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(window, cx);
         let content = self.panel.update(cx, |p, cx| p.render_panel(window, cx));
+        let stop =
+            |_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut gpui::App| cx.stop_propagation();
+        let window_button = |id: &'static str, icon_name: &'static str, close: bool| {
+            let group = SharedString::from(format!("{id}-group"));
+            div()
+                .id(id)
+                .group(group.clone())
+                .w(px(46.))
+                .h(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(close, |d| d.hover(|d| d.bg(gpui::rgb(0xe81123))))
+                .when(!close, |d| d.hover(|d| d.bg(theme.hover)))
+                .child(
+                    gpui::svg()
+                        .path(SharedString::from(format!("icons/{icon_name}.svg")))
+                        .size(px(14.))
+                        .text_color(theme.muted)
+                        .when(close, |s| {
+                            s.group_hover(group, |s| s.text_color(gpui::rgb(0xffffff)))
+                        }),
+                )
+                .on_mouse_down(MouseButton::Left, stop)
+        };
+        // The bar drawn by LumiFi, as in the library: drag to move, the title in the middle.
+        let bar = div()
+            .h(px(40.))
+            .flex_none()
+            .relative()
+            .flex()
+            .items_center()
+            .bg(theme.bar)
+            .border_b_1()
+            .border_color(theme.hairline)
+            .child(
+                div()
+                    .id("eq-title-drag")
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_down(MouseButton::Left, |_: &gpui::MouseDownEvent, window, _| {
+                        crate::platform::start_drag(window)
+                    }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.muted)
+                    .child("Equalizzatore"),
+            )
+            .child(div().flex_1())
+            .when(!cfg!(target_os = "macos"), |d| {
+                d.child(
+                    window_button("eq-win-min", "win-min", false)
+                        .on_click(|_, window, _| window.minimize_window()),
+                )
+                .child(
+                    window_button("eq-win-close", "win-close", true)
+                        .on_click(|_, window, _| window.remove_window()),
+                )
+            });
         div()
-            .id("eq-window")
-            .key_context(crate::actions::PLAYER_CONTEXT)
             .size_full()
-            .overflow_y_scroll()
+            .flex()
+            .flex_col()
             .bg(theme.ground)
             .text_color(theme.text)
             .text_size(px(13.))
             .font_family(crate::theme::ui_font(cx))
-            .on_mouse_down(MouseButton::Left, |_, _, _| {})
-            .child(div().px(px(24.)).pt(px(20.)).pb(px(24.)).child(content))
+            .child(bar)
+            .child(
+                div()
+                    .id("eq-window")
+                    .key_context(crate::actions::PLAYER_CONTEXT)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(div().px(px(24.)).pt(px(18.)).pb(px(24.)).child(content)),
+            )
     }
 }

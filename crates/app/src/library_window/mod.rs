@@ -4,7 +4,7 @@
 
 mod overlays;
 mod pages;
-mod parts;
+pub(crate) mod parts;
 mod queue_panel;
 
 use std::path::{Path, PathBuf};
@@ -39,7 +39,6 @@ const COMPACT_WIDTH: f32 = 960.0;
 const SIDEBAR_COMPACT: f32 = 64.0;
 const CONTENT_PAD: f32 = 28.0;
 const PLAYER_BAR_HEIGHT: f32 = 76.0;
-const QUEUE_WIDTH: f32 = 320.0;
 
 /// A section of the search results shown in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +56,8 @@ pub enum Page {
     Artist(usize),
     Tracks,
     Playlist(String),
+    /// The automatic playlist of one of the library's folders.
+    Folder(PathBuf),
     Search,
     NowPlaying,
     Settings,
@@ -96,6 +97,10 @@ pub struct LibraryWindow {
     search: Entity<TextInput>,
     settings_page: Entity<SettingsPage>,
     queue_open: bool,
+    /// The queue's left edge is being dragged.
+    resizing_queue: bool,
+    /// The queue's width as last drawn (the setting, kept within what the window allows).
+    queue_width_now: f32,
     menu: Option<Menu>,
     /// A playlist being renamed, with its name field.
     renaming: Option<(String, Entity<TextInput>)>,
@@ -105,10 +110,17 @@ pub struct LibraryWindow {
     select_anchor: Option<usize>,
     /// The welcome's step, while it shows.
     welcome: Option<usize>,
+    /// "Novità" after an update, while they show.
+    whats_new: Option<crate::whatsnew::Release>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl LibraryWindow {
+    /// The queue's width: the one chosen by dragging, never so wide the library is squeezed.
+    pub(super) fn queue_width(&self, cx: &App) -> f32 {
+        self.settings.read(cx).value.queue_width.clamp(260.0, 560.0)
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body_focus = cx.focus_handle();
         window.focus(&body_focus);
@@ -121,6 +133,20 @@ impl LibraryWindow {
         let search = cx.new(|cx| TextInput::new("Cerca brani, album, artisti", cx));
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
+        // After an update, once: what changed (not on the very first launch).
+        let whats_new = {
+            let value = &settings.read(cx).value;
+            (value.welcome_done && value.seen_version != env!("CARGO_PKG_VERSION"))
+                .then(crate::whatsnew::current)
+                .flatten()
+        };
+        if welcome.is_some() {
+            settings.update(cx, |s, cx| {
+                s.update(cx, |v| {
+                    v.seen_version = env!("CARGO_PKG_VERSION").to_owned()
+                })
+            });
+        }
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_in(&playback, window, |this, _, window, cx| {
@@ -163,11 +189,14 @@ impl LibraryWindow {
             search,
             settings_page,
             queue_open: false,
+            resizing_queue: false,
+            queue_width_now: 320.0,
             selection: Vec::new(),
             select_anchor: None,
             menu: None,
             renaming: None,
             welcome,
+            whats_new,
             _subscriptions: subscriptions,
         };
         this.update_title(window, cx);
@@ -286,6 +315,7 @@ impl LibraryWindow {
                 .get(name)
                 .map(|p| p.tracks.clone())
                 .unwrap_or_default(),
+            Page::Folder(folder) => self.folder_list(folder, cx).tracks,
             Page::Search => {
                 let query = self.search.read(cx).text().to_owned();
                 data.search(&query)
@@ -672,6 +702,7 @@ impl LibraryWindow {
 
 impl Render for LibraryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.queue_width_now = self.queue_width(cx);
         let theme = Theme::current(window, cx);
         let compact = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
         // The search field follows the theme.
@@ -699,6 +730,7 @@ impl Render for LibraryWindow {
                 Page::Artist(index) => self.render_artist(index, &theme, compact, window, cx),
                 Page::Tracks => self.render_tracks(&theme, compact, cx),
                 Page::Playlist(name) => self.render_playlist(&name, &theme, compact, cx),
+                Page::Folder(folder) => self.render_folder(&folder, &theme, compact, cx),
                 Page::Search => self.render_search(&theme, compact, window, cx),
                 Page::NowPlaying => self.render_now_playing(&theme, cx),
                 Page::Settings => div().into_any_element(),
@@ -731,10 +763,36 @@ impl Render for LibraryWindow {
             .text_color(theme.text)
             .font_family(crate::theme::ui_font(cx))
             .text_size(px(13.))
+            .on_action(
+                cx.listener(|this, _: &crate::whatsnew::ShowWhatsNew, _, cx| {
+                    this.whats_new = crate::whatsnew::current();
+                    cx.notify();
+                }),
+            )
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 let paths = paths.paths().to_vec();
                 this.playback.update(cx, |p, cx| p.open_paths(paths, cx));
             }))
+            .when(self.resizing_queue, |d| {
+                d.cursor_col_resize()
+                    .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+                        let width = (f32::from(window.viewport_size().width)
+                            - f32::from(e.position.x))
+                        .clamp(260.0, 560.0)
+                        .round();
+                        this.settings
+                            .update(cx, |s, cx| s.update_quietly(cx, |v| v.queue_width = width));
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            this.resizing_queue = false;
+                            this.settings.update(cx, |s, cx| s.update(cx, |_| {}));
+                            cx.notify();
+                        }),
+                    )
+            })
             .child(self.render_header(&theme, window, cx))
             .child(
                 div()
@@ -1094,6 +1152,7 @@ impl LibraryWindow {
             .map(|p| (p.name.clone(), p.is_favorites()))
             .collect();
         let renaming = self.renaming.clone();
+        let folders = self.settings.read(cx).value.folders.clone();
         div()
             .id("sidebar")
             .w(px(if compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDTH }))
@@ -1181,6 +1240,25 @@ impl LibraryWindow {
                             })),
                     ),
             )
+            // One automatic playlist per library folder.
+            .when(!folders.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .when(!compact, |d| d.child(section("CARTELLE")))
+                        .children(folders.into_iter().map(|folder| {
+                            let name = pages::folder_name(&folder);
+                            item(
+                                format!("nav-folder-{}", folder.display()).into(),
+                                "folder",
+                                name.into(),
+                                Page::Folder(folder),
+                            )
+                        })),
+                )
+            })
             .when(!compact, |d| {
                 d.child(
                     div()
@@ -1316,7 +1394,8 @@ impl LibraryWindow {
                 .child(icon(name, size, color))
                 .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
         };
-        let eq_on = self.settings.read(cx).value.eq_profile().enabled;
+        // Lit while the equalizer window is open.
+        let eq_on = crate::windows::equalizer_is_open(cx);
         let toggle = |id: &'static str, name: &'static str, on: bool| {
             div()
                 .id(id)
@@ -1345,10 +1424,9 @@ impl LibraryWindow {
             .bg(theme.bar)
             .border_t_1()
             .border_color(theme.hairline)
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
-                let dy = f32::from(event.delta.pixel_delta(window.line_height()).y);
-                this.playback
-                    .update(cx, |p, cx| p.set_volume(p.volume() + dy / 400.0, cx));
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                let delta = event.delta;
+                this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));
             }))
             // Now playing: the cover opens "In riproduzione", the title the album.
             .child(
@@ -1569,7 +1647,7 @@ impl LibraryWindow {
                     )
                     .child(
                         toggle("bar-eq", "eq", eq_on)
-                            .on_click(|_, _, cx| cx.defer(crate::windows::open_equalizer)),
+                            .on_click(|_, _, cx| cx.defer(crate::windows::toggle_equalizer)),
                     )
                     .child(toggle("bar-lyrics", "mic", lyrics_on).on_click(cx.listener(
                         |this, _: &ClickEvent, _, cx| {

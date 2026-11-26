@@ -405,12 +405,12 @@ fn build_stream(
                 data.fill(0.0);
                 return;
             }
-            // A new equalizer setting: rebuild the filters (without ever waiting on a lock).
+            // A new equalizer setting: glide to it (without ever waiting on a lock).
             let version = state.eq_version.load(Ordering::Acquire);
             if version != eq_version
                 && let Ok(settings) = state.eq.try_lock()
             {
-                equalizer = Equalizer::new(&settings, channels, rate);
+                equalizer.retarget(&settings);
                 eq_version = version;
             }
             let Ok(mut slot) = state.consumer.try_lock() else {
