@@ -437,8 +437,14 @@ impl Queue {
         self.order.len().saturating_sub(self.position + 1)
     }
 
-    pub fn contains(&self, path: &Path) -> bool {
-        self.tracks.iter().any(|t| t == path)
+    /// Every track in the queue, for quick "is it in there" checks.
+    pub fn paths(&self) -> std::collections::HashSet<&Path> {
+        self.tracks.iter().map(PathBuf::as_path).collect()
+    }
+
+    /// How many entries the queue has (played ones included).
+    pub fn len(&self) -> usize {
+        self.order.len()
     }
 
     fn shuffle_after(&mut self, keep: usize) {

@@ -90,6 +90,8 @@ pub struct LibraryWindow {
     artists_scroll: UniformListScrollHandle,
     tracks_scroll: UniformListScrollHandle,
     queue_scroll: UniformListScrollHandle,
+    /// A playlist's or folder's tracks.
+    list_scroll: UniformListScrollHandle,
     lyrics_scroll: ScrollHandle,
     last_lyric_line: Option<usize>,
     /// The title last given to the window (the playing track, for the taskbar).
@@ -183,6 +185,7 @@ impl LibraryWindow {
             artists_scroll: UniformListScrollHandle::new(),
             tracks_scroll: UniformListScrollHandle::new(),
             queue_scroll: UniformListScrollHandle::new(),
+            list_scroll: UniformListScrollHandle::new(),
             lyrics_scroll: ScrollHandle::new(),
             last_lyric_line: None,
             window_title: String::new(),
@@ -224,6 +227,8 @@ impl LibraryWindow {
         if page != self.page {
             self.clear_selection(cx);
             let previous = std::mem::replace(&mut self.page, page);
+            // Each playlist opens at its top.
+            self.list_scroll = UniformListScrollHandle::new();
             if previous != Page::Search {
                 self.history.push(previous);
             }
@@ -703,6 +708,10 @@ impl LibraryWindow {
 impl Render for LibraryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.queue_width_now = self.queue_width(cx);
+        // Synced lyrics move with the music: the clock ticks faster while they show.
+        self.playback
+            .read(cx)
+            .set_fine_clock(self.page == Page::NowPlaying);
         let theme = Theme::current(window, cx);
         let compact = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
         // The search field follows the theme.

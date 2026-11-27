@@ -623,6 +623,103 @@ impl LibraryWindow {
             .into_any_element()
     }
 
+    /// A long list of tracks drawn only where it shows (a playlist or a folder can hold
+    /// thousands): same rows and clicks as `track_rows`.
+    #[allow(clippy::too_many_arguments)]
+    fn track_list(
+        &self,
+        key: &'static str,
+        paths: std::rc::Rc<Vec<PathBuf>>,
+        in_playlist: Option<String>,
+        compact: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::UniformList {
+        let data = self.library.read(cx).data();
+        let this = cx.entity().downgrade();
+        let theme = *theme;
+        let (current_path, playing) = {
+            let p = self.playback.read(cx);
+            (p.current_path().map(Path::to_path_buf), !p.is_paused())
+        };
+        let favorites: std::collections::HashSet<PathBuf> = self
+            .playlists
+            .read(cx)
+            .get(FAVORITES)
+            .map(|p| p.tracks.iter().cloned().collect())
+            .unwrap_or_default();
+        let selected: std::collections::HashSet<PathBuf> = self.selection.iter().cloned().collect();
+        uniform_list(key, paths.len(), move |range, _, _| {
+            range
+                .map(|i| {
+                    let path = &paths[i];
+                    let info = label(&data, path);
+                    let row_key: SharedString = format!("{key}-{i}").into();
+                    let current = current_path.as_deref() == Some(path.as_path());
+                    let actions = row_actions(
+                        &row_key,
+                        path.clone(),
+                        favorites.contains(path),
+                        in_playlist.clone(),
+                        this.clone(),
+                        &theme,
+                    );
+                    let click = this.clone();
+                    let menu = this.clone();
+                    let list = paths.clone();
+                    let click_path = path.clone();
+                    let menu_path = path.clone();
+                    let in_playlist = in_playlist.clone();
+                    div().px(px(CONTENT_PAD - 10.)).child(
+                        track_row(
+                            TrackRow {
+                                key: row_key,
+                                number: (i + 1).to_string(),
+                                title: info.title,
+                                artist: info.artist,
+                                album: Some(info.album),
+                                cover: Some(info.cover),
+                                duration: info.duration,
+                                current,
+                                playing: current && playing,
+                                actions: Some(actions),
+                                selected: selected.contains(path),
+                            },
+                            compact,
+                            &theme,
+                        )
+                        .on_click(move |event, _, cx| {
+                            let modifiers = event.modifiers();
+                            let list = list.clone();
+                            let path = click_path.clone();
+                            let _ = click.update(cx, |this, cx| {
+                                if this.select_click(&list, i, modifiers, cx) {
+                                    return;
+                                }
+                                this.click_track(&path, cx, move |this, cx| {
+                                    this.play_paths(list.to_vec(), i, false, cx)
+                                });
+                            });
+                        })
+                        .on_mouse_up(
+                            MouseButton::Right,
+                            move |event: &MouseUpEvent, _, cx| {
+                                let position = event.position;
+                                let p = menu_path.clone();
+                                let in_playlist = in_playlist.clone();
+                                let _ = menu.update(cx, |this, cx| {
+                                    let paths = this.menu_paths(&p);
+                                    this.track_menu(paths, position, in_playlist, cx)
+                                });
+                            },
+                        ),
+                    )
+                })
+                .collect()
+        })
+        .track_scroll(self.list_scroll.clone())
+    }
+
     pub(super) fn render_tracks(
         &self,
         theme: &Theme,
@@ -862,28 +959,25 @@ impl LibraryWindow {
             .as_ref()
             .filter(|(n, _)| *n == list.name)
             .map(|(_, input)| input.clone());
-        let rows = self.track_rows(
-            "playlist-track",
-            &paths,
-            None,
-            true,
-            true,
-            (!automatic).then(|| list_name.clone()),
-            compact,
-            theme,
-            cx,
-            {
-                let paths = paths.clone();
-                move |this, i, cx| this.play_paths(paths.clone(), i, false, cx)
-            },
-        );
+        let rows = self
+            .track_list(
+                "playlist-track",
+                std::rc::Rc::new(paths.clone()),
+                (!automatic).then(|| list_name.clone()),
+                compact,
+                theme,
+                cx,
+            )
+            .flex_1();
         let play_paths = paths.clone();
         let shuffle_paths = paths.clone();
+        // The header stays on top; only the tracks scroll (and only the visible ones are drawn).
         div()
             .id("playlist-page")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .px(px(CONTENT_PAD))
@@ -998,9 +1092,9 @@ impl LibraryWindow {
             )
             .child(
                 div()
+                    .flex_none()
                     .px(px(CONTENT_PAD - 10.))
                     .pt(px(24.))
-                    .pb(px(24.))
                     .when(count > 0, |d| d.child(table_header(true, compact, theme)))
                     .when(count == 0, |d| {
                         d.child(
@@ -1016,9 +1110,9 @@ impl LibraryWindow {
                                     "Tasto destro su un brano o un album › Aggiungi a questa playlist."
                                 }),
                         )
-                    })
-                    .children(rows),
+                    }),
             )
+            .when(count > 0, |d| d.child(rows))
             .into_any_element()
     }
 

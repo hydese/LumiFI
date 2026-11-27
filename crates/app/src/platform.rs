@@ -236,6 +236,97 @@ pub fn work_area(_window: &Window) -> Option<gpui::Bounds<gpui::Pixels>> {
     None
 }
 
+/// The window's outer and visible rectangles in screen pixels. On Windows they differ: a
+/// normal window keeps invisible borders for resizing, so lining up two windows by what
+/// gpui reports leaves them a few pixels apart.
+#[cfg(target_os = "windows")]
+fn rects(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+) -> Option<(
+    windows_sys::Win32::Foundation::RECT,
+    windows_sys::Win32::Foundation::RECT,
+)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut outer = RECT::default();
+    let mut visible = RECT::default();
+    // SAFETY: queries about a live window into correctly sized structs.
+    unsafe {
+        if GetWindowRect(hwnd, &mut outer) == 0 {
+            return None;
+        }
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut visible as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        ) != 0
+        {
+            visible = outer;
+        }
+    }
+    Some((outer, visible))
+}
+
+/// What the user sees of the window, in gpui screen coordinates (no invisible borders).
+#[cfg(target_os = "windows")]
+pub fn frame(window: &Window) -> gpui::Bounds<gpui::Pixels> {
+    let scale = window.scale_factor();
+    match hwnd(window).and_then(rects) {
+        Some((_, v)) => gpui::Bounds::new(
+            gpui::point(
+                gpui::px(v.left as f32 / scale),
+                gpui::px(v.top as f32 / scale),
+            ),
+            gpui::size(
+                gpui::px((v.right - v.left) as f32 / scale),
+                gpui::px((v.bottom - v.top) as f32 / scale),
+            ),
+        ),
+        None => window.bounds(),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn frame(window: &Window) -> gpui::Bounds<gpui::Pixels> {
+    window.bounds()
+}
+
+/// Moves the window so what the user sees of it starts at `origin`.
+#[cfg(target_os = "windows")]
+pub fn place_frame(window: &Window, origin: gpui::Point<gpui::Pixels>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    let (dx, dy) = rects(hwnd)
+        .map(|(o, v)| (v.left - o.left, v.top - o.top))
+        .unwrap_or((0, 0));
+    let scale = window.scale_factor();
+    let x = (f32::from(origin.x) * scale).round() as i32 - dx;
+    let y = (f32::from(origin.y) * scale).round() as i32 - dy;
+    // SAFETY: `hwnd` is this window's live handle.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn place_frame(window: &Window, origin: gpui::Point<gpui::Pixels>) {
+    move_to(window, origin);
+}
+
 /// Moves the window so its top-left corner is at `origin` (gpui screen coordinates).
 #[cfg(target_os = "windows")]
 pub fn move_to(window: &Window, origin: gpui::Point<gpui::Pixels>) {

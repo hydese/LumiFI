@@ -35,16 +35,39 @@ fn windows(cx: &mut App) -> &mut Windows {
     cx.global_mut::<Windows>()
 }
 
+/// The screen a point is on. Every window opens with it: gpui on Windows otherwise checks the
+/// bounds against the primary screen only and, for a window on another screen, throws them
+/// away and opens a big default window on the primary screen.
+pub fn display_at(at: Point<Pixels>, cx: &App) -> Option<gpui::DisplayId> {
+    cx.displays()
+        .into_iter()
+        .find(|d| d.bounds().contains(&at))
+        .map(|d| d.id())
+}
+
+/// Bounds of `size` centered on the screen of the window in front (the library or the mini
+/// player), not always on the primary screen.
+fn centered_here(window_size: Size<Pixels>, cx: &mut App) -> Bounds<Pixels> {
+    let front = cx
+        .active_window()
+        .or_else(|| windows(cx).library.map(|h| h.into()))
+        .or_else(|| windows(cx).mini.map(|h| h.into()))
+        .and_then(|w| w.update(cx, |_, window, _| window.bounds().center()).ok());
+    let display = front.and_then(|at| display_at(at, cx));
+    Bounds::centered(display, window_size, cx)
+}
+
 pub fn open_mini(cx: &mut App) {
     let value = settings(cx).read(cx).value.clone();
     let style = value.mini_style;
     let window_size = mini_player::window_size(style, value.mini_scale);
     let bounds = match windows(cx).mini_origin {
         Some(origin) => Bounds::new(origin, window_size),
-        None => Bounds::centered(None, window_size, cx),
+        None => centered_here(window_size, cx),
     };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: display_at(bounds.center(), cx),
         titlebar: Some(TitlebarOptions {
             title: Some("LumiFi".into()),
             appears_transparent: true,
@@ -97,14 +120,15 @@ fn normal_window(title: &str, bounds: WindowBounds, min: Size<Pixels>) -> Window
 pub fn open_library(cx: &mut App) {
     let saved = windows(cx).library_bounds;
     let bounds = saved.unwrap_or_else(|| {
-        let centered = Bounds::centered(None, size(px(1180.), px(760.)), cx);
+        let centered = centered_here(size(px(1180.), px(760.)), cx);
         if settings(cx).read(cx).value.library_maximized {
             WindowBounds::Maximized(centered)
         } else {
             WindowBounds::Windowed(centered)
         }
     });
-    let options = normal_window("LumiFi", bounds, size(px(720.), px(480.)));
+    let mut options = normal_window("LumiFi", bounds, size(px(720.), px(480.)));
+    options.display_id = display_at(bounds.get_bounds().center(), cx);
     match cx.open_window(options, |window, cx| {
         cx.new(|cx| LibraryWindow::new(window, cx))
     }) {
@@ -218,13 +242,25 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
                 {
                     window.resize(bounds.size);
                 }
-                crate::platform::move_to(window, bounds.origin);
+                // Centered under what the user sees of the strip, whatever invisible borders
+                // the system keeps around either window.
+                let current = crate::platform::frame(window);
+                let origin = point(
+                    bounds.origin.x + (bounds.size.width - current.size.width) / 2.,
+                    bounds.origin.y,
+                );
+                if (f32::from(current.origin.x) - f32::from(origin.x)).abs() > 0.5
+                    || (f32::from(current.origin.y) - f32::from(origin.y)).abs() > 0.5
+                {
+                    crate::platform::place_frame(window, origin);
+                }
             });
         }
         (Some(strip), None) => {
             let bounds = strip_queue_bounds(strip, scale, above);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                display_id: display_at(bounds.center(), cx),
                 titlebar: None,
                 kind: WindowKind::PopUp,
                 focus: false,
@@ -281,10 +317,15 @@ pub fn equalizer_is_open(cx: &App) -> bool {
         .is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()))
 }
 
+/// The equalizer window's height: its bar plus the whole panel.
+const EQ_HEIGHT: f32 = 772.0;
+
 fn open_equalizer_window(cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(800.), px(720.)), cx);
+    // Exactly as tall as the equalizer, in both views: nothing to scroll.
+    let bounds = centered_here(size(px(800.), px(EQ_HEIGHT)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: display_at(bounds.center(), cx),
         titlebar: Some(TitlebarOptions {
             title: Some("Equalizzatore · LumiFi".into()),
             appears_transparent: true,
@@ -294,7 +335,7 @@ fn open_equalizer_window(cx: &mut App) {
         kind: WindowKind::Normal,
         is_resizable: true,
         is_minimizable: true,
-        window_min_size: Some(size(px(640.), px(520.))),
+        window_min_size: Some(size(px(800.), px(EQ_HEIGHT))),
         window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some("lumifi".into()),
         ..Default::default()

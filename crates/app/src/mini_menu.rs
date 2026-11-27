@@ -124,6 +124,9 @@ pub fn open(at: Point<Pixels>, area: Option<Bounds<Pixels>>, cx: &mut App) {
     let bounds = Bounds::new(origin, menu);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        // The mini player's screen: without it gpui on Windows opens the menu as a big window on
+        // the primary screen when the mini player is on another one.
+        display_id: crate::windows::display_at(at, cx),
         titlebar: None,
         kind: WindowKind::PopUp,
         is_movable: false,

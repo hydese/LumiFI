@@ -75,16 +75,35 @@ pub struct EqPanel {
     graph_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// A problem with the last AutoEq import.
     import_error: Option<SharedString>,
+    /// The live spectrum behind the curve (only in the equalizer window), in dB per band.
+    spectrum: Vec<f32>,
+    _spectrum_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl EqPanel {
     pub fn new(in_window: bool, cx: &mut Context<Self>) -> Self {
         let settings = settings(cx);
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe(&playback(cx), |_, _, cx| cx.notify()),
         ];
+        // The spectrum runs only while the equalizer window is open: 25 pictures a second,
+        // none while paused.
+        let spectrum_task = in_window.then(|| {
+            playback(cx).read(cx).set_spectrum(true);
+            subscriptions.push(cx.on_release(|_, cx| playback(cx).read(cx).set_spectrum(false)));
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(40))
+                        .await;
+                    let Ok(()) = this.update(cx, |this, cx| this.update_spectrum(cx)) else {
+                        break;
+                    };
+                }
+            })
+        });
         Self {
             settings,
             in_window,
@@ -93,6 +112,8 @@ impl EqPanel {
             naming: None,
             graph_bounds: Default::default(),
             import_error: None,
+            spectrum: vec![SPECTRUM_FLOOR; SPECTRUM_BANDS],
+            _spectrum_task: spectrum_task,
             _subscriptions: subscriptions,
         }
     }
@@ -138,6 +159,22 @@ impl EqPanel {
         });
     }
 
+    /// A new picture of the spectrum: levels rise at once and fall slowly, as on a meter.
+    fn update_spectrum(&mut self, cx: &mut Context<Self>) {
+        let fresh = playback(cx).read(cx).spectrum(SPECTRUM_BANDS);
+        let mut moved = false;
+        for (shown, new) in self.spectrum.iter_mut().zip(fresh) {
+            let next = new.max(*shown - 2.5).max(SPECTRUM_FLOOR);
+            if (next - *shown).abs() > 0.05 {
+                moved = true;
+            }
+            *shown = next;
+        }
+        if moved {
+            cx.notify();
+        }
+    }
+
     /// Where on the graph a point is, as frequency and gain (None outside the graph).
     fn graph_value(&self, position: gpui::Point<gpui::Pixels>) -> Option<(f32, f32)> {
         let bounds = self.graph_bounds.get()?;
@@ -150,37 +187,111 @@ impl EqPanel {
         Some((frequency, gain))
     }
 
-    /// Mouse down on the graph: picks the nearest node of the advanced view.
-    fn grab_node(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    /// The nodes on the graph, in screen coordinates: one per filter in the advanced view,
+    /// one per band in the simple view.
+    fn node_points(&self, cx: &Context<Self>) -> Vec<(usize, f32, f32)> {
         let Some(bounds) = self.graph_bounds.get() else {
-            return;
+            return Vec::new();
         };
         let profile = self.settings.read(cx).value.eq_profile();
         let curve = EqSettings {
             enabled: true,
             ..profile.engine()
         };
-        let nearest = profile
-            .filters
-            .iter()
+        let frequencies: Vec<f32> = if profile.advanced {
+            profile.filters.iter().map(|f| f.frequency).collect()
+        } else {
+            EQ_BANDS.to_vec()
+        };
+        frequencies
+            .into_iter()
             .enumerate()
             .map(|(i, f)| {
-                let x = f32::from(bounds.origin.x)
-                    + graph_x(f.frequency) * f32::from(bounds.size.width);
+                let x = f32::from(bounds.origin.x) + graph_x(f) * f32::from(bounds.size.width);
                 let y = f32::from(bounds.origin.y)
-                    + graph_y(curve.curve_db(f.frequency, 48_000.0))
-                        * f32::from(bounds.size.height);
-                let d = ((x - f32::from(position.x)).powi(2) + (y - f32::from(position.y)).powi(2))
-                    .sqrt();
-                (i, d)
+                    + graph_y(curve.curve_db(f, 48_000.0)) * f32::from(bounds.size.height);
+                (i, x, y)
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, d)) = nearest
-            && d < 16.0
-        {
+            .collect()
+    }
+
+    /// The node within reach of the mouse, if any.
+    fn node_at(&self, position: gpui::Point<gpui::Pixels>, cx: &Context<Self>) -> Option<usize> {
+        let (px_, py_) = (f32::from(position.x), f32::from(position.y));
+        self.node_points(cx)
+            .into_iter()
+            .map(|(i, x, y)| (i, ((x - px_).powi(2) + (y - py_).powi(2)).sqrt()))
+            .filter(|(_, d)| *d < 16.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// Mouse down on the graph, as in FL Studio: grab a node; a double click on a node takes
+    /// it away (simple view: back to 0 dB), on an empty spot adds a filter there (advanced).
+    fn press_graph(&mut self, event: &gpui::MouseDownEvent, cx: &mut Context<Self>) {
+        let advanced = self.settings.read(cx).value.eq_profile().advanced;
+        let node = self.node_at(event.position, cx);
+        if event.click_count >= 2 {
+            match (node, advanced) {
+                (Some(i), true) => self.change(cx, false, move |v| {
+                    let p = v.eq_profile_mut();
+                    if i < p.filters.len() {
+                        p.filters.remove(i);
+                        p.filters_name.clear();
+                    }
+                }),
+                (Some(i), false) => self.change(cx, false, move |v| {
+                    v.eq_profile_mut().gains[i] = 0.0;
+                }),
+                (None, true) => {
+                    if let Some((frequency, gain)) = self.graph_value(event.position) {
+                        self.change(cx, false, move |v| {
+                            let p = v.eq_profile_mut();
+                            if p.filters.len() < lumifi_engine::dsp::MAX_FILTERS {
+                                p.filters.push(crate::settings::FilterSetting {
+                                    kind: crate::settings::FilterType::Peak,
+                                    frequency: frequency.round(),
+                                    gain: half_db(gain).clamp(-12.0, 12.0),
+                                    q: 1.0,
+                                });
+                                p.filters_name.clear();
+                                p.enabled = true;
+                            }
+                        });
+                    }
+                }
+                (None, false) => {}
+            }
+            self.drag = Drag::None;
+            return;
+        }
+        if let Some(i) = node {
             self.drag = Drag::Node(i);
             cx.notify();
         }
+    }
+
+    /// The wheel over a node of the advanced view makes its bell narrower or wider (Q).
+    fn wheel_graph(&mut self, event: &gpui::ScrollWheelEvent, cx: &mut Context<Self>) {
+        if !self.settings.read(cx).value.eq_profile().advanced {
+            return;
+        }
+        let Some(i) = self.node_at(event.position, cx) else {
+            return;
+        };
+        let notches = match event.delta {
+            gpui::ScrollDelta::Lines(l) => l.y,
+            gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / 40.0,
+        };
+        if notches.abs() < 0.01 {
+            return;
+        }
+        let factor = 1.15f32.powf(notches);
+        self.change(cx, false, move |v| {
+            if let Some(f) = v.eq_profile_mut().filters.get_mut(i) {
+                f.q = ((f.q * factor * 100.0).round() / 100.0).clamp(0.1, 10.0);
+            }
+        });
     }
 
     fn move_node(
@@ -200,10 +311,16 @@ impl EqPanel {
         }
         self.change(cx, !done, move |v| {
             let p = v.eq_profile_mut();
-            if let Some(f) = p.filters.get_mut(index) {
-                f.frequency = (frequency.round()).clamp(20.0, 20_000.0);
-                f.gain = half_db(gain).clamp(-12.0, 12.0);
-                p.filters_name.clear();
+            p.enabled = true;
+            if p.advanced {
+                if let Some(f) = p.filters.get_mut(index) {
+                    f.frequency = (frequency.round()).clamp(20.0, 20_000.0);
+                    f.gain = half_db(gain).clamp(-12.0, 12.0);
+                    p.filters_name.clear();
+                }
+            } else if let Some(band) = p.gains.get_mut(index) {
+                // The bands keep their frequency: only up and down.
+                *band = half_db(gain).clamp(-12.0, 12.0);
             }
         });
     }
@@ -334,6 +451,11 @@ impl EqPanel {
 
         // The response curve, drawn as in the design (without preamp and gain: the shape).
         let graph_bounds = self.graph_bounds.clone();
+        let spectrum = self.in_window.then(|| self.spectrum.clone());
+        let spectrum_color = gpui::Rgba {
+            a: 0.10,
+            ..theme.text
+        };
         let graph = gpui::canvas(
             move |bounds, _, _| graph_bounds.set(Some(bounds)),
             move |bounds, _, window, _| {
@@ -343,6 +465,24 @@ impl EqPanel {
                 let height = f32::from(bounds.size.height);
                 let at =
                     |fx: f32, fy: f32| gpui::point(px(left + fx * width), px(top + fy * height));
+                // What is playing, in grey behind everything: −84 dB at the bottom, 0 at the top.
+                if let Some(levels) = spectrum
+                    .as_ref()
+                    .filter(|l| l.iter().any(|&v| v > SPECTRUM_FLOOR))
+                {
+                    let n = levels.len() as f32;
+                    let mut b = gpui::PathBuilder::fill();
+                    b.move_to(at(0.0, 1.0));
+                    for (i, level) in levels.iter().enumerate() {
+                        let fy = 1.0 - ((level - SPECTRUM_FLOOR) / -SPECTRUM_FLOOR).clamp(0.0, 1.0);
+                        b.line_to(at((i as f32 + 0.5) / n, fy));
+                    }
+                    b.line_to(at(1.0, 1.0));
+                    b.close();
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, spectrum_color);
+                    }
+                }
                 for f in [
                     20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.,
                 ] {
@@ -438,13 +578,8 @@ impl EqPanel {
                 .map(|(i, f)| (i, f.frequency))
                 .collect()
         } else {
-            EQ_BANDS
-                .iter()
-                .zip(gains)
-                .enumerate()
-                .filter(|(_, (_, gain))| gain.abs() > 0.01)
-                .map(|(i, (f, _))| (i, *f))
-                .collect()
+            // Every band has its node, as in FL Studio: drag it up or down.
+            EQ_BANDS.iter().enumerate().map(|(i, f)| (i, *f)).collect()
         };
         let dragged_node = match self.drag {
             Drag::Node(i) => Some(i),
@@ -1053,40 +1188,43 @@ impl EqPanel {
                             .right(px(14.))
                             .children(db_labels)
                             .children(nodes)
-                            .when(advanced, |d| {
-                                d.child(
-                                    div()
-                                        .id("eq-graph-drag")
-                                        .absolute()
-                                        .inset_0()
-                                        .cursor_pointer()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                                                this.grab_node(e.position, cx)
-                                            }),
-                                        )
-                                        .on_mouse_move(cx.listener(
-                                            |this, e: &gpui::MouseMoveEvent, _, cx| {
-                                                if e.pressed_button == Some(MouseButton::Left) {
-                                                    this.move_node(e.position, false, cx)
-                                                }
-                                            },
-                                        ))
-                                        .on_mouse_up(
-                                            MouseButton::Left,
-                                            cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
-                                                this.move_node(e.position, true, cx)
-                                            }),
-                                        )
-                                        .on_mouse_up_out(
-                                            MouseButton::Left,
-                                            cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
-                                                this.move_node(e.position, true, cx)
-                                            }),
-                                        ),
-                                )
-                            }),
+                            .child(
+                                div()
+                                    .id("eq-graph-drag")
+                                    .absolute()
+                                    .inset_0()
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                                            this.press_graph(e, cx)
+                                        }),
+                                    )
+                                    .on_scroll_wheel(cx.listener(
+                                        |this, e: &gpui::ScrollWheelEvent, _, cx| {
+                                            this.wheel_graph(e, cx)
+                                        },
+                                    ))
+                                    .on_mouse_move(cx.listener(
+                                        |this, e: &gpui::MouseMoveEvent, _, cx| {
+                                            if e.pressed_button == Some(MouseButton::Left) {
+                                                this.move_node(e.position, false, cx)
+                                            }
+                                        },
+                                    ))
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+                                            this.move_node(e.position, true, cx)
+                                        }),
+                                    )
+                                    .on_mouse_up_out(
+                                        MouseButton::Left,
+                                        cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
+                                            this.move_node(e.position, true, cx)
+                                        }),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
@@ -1197,6 +1335,10 @@ impl EqPanel {
             .into_any_element()
     }
 }
+
+/// Bands of the live spectrum and its lowest level, in dB.
+const SPECTRUM_BANDS: usize = 96;
+const SPECTRUM_FLOOR: f32 = -84.0;
 
 impl EqPanel {
     /// The advanced view's filters as cards, as in the design: number and shape, Q, frequency,
@@ -1357,7 +1499,7 @@ impl EqPanel {
                     .w_full()
                     .text_size(px(11.5))
                     .text_color(theme.faint)
-                    .child("Trascina i punti sulla curva per cambiare frequenza e guadagno."),
+                    .child("Trascina i punti per cambiare frequenza e guadagno. Rotella sul punto: più stretto o più largo. Doppio clic: aggiungi o togli un filtro."),
             )
             .into_any_element()
     }
@@ -1495,7 +1637,7 @@ impl Render for EqWindow {
                     .key_context(crate::actions::PLAYER_CONTEXT)
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_hidden()
                     .child(div().px(px(24.)).pt(px(18.)).pb(px(24.)).child(content)),
             )
     }

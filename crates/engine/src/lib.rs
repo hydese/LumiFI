@@ -17,6 +17,7 @@ mod error;
 pub mod output;
 mod player;
 mod source;
+pub mod spectrum;
 
 pub use engine::{Engine, Loaded};
 pub use error::{EngineError, Result};

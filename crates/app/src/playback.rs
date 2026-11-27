@@ -65,6 +65,11 @@ pub struct Playback {
     error: Option<SharedString>,
     /// Position at the last notification, so observers redraw only when the clock moved.
     notified_position: Duration,
+    /// The queue length at which `top_up` last found nothing to add.
+    top_up_exhausted: Option<usize>,
+    /// Something on screen follows the music closely (synced lyrics): redraw four times a
+    /// second instead of once.
+    fine_clock: std::cell::Cell<bool>,
     /// Position at the last session save.
     saved_position: Duration,
     _ticker: Task<()>,
@@ -114,6 +119,8 @@ impl Playback {
             muted: false,
             error: None,
             notified_position: Duration::ZERO,
+            fine_clock: std::cell::Cell::new(false),
+            top_up_exhausted: None,
             saved_position: Duration::ZERO,
             _ticker: ticker,
         }
@@ -127,6 +134,24 @@ impl Playback {
 
     pub fn is_paused(&self) -> bool {
         self.paused
+    }
+
+    /// Asks for redraws four times a second (true) or once (false); see `tick`.
+    pub fn set_fine_clock(&self, on: bool) {
+        self.fine_clock.set(on);
+    }
+
+    /// The live spectrum for the equalizer: `bands` levels in dB from 20 Hz to 20 kHz.
+    pub fn spectrum(&self, bands: usize) -> Vec<f32> {
+        if self.paused || !self.loaded {
+            return vec![-120.0; bands];
+        }
+        self.engine.spectrum(bands)
+    }
+
+    /// Starts or stops collecting audio for [`Playback::spectrum`].
+    pub fn set_spectrum(&self, on: bool) {
+        self.engine.set_spectrum(on);
     }
 
     /// The volume the user set (0 to 1), ignoring mute.
@@ -214,6 +239,16 @@ impl Playback {
         }
     }
 
+    /// Changes the playing track's description. The old cover leaves gpui's image cache, which
+    /// otherwise keeps every cover ever shown decoded in memory.
+    fn set_now(&mut self, now: Option<NowPlaying>, cx: &mut Context<Self>) {
+        if let Some(old) = std::mem::replace(&mut self.now, now)
+            && let Some(cover) = old.cover
+        {
+            cover.remove_asset(cx);
+        }
+    }
+
     /// Opens `path` at `start`. Keeps the player paused when `play` is false.
     fn load(&mut self, path: &Path, start: Duration, play: bool, cx: &mut Context<Self>) {
         log::info!("load {} at {:?} (play: {play})", path.display(), start);
@@ -223,7 +258,7 @@ impl Playback {
             Ok(loaded) => {
                 let same_track = self.now.as_ref().is_some_and(|n| n.path == path);
                 if !same_track {
-                    self.now = Some(describe(&loaded));
+                    self.set_now(Some(describe(&loaded)), cx);
                 }
                 self.loaded = true;
                 self.paused = !play;
@@ -241,7 +276,7 @@ impl Playback {
                 )));
                 self.engine.clear();
                 self.loaded = false;
-                self.now = None;
+                self.set_now(None, cx);
                 self.paused = true;
             }
         }
@@ -304,14 +339,21 @@ impl Playback {
         else {
             return;
         };
+        // Already looked with this queue and found nothing new (the whole library is in it):
+        // do not search again every 50 ms.
+        if self.top_up_exhausted == Some(self.queue.len()) {
+            return;
+        }
         let data = library.read(cx).data();
+        let queued = self.queue.paths();
         let mut pool: Vec<&PathBuf> = data
             .tracks
             .iter()
             .map(|t| &t.path)
-            .filter(|p| !self.queue.contains(p))
+            .filter(|p| !queued.contains(p.as_path()))
             .collect();
         if pool.is_empty() {
+            self.top_up_exhausted = Some(self.queue.len());
             return;
         }
         let mut rng = crate::queue::Rng::from_entropy();
@@ -347,7 +389,7 @@ impl Playback {
             self.heard_index = index;
             self.queue.advance_on_end();
             self.gapless_next = None;
-            self.now = Source::open(&heard).ok().map(|source| {
+            let now = Source::open(&heard).ok().map(|source| {
                 describe(&Loaded {
                     path: heard.clone(),
                     info: source.info().clone(),
@@ -355,6 +397,7 @@ impl Playback {
                     artwork: source.artwork().cloned(),
                 })
             });
+            self.set_now(now, cx);
             self.queue_gapless();
             self.save_session();
             cx.notify();
@@ -380,9 +423,15 @@ impl Playback {
         if self.paused {
             return;
         }
-        // The clock and the bars: a few redraws a second are enough.
+        // The clock and the bars: every window redraws whole when Playback changes, so only
+        // when the shown second changes (four times a second while synced lyrics are on screen).
         let position = self.engine.position();
-        if position.abs_diff(self.notified_position) >= Duration::from_millis(250) {
+        let due = if self.fine_clock.get() {
+            position.abs_diff(self.notified_position) >= Duration::from_millis(250)
+        } else {
+            position.as_secs() != self.notified_position.as_secs()
+        };
+        if due {
             self.notified_position = position;
             cx.notify();
         }
@@ -427,6 +476,13 @@ impl Playback {
         self.queue_gapless();
         self.save_session();
         cx.notify();
+    }
+
+    /// A track dragged in the queue and dropped on the row at `target`: it goes just above that
+    /// row, where the line under the mouse showed it.
+    pub fn drop_in_queue(&mut self, from: usize, target: usize, cx: &mut Context<Self>) {
+        let to = if from < target { target - 1 } else { target };
+        self.move_in_queue(from, to, cx);
     }
 
     /// "Riproduci dopo": right after the playing track (or now, if nothing is loaded).
@@ -681,9 +737,28 @@ fn quality(info: &lumifi_engine::TrackInfo) -> String {
     }
 }
 
+/// Longest side of the playing track's cover. Embedded covers are often 3000 pixels, 36 MB
+/// once decoded; the biggest place LumiFi shows one is 380 points (760 pixels on a 2× screen).
+const COVER_SIZE: u32 = 800;
+
 pub fn cover_image(artwork: &Artwork) -> Option<Arc<Image>> {
     let data = &artwork.data;
     let format = image_format(artwork.media_type.as_deref(), data)?;
+    if let Ok(decoded) = image::load_from_memory(data)
+        && (decoded.width() > COVER_SIZE || decoded.height() > COVER_SIZE)
+    {
+        let small = decoded.thumbnail(COVER_SIZE, COVER_SIZE).to_rgb8();
+        let mut encoded = Vec::new();
+        if image::codecs::jpeg::JpegEncoder::new_with_quality(
+            std::io::Cursor::new(&mut encoded),
+            90,
+        )
+        .encode_image(&small)
+        .is_ok()
+        {
+            return Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, encoded)));
+        }
+    }
     Some(Arc::new(Image::from_bytes(format, data.clone())))
 }
 

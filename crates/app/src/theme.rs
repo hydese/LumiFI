@@ -156,8 +156,23 @@ pub fn install_fonts(cx: &mut App) {
             pick("Segoe UI Variable Text"),
             pick("Segoe UI Variable Display"),
         )
-    } else {
+    } else if cfg!(target_os = "macos") {
         (".SystemUIFont", ".SystemUIFont")
+    } else {
+        // Linux (only for development): gpui's system font there is IBM Plex Sans, rarely
+        // installed, and a missing font costs an error on every piece of text drawn.
+        let names = cx.text_system().all_font_names();
+        let found = [
+            "Inter",
+            "Cantarell",
+            "Noto Sans",
+            "DejaVu Sans",
+            "Liberation Sans",
+        ]
+        .into_iter()
+        .find(|f| names.iter().any(|n| n == f))
+        .unwrap_or(".SystemUIFont");
+        (found, found)
     };
     let _ = FONTS.set((text.into(), display.into()));
 }

@@ -223,7 +223,7 @@ pub use lumifi_engine::dsp::EQ_BANDS;
 
 /// Ready-made curves for the equalizer.
 pub const EQ_PRESETS: [(&str, [f32; 10]); 6] = [
-    ("Piatto", [0.0; 10]),
+    ("Default", [0.0; 10]),
     ("Bassi", [5.0, 4.5, 3.5, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]),
     (
         "Voce",

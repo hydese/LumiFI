@@ -170,7 +170,7 @@ impl LibraryWindow {
                                             let _ = this.update(cx, |this, cx| {
                                                 this.playback.update(cx, |p, cx| {
                                                     // The playing track stays where it is.
-                                                    p.move_in_queue(from, position.max(at + 1), cx)
+                                                    p.drop_in_queue(from, position.max(at + 1), cx)
                                                 })
                                             });
                                         }

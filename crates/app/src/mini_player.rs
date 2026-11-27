@@ -23,7 +23,7 @@ use crate::theme::Theme;
 use crate::widgets::{SlideEvent, slider};
 
 /// Height of the square's extra controls (times, buttons, volume) when they are up.
-const SQUARE_EXTRA: f32 = 88.0;
+const SQUARE_EXTRA: f32 = 100.0;
 
 /// The design's size of each shape, in points at 100%.
 pub fn base_size(style: MiniStyle) -> (f32, f32) {
@@ -94,6 +94,8 @@ pub struct MiniPlayer {
     /// Where the mouse went down on the cover: a release without moving goes back to the
     /// library, moving drags the window.
     press: Option<Point<Pixels>>,
+    /// The strip shows the time left instead of the time gone (a click on the time swaps).
+    remaining: bool,
     _hide: Option<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -125,6 +127,8 @@ impl MiniPlayer {
         cx.defer_in(window, |this: &mut Self, window, cx| {
             this.sync_queue(window, cx)
         });
+        // No synced lyrics here: the clock can tick once a second.
+        playback.read(cx).set_fine_clock(false);
         // Never maximized, never another size than the one chosen (Windows can hand over the
         // maximized state of the library window it replaces).
         cx.defer_in(window, |this: &mut Self, window, cx| {
@@ -145,6 +149,7 @@ impl MiniPlayer {
             expanded: false,
             epoch: 0,
             press: None,
+            remaining: false,
             _hide: None,
             _subscriptions: subscriptions,
         }
@@ -174,7 +179,7 @@ impl MiniPlayer {
     /// Shows, moves or hides the queue docked to the strip.
     fn sync_queue(&self, window: &Window, cx: &mut Context<Self>) {
         let show = self.style == MiniStyle::Strip && self.settings.read(cx).value.strip_queue;
-        let strip = show.then(|| window.bounds());
+        let strip = show.then(|| platform::frame(window));
         let (scale, above) = (self.scale, self.dock == Dock::Bottom);
         cx.defer(move |cx| crate::windows::sync_strip_queue(strip, scale, above, cx));
     }
@@ -625,6 +630,15 @@ impl MiniPlayer {
                 .width,
         );
         let room = 226.0 * self.scale;
+        let total = playback.now().and_then(|n| n.duration);
+        let gone = match (self.drag, total) {
+            (Drag::Seek(at), Some(total)) => total.mul_f32(at),
+            _ => playback.position(),
+        };
+        let time_label: SharedString = match (self.remaining, total) {
+            (true, Some(total)) => format!("−{}", format_time(total.saturating_sub(gone))).into(),
+            _ => format_time(gone).into(),
+        };
         let overflow = (text_width - room).max(0.0);
         let text = div()
             .flex()
@@ -635,12 +649,21 @@ impl MiniPlayer {
                     .text_color(theme.muted)
                     .child(SharedString::from(format!(" · {artist}"))),
             );
+        // The glide runs once when the track starts and again for as long as the mouse is over
+        // the strip; the rest of the time the title stands still (an endless animation redraws
+        // the strip 60 times a second).
         let title_view = if overflow > 0.5 {
             let seconds = 4.0 + overflow / (28.0 * self.scale);
+            let animation = Animation::new(Duration::from_secs_f32(seconds));
+            let animation = if self.hovered {
+                animation.repeat()
+            } else {
+                animation
+            };
             text.relative()
                 .with_animation(
-                    SharedString::from(format!("marquee-{line}")),
-                    Animation::new(Duration::from_secs_f32(seconds)).repeat(),
+                    SharedString::from(format!("marquee-{line}-{}", self.hovered)),
+                    animation,
                     move |el, t| {
                         let glide = ((t - 0.15) / 0.7).clamp(0.0, 1.0);
                         let eased = glide * glide * (3.0 - 2.0 * glide);
@@ -711,6 +734,7 @@ impl MiniPlayer {
         // Over the title: a dimmed "LumiFi" at rest; under the mouse, the way to the library,
         // the settings, the equalizer and the docked queue.
         let queue_open = self.settings.read(cx).value.strip_queue;
+        let dock_above = self.dock == Dock::Bottom;
         let shuffle_color = if playback.is_shuffled() {
             theme.accent
         } else {
@@ -749,14 +773,6 @@ impl MiniPlayer {
             .child(
                 corner("strip-eq", "eq", crate::windows::equalizer_is_open(cx))
                     .on_click(|_, _, cx| cx.defer(crate::windows::toggle_equalizer)),
-            )
-            .child(
-                corner("strip-queue", "queue", queue_open).on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, _, cx| {
-                        this.settings
-                            .update(cx, |s, cx| s.update(cx, |v| v.strip_queue = !v.strip_queue));
-                    },
-                )),
             );
         let small =
             |id: &'static str, name: &'static str, color: Rgba, action: Box<dyn gpui::Action>| {
@@ -825,7 +841,26 @@ impl MiniPlayer {
                     .line_height(u(18.))
                     .child(title_view),
             )
-            .child(at(88., 44.).w(u(226.)).child(seek))
+            .child(at(88., 44.).w(u(184.)).child(seek))
+            // The time, small beside the bar; a click swaps time gone and time left.
+            .child(
+                at(276., 44.)
+                    .id("strip-time")
+                    .w(u(38.))
+                    .h(u(16.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .text_size(u(10.5))
+                    .text_color(theme.muted)
+                    .cursor_pointer()
+                    .child(time_label)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        this.remaining = !this.remaining;
+                        cx.notify();
+                    })),
+            )
             .child(
                 at(330., 15.)
                     .w(u(136.))
@@ -872,6 +907,36 @@ impl MiniPlayer {
                     )),
             )
             .child(at(358., 45.).w(u(80.)).child(volume_slider))
+            // The docked queue: a small triangle in the corner opens it, pointing where it will
+            // appear; the queue itself has the one that closes it.
+            .when(!queue_open, |d| {
+                d.child(
+                    at(460., 52.)
+                        .id("strip-queue-open")
+                        .size(u(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(u(4.))
+                        .cursor_pointer()
+                        .opacity(0.6)
+                        .hover(|d| d.opacity(1.).bg(theme.hover))
+                        .child(icon(
+                            if dock_above {
+                                "triangle-up"
+                            } else {
+                                "triangle-down"
+                            },
+                            8.,
+                            theme.text,
+                        ))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            this.settings
+                                .update(cx, |s, cx| s.update(cx, |v| v.strip_queue = true));
+                        })),
+                )
+            })
             .into_any_element()
     }
 

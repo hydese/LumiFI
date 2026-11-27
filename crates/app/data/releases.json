@@ -2,6 +2,20 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.6.1",
+      "date": "2026-11-27",
+      "title": "LumiFi 0.6.1",
+      "items": [
+        { "tag": "fixed", "title": "Molto più leggero", "text": "Mentre suona, LumiFi ridisegna le finestre una volta al secondo invece di quattro, le playlist e le cartelle disegnano solo i brani che si vedono, e le copertine grandi non restano tutte in memoria. Meno CPU, meno RAM, niente scatti." },
+        { "tag": "new", "title": "Equalizzatore come FL Studio", "text": "I punti si trascinano anche nella vista Semplice. Nella vista Avanzata la rotella su un punto lo stringe o lo allarga, e il doppio clic aggiunge o toglie un filtro. Dietro la curva si vede lo spettro di quello che suona. Il preset piatto si chiama Default." },
+        { "tag": "better", "title": "Finestra dell'equalizzatore", "text": "Si apre già della misura giusta, senza niente da scorrere, sullo schermo dove stai lavorando." },
+        { "tag": "new", "title": "Tempo nella striscia", "text": "Accanto alla barra c'è il tempo del brano; un clic passa al tempo che manca." },
+        { "tag": "better", "title": "Coda della striscia", "text": "Si apre e si chiude con le frecce triangolari, resta attaccata e centrata sotto la striscia, e Svuota è accanto al numero di brani." },
+        { "tag": "fixed", "title": "Mini player", "text": "Il quadrato mostra di nuovo tutta la riga del volume. Il menu del tasto destro si apre accanto al mouse anche su un secondo schermo. Il titolo lungo scorre all'inizio del brano e quando ci passi sopra, poi sta fermo." },
+        { "tag": "fixed", "title": "Coda", "text": "Trascinando un brano verso il basso finisce esattamente dove indica la riga." }
+      ]
+    },
+    {
       "version": "0.6.0",
       "date": "2026-11-26",
       "title": "LumiFi 0.6",

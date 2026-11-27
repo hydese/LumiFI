@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Rems,
-    Render, SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
+    Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Rems, Render,
+    SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
     prelude::*, rems, uniform_list,
 };
 
@@ -29,6 +29,8 @@ fn u(points: f32) -> Rems {
 }
 
 pub struct StripQueue {
+    /// The queue sits above the strip (the strip is docked at the bottom of the screen).
+    above: bool,
     playback: Entity<Playback>,
     library: Entity<Library>,
     scroll: UniformListScrollHandle,
@@ -43,9 +45,14 @@ impl StripQueue {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe(&playback, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
-            cx.observe(&settings(cx), |_, _, cx| cx.notify()),
+            cx.observe(&settings(cx), |this, settings, cx| {
+                this.above = settings.read(cx).value.mini_dock == crate::settings::Dock::Bottom;
+                cx.notify()
+            }),
         ];
+        let above = settings(cx).read(cx).value.mini_dock == crate::settings::Dock::Bottom;
         Self {
+            above,
             playback,
             library,
             scroll: UniformListScrollHandle::new(),
@@ -157,7 +164,7 @@ impl Render for StripQueue {
                             let to = position.max(at + 1);
                             let _ = drop_on.update(cx, |this, cx| {
                                 this.playback
-                                    .update(cx, |p, cx| p.move_in_queue(from, to, cx))
+                                    .update(cx, |p, cx| p.drop_in_queue(from, to, cx))
                             });
                         })
                         .on_click(move |_, _, cx| {
@@ -193,14 +200,11 @@ impl Render for StripQueue {
                     .id("strip-queue-header")
                     .h(u(40.))
                     .flex_none()
-                    .px(u(14.))
+                    .pl(u(14.))
+                    .pr(u(8.))
                     .flex()
                     .items_center()
                     .gap(u(8.))
-                    // The header moves the window, as the strip does.
-                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        crate::platform::start_drag(window)
-                    })
                     .child(
                         div()
                             .text_size(u(13.))
@@ -213,27 +217,49 @@ impl Render for StripQueue {
                             .text_color(theme.muted)
                             .child(summary(count, total)),
                     )
-                    .child(div().flex_1())
                     .when(count > 1, |d| {
-                        d.child(
-                            div()
-                                .id("strip-queue-clear")
-                                .px(u(8.))
-                                .h(u(24.))
-                                .flex()
-                                .items_center()
-                                .rounded(u(6.))
-                                .text_size(u(12.))
-                                .text_color(theme.muted)
-                                .cursor_pointer()
-                                .hover(|d| d.bg(theme.hover).text_color(theme.text))
-                                .child("Svuota")
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.playback.update(cx, |p, cx| p.clear_upcoming(cx))
-                                })),
-                        )
-                    }),
+                        d.child(div().text_size(u(11.5)).text_color(theme.faint).child("·"))
+                            .child(
+                                div()
+                                    .id("strip-queue-clear")
+                                    .text_size(u(11.5))
+                                    .text_color(theme.muted)
+                                    .cursor_pointer()
+                                    .hover(|d| d.text_color(theme.accent_text))
+                                    .child("Svuota")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.playback.update(cx, |p, cx| p.clear_upcoming(cx))
+                                    })),
+                            )
+                    })
+                    .child(div().flex_1())
+                    // The triangle that closes the queue, pointing back at the strip.
+                    .child(
+                        div()
+                            .id("strip-queue-close")
+                            .size(u(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(u(6.))
+                            .cursor_pointer()
+                            .opacity(0.7)
+                            .hover(|d| d.opacity(1.).bg(theme.hover))
+                            .child(icon(
+                                if self.above {
+                                    "triangle-down"
+                                } else {
+                                    "triangle-up"
+                                },
+                                9.,
+                                theme.text,
+                            ))
+                            .on_click(|_, _, cx| {
+                                let settings = settings(cx);
+                                settings
+                                    .update(cx, |s, cx| s.update(cx, |v| v.strip_queue = false));
+                            }),
+                    ),
             )
             .child(div().h_px().flex_none().bg(theme.hairline))
             .when(count == 0, |d| {

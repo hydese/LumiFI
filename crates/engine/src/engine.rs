@@ -45,6 +45,8 @@ struct Shared {
     consumer: Mutex<Option<Consumer<f32>>>,
     eq: Mutex<EqSettings>,
     eq_version: AtomicU64,
+    /// What is playing, for the equalizer's live spectrum.
+    scope: crate::spectrum::Scope,
 }
 
 /// One track in the stream, from the frame it starts at.
@@ -107,6 +109,7 @@ impl Engine {
                 consumer: Mutex::new(None),
                 eq: Mutex::new(EqSettings::default()),
                 eq_version: AtomicU64::new(0),
+                scope: crate::spectrum::Scope::default(),
             }),
             timeline: Arc::new(Mutex::new(Timeline::default())),
             decoder: None,
@@ -139,6 +142,21 @@ impl Engine {
     }
 
     /// Takes effect from the next track that starts.
+    /// Starts or stops copying what plays for [`Engine::spectrum`] (costs a little on the
+    /// audio thread, so only while the spectrum is on screen).
+    pub fn set_spectrum(&self, on: bool) {
+        self.shared.scope.set_on(on);
+    }
+
+    /// The live spectrum: `bands` levels in dB from 20 Hz to 20 kHz. Silence when paused.
+    pub fn spectrum(&self, bands: usize) -> Vec<f32> {
+        if self.is_paused() {
+            return vec![-120.0; bands];
+        }
+        let (samples, rate) = self.shared.scope.snapshot();
+        crate::spectrum::bands(&samples, rate, bands)
+    }
+
     pub fn set_replaygain(&mut self, mode: ReplayGain) {
         self.replaygain = mode;
     }
@@ -397,6 +415,7 @@ fn build_stream(
     let rate = config.stream.sample_rate;
     let mut eq_version = u64::MAX;
     let mut equalizer = Equalizer::new(&EqSettings::default(), channels, rate);
+    shared.scope.set_rate(rate);
     let stream = device.build_output_stream(
         config.stream,
         move |data: &mut [f32], _| {
@@ -422,6 +441,7 @@ fn build_stream(
                 return;
             };
             let volume = f32::from_bits(state.volume.load(Ordering::Relaxed));
+            let scope = state.scope.is_on();
             let mut played = 0_u64;
             for frame in data.chunks_mut(channels) {
                 if consumer.slots() < channels {
@@ -432,6 +452,9 @@ fn build_stream(
                     *sample = consumer.pop().unwrap_or(0.0);
                 }
                 equalizer.process_frame(frame);
+                if scope {
+                    state.scope.push(frame);
+                }
                 // At full volume the samples are left exactly as decoded.
                 if volume != 1.0 {
                     frame.iter_mut().for_each(|sample| *sample *= volume);
