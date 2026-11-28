@@ -1,0 +1,269 @@
+//! What LumiFi knows about the user's Spotify: tracks, liked songs, playlists, saved albums and
+//! followed artists. Readable from any thread (the library rows, the engine's opener) and saved
+//! to disk, so the library shows straight away at the next launch.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{LazyLock, RwLock};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpTrack {
+    pub id: String,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub artist_ids: Vec<String>,
+    pub album: String,
+    pub album_id: String,
+    pub duration_ms: u64,
+    /// Cover, about 300 pixels.
+    pub image: Option<String>,
+    /// Cover, about 640 pixels (for the now-playing views).
+    pub image_large: Option<String>,
+    pub number: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpPlaylist {
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+    pub image: Option<String>,
+    pub total: usize,
+    /// Changes when the playlist does: the tracks are fetched again only then.
+    pub snapshot: String,
+    pub tracks: Vec<String>,
+    /// `tracks` holds the whole playlist for `snapshot`.
+    pub loaded: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpAlbum {
+    pub id: String,
+    pub name: String,
+    pub artists: Vec<String>,
+    pub image: Option<String>,
+    pub year: String,
+    pub tracks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpArtist {
+    pub id: String,
+    pub name: String,
+    pub image: Option<String>,
+}
+
+/// An artist's page: popular tracks and albums.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtistPage {
+    pub top: Vec<String>,
+    pub albums: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct User {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Catalog {
+    pub user: Option<User>,
+    pub tracks: HashMap<String, SpTrack>,
+    /// "Brani che ti piacciono", newest first.
+    pub liked: Vec<String>,
+    #[serde(skip)]
+    pub liked_set: HashSet<String>,
+    pub playlists: Vec<SpPlaylist>,
+    /// Saved albums, newest first.
+    pub saved_albums: Vec<String>,
+    /// Followed artists.
+    pub followed: Vec<String>,
+    /// Every album and artist seen (saved, searched or opened).
+    pub albums: HashMap<String, SpAlbum>,
+    pub artists: HashMap<String, SpArtist>,
+    pub artist_pages: HashMap<String, ArtistPage>,
+    /// Playlists met in search, not among the user's.
+    pub found_playlists: HashMap<String, SpPlaylist>,
+}
+
+impl Catalog {
+    pub fn playlist(&self, id: &str) -> Option<&SpPlaylist> {
+        self.playlists
+            .iter()
+            .find(|p| p.id == id)
+            .or_else(|| self.found_playlists.get(id))
+    }
+
+    pub fn playlist_mut(&mut self, id: &str) -> Option<&mut SpPlaylist> {
+        match self.playlists.iter().position(|p| p.id == id) {
+            Some(i) => Some(&mut self.playlists[i]),
+            None => self.found_playlists.get_mut(id),
+        }
+    }
+
+    pub fn album(&self, id: &str) -> Option<&SpAlbum> {
+        self.albums.get(id)
+    }
+
+    pub fn artist(&self, id: &str) -> Option<&SpArtist> {
+        self.artists.get(id)
+    }
+
+    pub fn add_track(&mut self, track: SpTrack) {
+        if !track.id.is_empty() {
+            self.tracks.insert(track.id.clone(), track);
+        }
+    }
+
+    pub fn add_album(&mut self, album: SpAlbum) {
+        if album.id.is_empty() {
+            return;
+        }
+        // Keep the tracks already fetched when a listing brings the album without them.
+        let tracks = match self.albums.get(&album.id) {
+            Some(old) if album.tracks.is_empty() => old.tracks.clone(),
+            _ => album.tracks.clone(),
+        };
+        self.albums
+            .insert(album.id.clone(), SpAlbum { tracks, ..album });
+    }
+
+    pub fn add_artist(&mut self, artist: SpArtist) {
+        if artist.id.is_empty() {
+            return;
+        }
+        // A listing without a picture doesn't take away the one known.
+        let image = artist
+            .image
+            .clone()
+            .or_else(|| self.artists.get(&artist.id).and_then(|a| a.image.clone()));
+        self.artists
+            .insert(artist.id.clone(), SpArtist { image, ..artist });
+    }
+
+    fn rebuild(&mut self) {
+        self.liked_set = self.liked.iter().cloned().collect();
+    }
+
+    /// Paths of liked songs, for the shuffle top-up and the queue.
+    pub fn liked_paths(&self) -> Vec<PathBuf> {
+        self.liked.iter().map(|id| super::track_path(id)).collect()
+    }
+}
+
+static CATALOG: LazyLock<RwLock<Catalog>> = LazyLock::new(|| RwLock::new(Catalog::default()));
+
+pub fn catalog() -> &'static RwLock<Catalog> {
+    &CATALOG
+}
+
+/// Changes the catalog, then saves it and lets the windows know.
+pub fn update(change: impl FnOnce(&mut Catalog)) {
+    if let Ok(mut catalog) = CATALOG.write() {
+        change(&mut catalog);
+        catalog.rebuild();
+    }
+    save();
+    super::changed();
+}
+
+pub fn set_liked(id: &str, liked: bool) {
+    update(|c| {
+        c.liked.retain(|t| t != id);
+        if liked {
+            c.liked.insert(0, id.to_owned());
+        }
+    });
+}
+
+fn file() -> PathBuf {
+    super::core::folder().join("library.json")
+}
+
+fn save() {
+    let Ok(catalog) = CATALOG.read() else {
+        return;
+    };
+    if catalog.user.is_none() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(super::core::folder());
+    match serde_json::to_vec(&*catalog) {
+        Ok(bytes) => {
+            // Written aside and moved in place, so a crash never leaves half a file.
+            let target = file();
+            let temp = target.with_extension("json.tmp");
+            if std::fs::write(&temp, bytes).is_ok() {
+                let _ = std::fs::rename(&temp, &target);
+            }
+        }
+        Err(error) => log::warn!("spotify: cannot save the library: {error}"),
+    }
+}
+
+pub fn load_from_disk() {
+    let Some(loaded) = std::fs::read(file())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Catalog>(&bytes).ok())
+    else {
+        return;
+    };
+    if let Ok(mut catalog) = CATALOG.write() {
+        *catalog = loaded;
+        catalog.rebuild();
+    }
+}
+
+/// Signed out: nothing of that account stays.
+pub fn clear() {
+    if let Ok(mut catalog) = CATALOG.write() {
+        *catalog = Catalog::default();
+    }
+    let _ = std::fs::remove_file(file());
+    super::changed();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn albums_keep_their_tracks_when_listed_again() {
+        let mut c = Catalog::default();
+        c.add_album(SpAlbum {
+            id: "a".into(),
+            name: "Uno".into(),
+            tracks: vec!["t1".into(), "t2".into()],
+            ..Default::default()
+        });
+        c.add_album(SpAlbum {
+            id: "a".into(),
+            name: "Uno (nuovo nome)".into(),
+            ..Default::default()
+        });
+        let album = c.album("a").unwrap();
+        assert_eq!(album.name, "Uno (nuovo nome)");
+        assert_eq!(album.tracks.len(), 2);
+    }
+
+    #[test]
+    fn liked_set_follows_the_list() {
+        let mut c = Catalog {
+            liked: vec!["x".into(), "y".into()],
+            ..Default::default()
+        };
+        c.rebuild();
+        assert!(c.liked_set.contains("y"));
+        assert_eq!(c.liked_paths()[0], super::super::track_path("x"));
+    }
+}

@@ -11,8 +11,9 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 </div>
 
 > [!NOTE]
-> LumiFi è in sviluppo. Oggi ci sono la libreria, le playlist, la ricerca, i testi, il mini
-> player, l'equalizzatore a 10 bande e la riproduzione senza pause. Spotify arriva con la 1.0.
+> LumiFi è in beta (Beta 0.8). Ci sono Spotify (account Premium), la libreria del computer, le
+> playlist, la ricerca unica, i testi, il mini player con le skin, l'equalizzatore e la
+> riproduzione senza pause. Le beta si aggiornano da sole; la release vera è la 1.0.
 
 ## L'idea
 
@@ -26,8 +27,10 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 - 🎚️ **Equalizzatore vero.** Dieci bande, bass boost e gain, preamplificazione automatica
   (niente clipping), preset pronti e tuoi, salvato per ogni uscita audio; si apre anche in una
   finestra sua. La curva parametrica e i profili AutoEq arrivano dopo.
-- 🔌 **Servizi a scelta.** Spotify, Apple Music e gli altri si attivano dalle impostazioni; se
-  non li accendi, non li vedi.
+- 🟢 **Spotify dentro.** Accedi con il tuo account Premium: brani che ti piacciono, playlist,
+  album e artisti in cima alla libreria, suonati dal motore di LumiFi (320 kbps, con
+  equalizzatore e gapless), nella stessa coda dei tuoi file. Usa
+  [librespot](https://github.com/librespot-org/librespot): non è un client ufficiale.
 
 ## Provare LumiFi
 
@@ -122,9 +125,10 @@ cargo run --release -p lumifi-cli -- devices
    equalizzatore a 10 bande e parametrico con import AutoEq, striscia con la coda attaccata,
    coda da trascinare, una playlist per cartella, aspetto identico a LumiPDF. La modalità
    esclusiva arriva quando cpal la supporterà.
-5. **v0.7 — Skin e temi:** skin del mini player (file `.lumiskin`, vedi
-   [docs/SKINS.md](docs/SKINS.md)) con modalità creatore; temi della libreria.
-6. **v0.8 — Spotify**, poi LumiFi come dispositivo Spotify Connect.
+5. **v0.7 — Skin:** skin del mini player (file `.lumiskin`, vedi
+   [docs/SKINS.md](docs/SKINS.md)) con modalità creatore ed editor.
+6. **Beta 0.8 — Spotify:** accesso Premium, libreria Spotify, coda e ricerca uniche,
+   aggiornamenti automatici; poi temi della libreria e LumiFi come dispositivo Spotify Connect.
 7. **v0.9–0.12:** inglese e funzioni locali, Mac e installer, altri servizi (YouTube Music,
    SoundCloud, Apple Music, Last.fm), Jam per ascoltare insieme.
 8. **v1.0:** la release, con tutto quanto sopra.

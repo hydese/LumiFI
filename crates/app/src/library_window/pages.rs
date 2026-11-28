@@ -21,11 +21,11 @@ use crate::settings_page::Section;
 use crate::theme::Theme;
 use crate::widgets::{icon, logo};
 
-const CARD_MIN: f32 = 150.0;
-const CARD_GAP: f32 = 18.0;
+pub(super) const CARD_MIN: f32 = 150.0;
+pub(super) const CARD_GAP: f32 = 18.0;
 
 /// The page title with its count beside it, and a back arrow when there is history.
-fn page_header(
+pub(super) fn page_header(
     title: impl Into<SharedString>,
     count: Option<String>,
     can_go_back: bool,
@@ -62,7 +62,7 @@ fn page_header(
         .into_any_element()
 }
 
-fn back_button(theme: &Theme, cx: &mut Context<LibraryWindow>) -> impl IntoElement {
+pub(super) fn back_button(theme: &Theme, cx: &mut Context<LibraryWindow>) -> impl IntoElement {
     div()
         .id("back")
         .size(px(30.))
@@ -79,7 +79,7 @@ fn back_button(theme: &Theme, cx: &mut Context<LibraryWindow>) -> impl IntoEleme
 }
 
 /// The round ▶ that plays a whole page (Brani, an album, a playlist).
-fn play_round(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+pub(super) fn play_round(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .size(px(44.))
@@ -95,7 +95,7 @@ fn play_round(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
 }
 
 /// The shuffle icon next to it.
-fn shuffle_icon(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+pub(super) fn shuffle_icon(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .size(px(36.))
@@ -110,7 +110,7 @@ fn shuffle_icon(id: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
 }
 
 /// A random position in a list of `len`, for "Casuale".
-fn random_start(len: usize) -> usize {
+pub(super) fn random_start(len: usize) -> usize {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_usize(len);
@@ -132,7 +132,7 @@ impl LibraryWindow {
         f32::from(window.viewport_size().width) - sidebar - queue - 2.0 * CONTENT_PAD
     }
 
-    fn grid_columns(&self, window: &Window, compact: bool) -> (usize, f32) {
+    pub(super) fn grid_columns(&self, window: &Window, compact: bool) -> (usize, f32) {
         let width = self.content_width(window, compact);
         let columns = ((width + CARD_GAP) / (CARD_MIN + CARD_GAP))
             .floor()
@@ -626,7 +626,7 @@ impl LibraryWindow {
     /// A long list of tracks drawn only where it shows (a playlist or a folder can hold
     /// thousands): same rows and clicks as `track_rows`.
     #[allow(clippy::too_many_arguments)]
-    fn track_list(
+    pub(super) fn track_list(
         &self,
         key: &'static str,
         paths: std::rc::Rc<Vec<PathBuf>>,
@@ -642,12 +642,13 @@ impl LibraryWindow {
             let p = self.playback.read(cx);
             (p.current_path().map(Path::to_path_buf), !p.is_paused())
         };
-        let favorites: std::collections::HashSet<PathBuf> = self
+        let mut favorites: std::collections::HashSet<PathBuf> = self
             .playlists
             .read(cx)
             .get(FAVORITES)
             .map(|p| p.tracks.iter().cloned().collect())
             .unwrap_or_default();
+        favorites.extend(crate::spotify::liked_paths());
         let selected: std::collections::HashSet<PathBuf> = self.selection.iter().cloned().collect();
         uniform_list(key, paths.len(), move |range, _, _| {
             range
@@ -786,12 +787,13 @@ impl LibraryWindow {
         };
         let this = cx.entity().downgrade();
         let theme = *theme;
-        let favorites: std::collections::HashSet<std::path::PathBuf> = self
+        let mut favorites: std::collections::HashSet<std::path::PathBuf> = self
             .playlists
             .read(cx)
             .get(crate::playlists::FAVORITES)
             .map(|p| p.tracks.iter().cloned().collect())
             .unwrap_or_default();
+        favorites.extend(crate::spotify::liked_paths());
         let selected: std::collections::HashSet<std::path::PathBuf> =
             self.selection.iter().cloned().collect();
         div()
@@ -1158,18 +1160,26 @@ impl LibraryWindow {
             theme,
             cx,
         );
-        if found.is_empty() && playlists.is_empty() {
+        // Spotify first, then the computer.
+        let spotify_found = if more.is_none() {
+            self.render_sp_found(theme, cx)
+        } else {
+            None
+        };
+        let searching_spotify = self.spotify.read(cx).signed_in();
+        if found.is_empty() && playlists.is_empty() && spotify_found.is_none() {
             return div()
                 .flex_1()
                 .flex()
                 .flex_col()
                 .child(header)
-                .child(
-                    div()
-                        .px(px(CONTENT_PAD))
-                        .text_color(theme.muted)
-                        .child("Nessun brano, artista, album o playlist corrisponde."),
-                )
+                .child(div().px(px(CONTENT_PAD)).text_color(theme.muted).child(
+                    if searching_spotify {
+                        "Cerco anche su Spotify…"
+                    } else {
+                        "Nessun brano, artista, album o playlist corrisponde."
+                    },
+                ))
                 .into_any_element();
         }
         let (_, card) = self.grid_columns(window, compact);
@@ -1312,9 +1322,10 @@ impl LibraryWindow {
             .overflow_y_scroll()
             .pb(px(24.))
             .child(header)
+            .children(spotify_found)
             .when(shown_tracks > 0, |d| {
                 d.child(section(
-                    "Brani",
+                    "Brani sul computer",
                     "more-tracks",
                     all_tracks.len(),
                     SearchMore::Tracks,

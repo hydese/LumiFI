@@ -13,7 +13,7 @@ use crate::library::{Library, library};
 use crate::playback::playback;
 use crate::settings::{GainMode, MiniStyle, Settings, SettingsModel, StartWith, settings};
 use crate::theme::{Theme, ThemeMode};
-use crate::updates::{UpdateState, updates};
+use crate::updates::{Install, UpdateState, updates};
 use crate::widgets::{badge, icon, logo, radio, segment, segments, switch};
 
 const REPOSITORY: &str = "https://github.com/hydese/LumiFI";
@@ -82,6 +82,7 @@ impl SettingsPage {
         let library = library(cx);
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.observe(&crate::spotify::spotify(cx), |_, _, cx| cx.notify()),
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&playback(cx), |_, _, cx| cx.notify()),
@@ -241,7 +242,7 @@ impl SettingsPage {
             Section::Audio => self.audio(&value, &theme, cx),
             Section::Library => self.library_page(&value, &theme, cx),
             Section::Equalizer => self.eq.update(cx, |p, cx| p.render_panel(window, cx)),
-            Section::Services => services(&theme),
+            Section::Services => services(&theme, cx),
             Section::Appearance => self.appearance(&value, &theme, cx),
             Section::About => about(&theme, cx),
         };
@@ -456,24 +457,54 @@ impl SettingsPage {
     // Generale --------------------------------------------------------------------------------
 
     fn general(&self, value: &Settings, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let version = format!("LumiFi {}", env!("CARGO_PKG_VERSION"));
+        let version = crate::updates::current_label();
         let start = value.start_with;
+        let auto_update = value.auto_update;
         let resume = value.resume;
         let beta = value.beta;
         let check_updates = value.check_updates;
         let update_state = updates(cx).read(cx).state.clone();
+        let (install, can_install) = {
+            let u = updates(cx).read(cx);
+            (u.install.clone(), u.can_install())
+        };
         let update_status: SharedString = match &update_state {
             UpdateState::Idle => "Non ancora controllato".into(),
             UpdateState::Checking => "Controllo in corso…".into(),
             UpdateState::UpToDate { checked_at } => {
                 format!("Hai l'ultima versione · controllato {checked_at}").into()
             }
-            UpdateState::Available(release) => {
-                format!("È disponibile LumiFi {}", release.version).into()
-            }
+            UpdateState::Available(release) => match &install {
+                Install::Downloading(Some(f)) => {
+                    format!("Download in corso… {}%", (f * 100.0).round() as u32).into()
+                }
+                Install::Downloading(None) => "Download in corso…".into(),
+                Install::Ready(_) if auto_update => {
+                    "Scaricato. Si installa quando chiudi LumiFi, oppure riavvia ora.".into()
+                }
+                Install::Ready(_) => "Scaricato. Riavvia LumiFi per completare.".into(),
+                Install::Installing => "Installazione in corso…".into(),
+                Install::Failed(reason) => {
+                    format!("L'aggiornamento non è stato installato: {reason}").into()
+                }
+                Install::None => format!(
+                    "È disponibile LumiFi {}",
+                    crate::updates::label(&release.version)
+                )
+                .into(),
+            },
             UpdateState::Failed => "Non riesco a raggiungere GitHub. Riprova più tardi.".into(),
         };
-        let update_button = if matches!(update_state, UpdateState::Available(_)) {
+        let update_button = if matches!(update_state, UpdateState::Available(_))
+            && can_install
+            && matches!(install, Install::Ready(_))
+        {
+            outline_button("update-restart", "Riavvia per aggiornare", theme)
+                .bg(theme.accent)
+                .text_color(theme.on_accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .on_click(|_, _, cx| cx.defer(crate::updates::restart_now))
+        } else if matches!(update_state, UpdateState::Available(_)) {
             outline_button("update-now", "Aggiorna", theme)
                 .bg(theme.accent)
                 .text_color(theme.on_accent)
@@ -546,13 +577,23 @@ impl SettingsPage {
                         .into_any_element(),
                     row(
                         "Cerca aggiornamenti all'avvio",
-                        Some("LumiFi controlla su GitHub se c'è una versione nuova. È l'unica volta che va in rete da solo."),
+                        Some("LumiFi controlla su GitHub se c'è una versione nuova, all'avvio e ogni qualche ora."),
                         switch(check_updates, theme).id("check-updates").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| this.change(cx, |v| v.check_updates = !v.check_updates),
                         )),
                         theme,
                     )
                     .into_any_element(),
+                    // On a beta build every beta comes anyway, until the 1.0.
+                    if crate::updates::is_beta() {
+                        row(
+                            "Versioni beta",
+                            Some("Stai usando una beta: ricevi tutte le nuove beta finché non esce la 1.0."),
+                            switch(true, theme).opacity(0.5),
+                            theme,
+                        )
+                        .into_any_element()
+                    } else {
                     row(
                         "Versioni beta",
                         Some("Ricevi le novità prima degli altri. Possono avere qualche difetto; torni alla versione stabile quando vuoi."),
@@ -565,7 +606,8 @@ impl SettingsPage {
                         )),
                         theme,
                     )
-                    .into_any_element(),
+                    .into_any_element()
+                    },
                     div()
                         .px(px(18.))
                         .py(px(12.))
@@ -589,17 +631,32 @@ impl SettingsPage {
                                 .child(
                                     install_card(
                                         "Automaticamente",
-                                        "Scaricate in silenzio e installate quando chiudi LumiFi.",
-                                        false,
+                                        "Scaricati in background e installati quando chiudi LumiFi.",
+                                        auto_update,
                                     )
-                                    .opacity(0.55)
-                                    .child(badge("In arrivo", theme)),
+                                    .id("update-auto")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.change(cx, |v| v.auto_update = true);
+                                        updates(cx).update(cx, |u, cx| {
+                                            if u.can_install() {
+                                                u.download(cx);
+                                            }
+                                        });
+                                    })),
                                 )
-                                .child(install_card(
-                                    "Chiedimi prima",
-                                    "LumiFi ti avvisa e installa quando fai clic.",
-                                    true,
-                                )),
+                                .child(
+                                    install_card(
+                                        "Chiedimi prima",
+                                        "LumiFi ti avvisa e scegli tu quando.",
+                                        !auto_update,
+                                    )
+                                    .id("update-ask")
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.change(cx, |v| v.auto_update = false)
+                                    })),
+                                ),
                         )
                         .into_any_element(),
                 ],
@@ -1419,12 +1476,104 @@ fn mini_preview(style: MiniStyle, theme: &Theme) -> AnyElement {
     }
 }
 
-fn services(theme: &Theme) -> AnyElement {
-    let list = [
-        (
-            "Spotify",
-            "Le tue playlist e la libreria nel player. Serve Premium; client non ufficiale.",
+/// The Spotify account: sign in, the account in use, sync and sign out.
+fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
+    use crate::spotify::{Status, spotify};
+    let model = spotify(cx);
+    let (status, syncing, user) = {
+        let s = model.read(cx);
+        (s.status.clone(), s.syncing, s.user_name())
+    };
+    let counts = crate::spotify::catalog()
+        .read()
+        .map(|c| (c.liked.len(), c.playlists.len()))
+        .unwrap_or((0, 0));
+    let line: SharedString = match &status {
+        Status::SignedOut => {
+            "Le tue playlist e i brani che ti piacciono, suonati da LumiFi. Serve Spotify Premium."
+                .into()
+        }
+        Status::SigningIn => {
+            "Accedi nella pagina di Spotify che si è aperta nel browser, poi torna qui.".into()
+        }
+        Status::Connecting => "Collegamento a Spotify…".into(),
+        Status::SignedIn => format!(
+            "Collegato come {} · {} brani che ti piacciono · {} playlist{}",
+            user.unwrap_or_else(|| "te".into()),
+            crate::library_window::parts::thousands(counts.0),
+            counts.1,
+            if syncing { " · aggiornamento…" } else { "" }
+        )
+        .into(),
+        Status::Failed(error) => format!("Non collegato: {error}").into(),
+    };
+    let buttons = div().flex().gap(px(8.)).flex_none();
+    let buttons = match status {
+        Status::SignedIn => buttons
+            .child(outline_button("sp-sync", "Aggiorna", theme).on_click(
+                cx.listener(|_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.sync(cx))),
+            ))
+            .child(
+                outline_button("sp-out", "Esci", theme).on_click(cx.listener(
+                    |_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.sign_out(cx)),
+                )),
+            ),
+        Status::SigningIn => buttons.child(outline_button("sp-cancel", "Annulla", theme).on_click(
+            cx.listener(|_, _: &ClickEvent, _, cx| {
+                spotify(cx).update(cx, |s, cx| s.cancel_sign_in(cx))
+            }),
+        )),
+        Status::Connecting => buttons,
+        Status::SignedOut | Status::Failed(_) => buttons.child(
+            outline_button("sp-in", "Accedi con Spotify", theme)
+                .bg(theme.accent)
+                .text_color(theme.on_accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    spotify(cx).update(cx, |s, cx| s.sign_in(cx))
+                })),
         ),
+    };
+    div()
+        .px(px(18.))
+        .py(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .child(
+            div()
+                .size(px(36.))
+                .flex_none()
+                .rounded(px(9.))
+                .bg(theme.accent_soft)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("note", 17., theme.accent_text)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Spotify"))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .line_height(px(17.))
+                        .child(line),
+                ),
+        )
+        .child(buttons)
+        .into_any_element()
+}
+
+fn services(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
+    let spotify = spotify_card(theme, cx);
+    let list = [
         (
             "Apple Music",
             "Comanda Music.app: playlist, play, pausa e salto. Solo su Mac.",
@@ -1446,12 +1595,11 @@ fn services(theme: &Theme) -> AnyElement {
                 .flex_col()
                 .gap(px(4.))
                 .child(title("Servizi"))
-                .child(
-                    div()
-                        .text_color(theme.muted)
-                        .child("Un servizio spento non compare da nessuna parte nell'app."),
-                ),
+                .child(div().text_color(theme.muted).child(
+                "Spotify è la parte principale di LumiFi; gli altri servizi arrivano più avanti.",
+            )),
         )
+        .child(group("", theme, vec![spotify]))
         .child(group(
             "",
             theme,
@@ -1497,7 +1645,7 @@ fn services(theme: &Theme) -> AnyElement {
 }
 
 fn about(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
-    let version = format!("LumiFi {}", env!("CARGO_PKG_VERSION"));
+    let version = crate::updates::current_label();
     let link = |id: &'static str, label: &'static str, url: &'static str| {
         div()
             .id(id)

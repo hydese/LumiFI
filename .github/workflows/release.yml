@@ -1,8 +1,15 @@
-# Builds a release from a version tag (v0.1.0, v0.2.0-beta.1, ...) and saves it as a DRAFT on
-# GitHub. Nothing is public until someone publishes the draft from the Releases page.
+# Builds LumiFi from a version tag and publishes it, so LumiFi can update itself.
 #
-# To release: set the version in Cargo.toml ([workspace.package]), commit, then
-#   git tag v0.1.0 && git push origin v0.1.0
+# Only when asked: set the version in Cargo.toml ([workspace.package]) and give it an entry in
+# crates/app/data/releases.json, commit, then
+#   git tag v0.8.0-beta && git push origin v0.8.0-beta
+#
+# Betas (a version with "-beta") are published straight away as pre-releases: LumiFi finds them
+# and installs them (automatically, or when you click, as chosen in Settings). A version without
+# "-" (1.0 onwards) is saved as a DRAFT and goes public only when published from the Releases page.
+#
+# Files on each release: LumiFi-windows-x64.zip (LumiFi.exe inside) and its .sha256, which the
+# app checks before installing. macOS joins with 0.10.
 name: Release
 
 on:
@@ -27,48 +34,33 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME doesn't match Cargo.toml (v$version)"; exit 1
           fi
 
-  build:
-    name: ${{ matrix.name }}
+  windows:
+    name: Windows (x64)
     needs: check
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          - name: macOS (Apple Silicon)
-            os: macos-latest
-            suffix: macos-arm64
-          - name: Windows (x64)
-            os: windows-latest
-            suffix: windows-x64
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo build --release --workspace
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          mkdir -p out
-          version="${GITHUB_REF_NAME#v}"
-          packaging/macos/make-app.sh target/release/lumifi "$version" out
-          ditto -c -k --keepParent out/LumiFi.app "out/LumiFi-${GITHUB_REF_NAME}-${{ matrix.suffix }}.zip"
-          rm -rf out/LumiFi.app
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
+      - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory out | Out-Null
-          Copy-Item target/release/lumifi.exe LumiFi.exe
-          Compress-Archive LumiFi.exe "out/LumiFi-$env:GITHUB_REF_NAME-${{ matrix.suffix }}.zip"
+          New-Item -ItemType Directory pack | Out-Null
+          Copy-Item target/release/lumifi.exe pack/LumiFi.exe
+          Compress-Archive pack/LumiFi.exe out/LumiFi-windows-x64.zip
+          $hash = (Get-FileHash out/LumiFi-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Path out/LumiFi-windows-x64.zip.sha256 -Value "$hash  LumiFi-windows-x64.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.suffix }}
+          name: release-windows-x64
           path: out/*
 
-  draft:
-    name: Draft release
-    needs: build
+  publish:
+    name: Publish
+    needs: windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -76,10 +68,29 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Notes from releases.json
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          data = json.load(open("crates/app/data/releases.json", encoding="utf-8"))
+          entry = next((r for r in data["releases"] if r["version"] == version), None)
+          lines = []
+          if entry:
+              for item in entry["items"]:
+                  lines.append(f"- **{item['title']}**: {item['text']}")
+          lines.append("")
+          lines.append("Download: LumiFi-windows-x64.zip, poi apri LumiFi.exe. Le copie già installate si aggiornano da sole.")
+          open("notes.md", "w", encoding="utf-8").write("\n".join(lines))
+          title = entry["title"] if entry else f"LumiFi {version}"
+          open("title.txt", "w", encoding="utf-8").write(title)
+          EOF
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prerelease=""
-          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease";; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --generate-notes $prerelease \
-            --title "LumiFi $GITHUB_REF_NAME"
+          case "$GITHUB_REF_NAME" in
+            *-*) mode="--prerelease" ;;
+            *)   mode="--draft" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" dist/* $mode \
+            --title "$(cat title.txt)" --notes-file notes.md

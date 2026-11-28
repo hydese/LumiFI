@@ -134,12 +134,22 @@ impl Playlists {
         }
     }
 
+    /// The heart: LumiFi's Preferiti for files, "Brani che ti piacciono" for Spotify tracks.
     pub fn is_favorite(&self, path: &Path) -> bool {
+        if let Some(id) = crate::spotify::track_id(path) {
+            return crate::spotify::Spotify::is_liked(id);
+        }
         self.get(FAVORITES)
             .is_some_and(|p| p.tracks.iter().any(|t| t == path))
     }
 
     pub fn toggle_favorite(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(id) = crate::spotify::track_id(path) {
+            let id = id.to_owned();
+            crate::spotify::spotify(cx).update(cx, |s, cx| s.toggle_like(&id, cx));
+            cx.notify();
+            return;
+        }
         if self.is_favorite(path) {
             self.remove_track(FAVORITES, path, cx);
         } else {

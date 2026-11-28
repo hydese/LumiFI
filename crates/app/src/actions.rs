@@ -62,6 +62,7 @@ pub fn bind_keys(cx: &mut App) {
 pub fn register_global(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| {
         playback(cx).update(cx, |p, _| p.save_session());
+        crate::updates::before_quit(cx);
         cx.quit();
     });
     cx.on_action(|_: &ToggleOnTop, cx| {

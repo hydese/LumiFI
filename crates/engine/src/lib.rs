@@ -22,7 +22,9 @@ pub mod spectrum;
 pub use engine::{Engine, Loaded};
 pub use error::{EngineError, Result};
 pub use player::Player;
-pub use source::{Artwork, Source, TrackInfo, TrackTags};
+pub use source::{
+    Artwork, RemoteOpener, RemoteStream, Source, TrackInfo, TrackTags, is_remote, set_remote_opener,
+};
 
 /// Formats a duration as `m:ss`, or `h:mm:ss` from one hour up.
 pub fn format_time(duration: std::time::Duration) -> String {

@@ -125,6 +125,15 @@ pub struct TrackLabel {
 }
 
 pub fn label(data: &LibraryData, path: &Path) -> TrackLabel {
+    if let Some(d) = crate::spotify::describe(path) {
+        return TrackLabel {
+            title: d.title,
+            artist: d.artist,
+            album: d.album,
+            cover: d.cover,
+            duration: d.duration.map(lumifi_engine::format_time),
+        };
+    }
     match data.by_path.get(path) {
         Some(&i) => {
             let t = &data.tracks[i];

@@ -10,7 +10,7 @@ use super::LibraryWindow;
 use super::parts::thousands;
 use crate::settings::Settings;
 use crate::theme::{Theme, ThemeMode};
-use crate::updates::CURRENT;
+use crate::updates::{CURRENT, Install, label};
 use crate::widgets::{badge, icon, logo};
 
 const WELCOME_STEPS: usize = 5;
@@ -127,6 +127,40 @@ impl LibraryWindow {
             return div().into_any_element();
         };
         let url = release.url.clone();
+        let (can_install, install) = {
+            let u = self.updates.read(cx);
+            (u.can_install(), u.install.clone())
+        };
+        let footer: SharedString = if !can_install {
+            "Questa copia di LumiFi non può aggiornarsi da sola: scarica la nuova versione da GitHub."
+                .into()
+        } else {
+            match &install {
+                Install::Downloading(Some(f)) => {
+                    format!("Download in corso… {}%", (f * 100.0).round() as u32).into()
+                }
+                Install::Downloading(None) => "Download in corso…".into(),
+                Install::Ready(_) => "Scaricato. Riavvia LumiFi per completare.".into(),
+                Install::Installing => "Installazione in corso…".into(),
+                Install::Failed(reason) => {
+                    format!("L'aggiornamento non è stato installato: {reason}").into()
+                }
+                Install::None => {
+                    "Si installa in pochi secondi; quello che stai ascoltando riparte da dove era."
+                        .into()
+                }
+            }
+        };
+        let busy = matches!(install, Install::Downloading(_) | Install::Installing);
+        let main_label: &'static str = if !can_install {
+            "Scarica da GitHub"
+        } else if matches!(install, Install::Failed(_)) {
+            "Riprova"
+        } else if matches!(install, Install::Ready(_)) {
+            "Riavvia per aggiornare"
+        } else {
+            "Aggiorna e riavvia"
+        };
         modal_backdrop(theme)
             .child(
                 div()
@@ -160,16 +194,15 @@ impl LibraryWindow {
                                             .text_size(px(18.))
                                             .font_weight(FontWeight::BOLD)
                                             .child(format!(
-                                                "È disponibile LumiFi {}{}",
-                                                release.version,
-                                                if release.prerelease { " (beta)" } else { "" }
+                                                "È disponibile LumiFi {}",
+                                                label(&release.version)
                                             )),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(12.5))
                                             .text_color(theme.muted)
-                                            .child(format!("Tu hai la {CURRENT}")),
+                                            .child(format!("Tu hai la {}", label(CURRENT))),
                                     ),
                             ),
                     )
@@ -214,25 +247,32 @@ impl LibraryWindow {
                         div()
                             .text_size(px(12.))
                             .text_color(theme.muted)
-                            .child("L'installazione automatica arriva con l'installer. Per ora scarichi la nuova versione da GitHub."),
+                            .child(footer),
                     )
                     .child(
                         div()
                             .flex()
                             .justify_end()
                             .gap(px(8.))
+                            .child(button("update-later", "Più tardi", false, theme).on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.updates.update(cx, |u, cx| u.set_dialog(false, cx))
+                                }),
+                            ))
                             .child(
-                                button("update-later", "Più tardi", false, theme).on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.updates.update(cx, |u, cx| u.set_dialog(false, cx))
-                                    }),
-                                ),
-                            )
-                            .child(
-                                button("update-download", "Scarica da GitHub", true, theme)
+                                button("update-download", main_label, true, theme)
+                                    .when(busy, |b| b.opacity(0.5))
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        cx.open_url(&url);
-                                        this.updates.update(cx, |u, cx| u.set_dialog(false, cx))
+                                        if busy {
+                                            return;
+                                        }
+                                        if can_install {
+                                            this.updates
+                                                .update(cx, |u, cx| u.install_and_restart(cx));
+                                        } else {
+                                            cx.open_url(&url);
+                                            this.updates.update(cx, |u, cx| u.set_dialog(false, cx))
+                                        }
                                     })),
                             ),
                     ),
@@ -294,10 +334,12 @@ impl LibraryWindow {
                                             .child(format!("Novità di {}", release.title)),
                                     )
                                     .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .text_color(theme.muted)
-                                            .child(format!("Versione {}", release.version)),
+                                        div().text_size(px(12.5)).text_color(theme.muted).child(
+                                            format!(
+                                                "Versione {}",
+                                                crate::updates::label(&release.version)
+                                            ),
+                                        ),
                                     ),
                             ),
                     )

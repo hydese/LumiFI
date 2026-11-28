@@ -21,6 +21,7 @@ mod settings_page;
 mod skin;
 mod skin_doc;
 mod skin_editor;
+mod spotify;
 mod strip_queue;
 mod text_input;
 mod theme;
@@ -91,6 +92,7 @@ fn main() {
         playlists::Playlists::install(cx);
         lyrics::LyricsModel::install(cx);
         skin::install_active(cx);
+        spotify::Spotify::install(cx);
         updates::Updates::install(check_updates, beta, cx);
 
         actions::bind_keys(cx);
@@ -109,6 +111,7 @@ fn main() {
             cx.defer(|cx| {
                 if !windows::player_is_open(cx) {
                     playback::playback(cx).update(cx, |p, _| p.save_session());
+                    updates::before_quit(cx);
                     cx.quit();
                 }
             });

@@ -2,6 +2,18 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.8.0-beta",
+      "date": "2026-11-28",
+      "title": "LumiFi Beta 0.8",
+      "items": [
+        { "tag": "new", "title": "Spotify", "text": "Accedi con il tuo account Spotify Premium (Impostazioni › Servizi, o dalla barra laterale): i brani che ti piacciono, le tue playlist, gli album salvati e gli artisti che segui sono in cima alla libreria. Suonano nel motore di LumiFi, a 320 kbps, con equalizzatore, spettro e gapless; il cuore li aggiunge a Brani che ti piacciono anche su Spotify." },
+        { "tag": "new", "title": "Una coda sola", "text": "Brani di Spotify e del computer nella stessa coda, con lo shuffle di LumiFi. Quando la coda finisce in casuale, continua con i brani che ti piacciono." },
+        { "tag": "new", "title": "Ricerca unica", "text": "La barra di ricerca cerca su Spotify e sul computer insieme. Invio suona il primo brano trovato." },
+        { "tag": "new", "title": "Aggiornamenti automatici", "text": "Le nuove beta si scaricano e si installano da sole: in Impostazioni › Generale scegli se in automatico quando chiudi LumiFi, o quando lo dici tu." },
+        { "tag": "better", "title": "Sul computer", "text": "Album, artisti, brani e cartelle del computer restano tutti lì, sotto Spotify nella barra laterale." }
+      ]
+    },
+    {
       "version": "0.7.1",
       "date": "2026-11-28",
       "title": "LumiFi 0.7.1",

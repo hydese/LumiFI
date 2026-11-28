@@ -72,6 +72,11 @@ pub struct Playback {
     fine_clock: std::cell::Cell<bool>,
     /// Position at the last session save.
     saved_position: Duration,
+    /// A Spotify track being opened in the background: it starts when ready.
+    pending: Option<PathBuf>,
+    _pending: Option<Task<()>>,
+    _prefetch: Option<Task<()>>,
+    executor: gpui::BackgroundExecutor,
     _ticker: Task<()>,
 }
 
@@ -122,6 +127,10 @@ impl Playback {
             fine_clock: std::cell::Cell::new(false),
             top_up_exhausted: None,
             saved_position: Duration::ZERO,
+            pending: None,
+            _pending: None,
+            _prefetch: None,
+            executor: cx.background_executor().clone(),
             _ticker: ticker,
         }
     }
@@ -249,9 +258,53 @@ impl Playback {
         }
     }
 
+    /// A Spotify track is being opened (the windows can say "Caricamento…").
+    pub fn is_loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Opens `path` at `start`. Keeps the player paused when `play` is false.
     fn load(&mut self, path: &Path, start: Duration, play: bool, cx: &mut Context<Self>) {
         log::info!("load {} at {:?} (play: {play})", path.display(), start);
+        // Spotify: open it in the background first (it needs the network), then load it here.
+        if lumifi_engine::is_remote(path) && !crate::spotify::stream::is_ready(path) {
+            self.engine.clear();
+            self.loaded = false;
+            self.gapless_next = None;
+            if self.now.as_ref().is_none_or(|n| n.path != path) {
+                self.set_now(describe_remote(path), cx);
+            }
+            self.paused = !play;
+            self.error = None;
+            self.pending = Some(path.to_path_buf());
+            let wanted = path.to_path_buf();
+            let job = {
+                let path = wanted.clone();
+                cx.background_spawn(async move { crate::spotify::stream::prepare(&path) })
+            };
+            self._pending = Some(cx.spawn(async move |this, cx| {
+                let result = job.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.pending.as_deref() != Some(wanted.as_path()) {
+                        return;
+                    }
+                    this.pending = None;
+                    match result {
+                        Ok(()) => this.load(&wanted, start, play, cx),
+                        Err(error) => {
+                            log::warn!("cannot open {}: {error:#}", wanted.display());
+                            this.error = Some(SharedString::from(format!("Spotify: {error}")));
+                            this.paused = true;
+                            cx.notify();
+                        }
+                    }
+                });
+            }));
+            cx.notify();
+            return;
+        }
+        self.pending = None;
+        self._pending = None;
         self.apply_audio_settings(cx);
         self.engine.set_volume(self.effective_volume());
         match self.engine.load(path, start, play) {
@@ -319,6 +372,14 @@ impl Playback {
         let next = self.queue.peek_after_end().map(Path::to_path_buf);
         if next != self.gapless_next {
             self.engine.set_next(next.clone());
+            // A Spotify track opens ahead, so it follows without a gap.
+            if let Some(next) = next.clone().filter(|n| lumifi_engine::is_remote(n)) {
+                self._prefetch = Some(self.executor.spawn(async move {
+                    if let Err(error) = crate::spotify::stream::prepare(&next) {
+                        log::info!("cannot open the next track ahead: {error:#}");
+                    }
+                }));
+            }
             self.gapless_next = next;
         }
     }
@@ -346,10 +407,20 @@ impl Playback {
         }
         let data = library.read(cx).data();
         let queued = self.queue.paths();
+        // Spotify's liked songs join the pool when the queue is Spotify's.
+        let liked: Vec<PathBuf> = if self.queue.current().is_some_and(crate::spotify::is_spotify) {
+            crate::spotify::catalog()
+                .read()
+                .map(|c| c.liked_paths())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut pool: Vec<&PathBuf> = data
             .tracks
             .iter()
             .map(|t| &t.path)
+            .chain(liked.iter())
             .filter(|p| !queued.contains(p.as_path()))
             .collect();
         if pool.is_empty() {
@@ -389,14 +460,18 @@ impl Playback {
             self.heard_index = index;
             self.queue.advance_on_end();
             self.gapless_next = None;
-            let now = Source::open(&heard).ok().map(|source| {
-                describe(&Loaded {
-                    path: heard.clone(),
-                    info: source.info().clone(),
-                    tags: source.tags().clone(),
-                    artwork: source.artwork().cloned(),
+            let now = if lumifi_engine::is_remote(&heard) {
+                describe_remote(&heard)
+            } else {
+                Source::open(&heard).ok().map(|source| {
+                    describe(&Loaded {
+                        path: heard.clone(),
+                        info: source.info().clone(),
+                        tags: source.tags().clone(),
+                        artwork: source.artwork().cloned(),
+                    })
                 })
-            });
+            };
             self.set_now(now, cx);
             self.queue_gapless();
             self.save_session();
@@ -543,7 +618,7 @@ impl Playback {
             return;
         }
         if let Some(path) = self.queue.current().map(Path::to_path_buf)
-            && path.exists()
+            && (path.exists() || lumifi_engine::is_remote(&path))
         {
             self.load(&path, Duration::from_millis(session.position_ms), false, cx);
         }
@@ -561,6 +636,9 @@ impl Playback {
     // Controls ----------------------------------------------------------------------------
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.pending.is_some() {
+            return;
+        }
         if !self.loaded {
             if let Some(path) = self.queue.current().map(Path::to_path_buf) {
                 self.load(&path, Duration::ZERO, true, cx);
@@ -655,6 +733,14 @@ impl Playback {
             self.load(&path, position, false, cx);
             return;
         }
+        // Spotify opens the stream again at the new place, in the background.
+        if lumifi_engine::is_remote(&now.path) {
+            let path = now.path.clone();
+            let play = !self.paused;
+            self.load(&path, position, play, cx);
+            self.notified_position = position;
+            return;
+        }
         match self.engine.seek(position) {
             Ok(_) => {
                 self.heard_index = 0;
@@ -724,6 +810,9 @@ fn describe(loaded: &Loaded) -> NowPlaying {
 
 /// A short description of the file's format: "FLAC · 24/96", "MP3 · 44,1 kHz".
 fn quality(info: &lumifi_engine::TrackInfo) -> String {
+    if let Some(kbps) = info.codec.strip_prefix("spotify-") {
+        return format!("Spotify · {kbps} kbps");
+    }
     let codec = info.codec.to_uppercase();
     let khz = info.sample_rate as f32 / 1000.0;
     let rate = if khz.fract() == 0.0 {
@@ -787,4 +876,36 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// What the windows show for a Spotify track while it opens (and after a gapless switch), from
+/// what the library knows about it.
+fn describe_remote(path: &Path) -> Option<NowPlaying> {
+    let d = crate::spotify::describe(path)?;
+    let cover = d
+        .cover
+        .as_ref()
+        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|data| {
+            cover_image(&Artwork {
+                media_type: Some("image/jpeg".into()),
+                data,
+            })
+        });
+    let subtitle = match (d.artist.is_empty(), d.album.is_empty()) {
+        (false, false) => format!("{} · {}", d.artist, d.album),
+        (false, true) => d.artist.to_string(),
+        _ => d.album.to_string(),
+    };
+    Some(NowPlaying {
+        path: path.to_path_buf(),
+        title: d.title,
+        artist: (!d.artist.is_empty()).then_some(d.artist),
+        album: (!d.album.is_empty()).then_some(d.album),
+        lyrics: None,
+        subtitle: subtitle.into(),
+        cover,
+        duration: d.duration,
+        quality: "Spotify".into(),
+    })
 }

@@ -6,6 +6,7 @@ mod overlays;
 mod pages;
 pub(crate) mod parts;
 mod queue_panel;
+mod spotify_pages;
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +62,13 @@ pub enum Page {
     Search,
     NowPlaying,
     Settings,
+    /// Spotify: "Brani che ti piacciono".
+    SpLiked,
+    SpPlaylist(String),
+    SpAlbums,
+    SpAlbum(String),
+    SpArtists,
+    SpArtist(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -82,6 +90,9 @@ pub struct LibraryWindow {
     search_more: Option<SearchMore>,
     lyrics: Entity<LyricsModel>,
     updates: Entity<Updates>,
+    spotify: Entity<crate::spotify::Spotify>,
+    /// The library opened on Spotify once it connected (only the first time).
+    spotify_home_done: bool,
     page: Page,
     /// Pages to go back to.
     history: Vec<Page>,
@@ -132,6 +143,13 @@ impl LibraryWindow {
         let playlists = playlists(cx);
         let lyrics = lyrics(cx);
         let updates = updates(cx);
+        let spotify = crate::spotify::spotify(cx);
+        // Spotify comes first when it is in use.
+        let start_page = if crate::spotify::core::has_saved_login() {
+            Page::SpLiked
+        } else {
+            Page::Albums
+        };
         let search = cx.new(|cx| TextInput::new("Cerca brani, album, artisti", cx));
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
@@ -163,6 +181,20 @@ impl LibraryWindow {
                 cx.notify();
             }),
             cx.observe(&updates, |_, _, cx| cx.notify()),
+            cx.observe(&spotify, |this, spotify, cx| {
+                // Just signed in: open on Spotify.
+                if !this.spotify_home_done
+                    && spotify.read(cx).signed_in()
+                    && this.page == Page::Albums
+                    && this.history.is_empty()
+                {
+                    this.page = Page::SpLiked;
+                }
+                if spotify.read(cx).signed_in() {
+                    this.spotify_home_done = true;
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.subscribe(&settings_page, |this, _, _: &BackToLibrary, cx| {
                 this.back(cx);
@@ -178,7 +210,9 @@ impl LibraryWindow {
             search_more: None,
             lyrics,
             updates,
-            page: Page::Albums,
+            spotify,
+            spotify_home_done: false,
+            page: start_page,
             history: Vec::new(),
             drag: Drag::None,
             albums_scroll: UniformListScrollHandle::new(),
@@ -321,6 +355,23 @@ impl LibraryWindow {
                 .map(|p| p.tracks.clone())
                 .unwrap_or_default(),
             Page::Folder(folder) => self.folder_list(folder, cx).tracks,
+            Page::SpLiked => crate::spotify::liked_paths(),
+            Page::SpPlaylist(id) => crate::spotify::catalog()
+                .read()
+                .ok()
+                .and_then(|c| c.playlist(id).map(|p| p.tracks.clone()))
+                .unwrap_or_default()
+                .iter()
+                .map(|t| crate::spotify::track_path(t))
+                .collect(),
+            Page::SpAlbum(id) => crate::spotify::catalog()
+                .read()
+                .ok()
+                .and_then(|c| c.album(id).map(|a| a.tracks.clone()))
+                .unwrap_or_default()
+                .iter()
+                .map(|t| crate::spotify::track_path(t))
+                .collect(),
             Page::Search => {
                 let query = self.search.read(cx).text().to_owned();
                 data.search(&query)
@@ -372,7 +423,9 @@ impl LibraryWindow {
         match event {
             InputEvent::Changed => {
                 self.search_more = None;
-                let empty = input.read(cx).text().trim().is_empty();
+                let query = input.read(cx).text().to_owned();
+                self.spotify.update(cx, |s, cx| s.search(&query, cx));
+                let empty = query.trim().is_empty();
                 if empty {
                     if self.page == Page::Search {
                         self.back(cx);
@@ -383,8 +436,26 @@ impl LibraryWindow {
                 cx.notify();
             }
             InputEvent::Submit => {
-                // Enter plays the first track found.
+                // Enter plays the first track found: on Spotify, or else on the computer.
                 let query = input.read(cx).text().to_owned();
+                let spotify_tracks: Vec<PathBuf> = self
+                    .spotify
+                    .read(cx)
+                    .found
+                    .as_ref()
+                    .filter(|f| f.query == query.trim())
+                    .map(|f| {
+                        f.tracks
+                            .iter()
+                            .map(|t| crate::spotify::track_path(t))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !spotify_tracks.is_empty() {
+                    self.playback
+                        .update(cx, |p, cx| p.play_list(spotify_tracks, 0, cx));
+                    return;
+                }
                 let data = self.library.read(cx).data();
                 let found = data.search(&query);
                 if !found.tracks.is_empty() {
@@ -534,18 +605,26 @@ impl LibraryWindow {
         let single = (paths.len() == 1).then(|| paths[0].clone());
         let favorite = single.as_ref().is_some_and(|p| lists.is_favorite(p));
         let p = paths.clone();
+        let all_spotify = paths.iter().all(|p| crate::spotify::is_spotify(p));
         items.push(
             MenuItem::new(
-                if favorite {
-                    "Togli dai Preferiti"
-                } else {
-                    "Aggiungi ai Preferiti"
+                match (all_spotify, favorite) {
+                    (true, true) => "Togli da Brani che ti piacciono",
+                    (true, false) => "Aggiungi a Brani che ti piacciono",
+                    (false, true) => "Togli dai Preferiti",
+                    (false, false) => "Aggiungi ai Preferiti",
                 },
                 Some("heart"),
                 move |this, _, cx| {
                     let p = p.clone();
                     this.playlists.update(cx, |l, cx| {
-                        if favorite {
+                        if all_spotify {
+                            for path in &p {
+                                if l.is_favorite(path) == favorite {
+                                    l.toggle_favorite(path, cx);
+                                }
+                            }
+                        } else if favorite {
                             for path in &p {
                                 l.remove_track(FAVORITES, path, cx);
                             }
@@ -604,7 +683,33 @@ impl LibraryWindow {
                 .danger(),
             );
         }
-        if let Some(path) = single {
+        if let Some(id) = single.as_deref().and_then(crate::spotify::track_id) {
+            let track = crate::spotify::catalog()
+                .read()
+                .ok()
+                .and_then(|c| c.tracks.get(id).cloned());
+            if let Some(track) = track {
+                let mut first = true;
+                if !track.album_id.is_empty() {
+                    let album = track.album_id.clone();
+                    items.push(
+                        MenuItem::new("Vai all'album", Some("album"), move |this, _, cx| {
+                            this.go(Page::SpAlbum(album.clone()), cx)
+                        })
+                        .separated(),
+                    );
+                    first = false;
+                }
+                if let Some(artist) = track.artist_ids.first().filter(|a| !a.is_empty()) {
+                    let artist = artist.clone();
+                    let item =
+                        MenuItem::new("Vai all'artista", Some("artist"), move |this, _, cx| {
+                            this.go(Page::SpArtist(artist.clone()), cx)
+                        });
+                    items.push(if first { item.separated() } else { item });
+                }
+            }
+        } else if let Some(path) = single {
             let data = self.library.read(cx).data();
             if let Some(&i) = data.by_path.get(&path) {
                 let album = data.tracks[i].album_index;
@@ -743,6 +848,12 @@ impl Render for LibraryWindow {
                 Page::Search => self.render_search(&theme, compact, window, cx),
                 Page::NowPlaying => self.render_now_playing(&theme, cx),
                 Page::Settings => div().into_any_element(),
+                Page::SpLiked => self.render_sp_liked(&theme, compact, cx),
+                Page::SpPlaylist(id) => self.render_sp_playlist(&id, &theme, compact, cx),
+                Page::SpAlbums => self.render_sp_albums(&theme, compact, window, cx),
+                Page::SpAlbum(id) => self.render_sp_album(&id, &theme, compact, cx),
+                Page::SpArtists => self.render_sp_artists(&theme, compact, window, cx),
+                Page::SpArtist(id) => self.render_sp_artist(&id, &theme, compact, cx),
             };
             div()
                 .flex()
@@ -1115,6 +1226,8 @@ impl LibraryWindow {
         let current = match &self.page {
             Page::Album(_) => Page::Albums,
             Page::Artist(_) => Page::Artists,
+            Page::SpAlbum(_) => Page::SpAlbums,
+            Page::SpArtist(_) => Page::SpArtists,
             page => page.clone(),
         };
         let item = |id: SharedString, icon_name: &'static str, label: SharedString, page: Page| {
@@ -1163,9 +1276,122 @@ impl LibraryWindow {
             .collect();
         let renaming = self.renaming.clone();
         let folders = self.settings.read(cx).value.folders.clone();
+        // Spotify, first: liked songs, albums, artists and the playlists with their covers.
+        let sp_status = self.spotify.read(cx).status.clone();
+        let sp_lists: Vec<(String, String, Option<PathBuf>)> = crate::spotify::catalog()
+            .read()
+            .map(|c| {
+                c.playlists
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.id.clone(),
+                            p.name.clone(),
+                            p.image
+                                .as_deref()
+                                .and_then(crate::spotify::covers::cover_path),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sp_known = sp_status == crate::spotify::Status::SignedIn
+            || sp_status == crate::spotify::Status::Connecting
+            || !sp_lists.is_empty();
+        let sp_playlist_item = |id: String, name: String, picture: Option<PathBuf>| {
+            let page = Page::SpPlaylist(id.clone());
+            let active = current == page;
+            div()
+                .id(gpui::ElementId::Name(format!("nav-sp-{id}").into()))
+                .h(px(30.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .when(compact, |d| d.justify_center())
+                .gap(px(10.))
+                .rounded(px(7.))
+                .cursor_pointer()
+                .when(active, |d| {
+                    d.bg(theme.accent_soft)
+                        .text_color(theme.accent_text)
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!active, |d| d.hover(|d| d.bg(theme.hover)))
+                .child(parts::cover(picture.as_deref(), Some(16.), 3., theme))
+                .when(!compact, |d| {
+                    d.child(div().min_w_0().truncate().child(name))
+                })
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.go_root(page.clone(), cx)),
+                )
+        };
+        let sp_section = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .when(!compact, |d| d.child(section("SPOTIFY")))
+            .when(sp_known, |d| {
+                d.child(item(
+                    "nav-sp-liked".into(),
+                    "heart",
+                    "Brani che ti piacciono".into(),
+                    Page::SpLiked,
+                ))
+                .child(item(
+                    "nav-sp-albums".into(),
+                    "grid",
+                    "Album".into(),
+                    Page::SpAlbums,
+                ))
+                .child(item(
+                    "nav-sp-artists".into(),
+                    "artist",
+                    "Artisti".into(),
+                    Page::SpArtists,
+                ))
+                .children(
+                    sp_lists
+                        .into_iter()
+                        .map(|(id, name, picture)| sp_playlist_item(id, name, picture)),
+                )
+            })
+            .when(!sp_known && !compact, |d| {
+                d.child(
+                    div()
+                        .id("sp-connect")
+                        .mx(px(4.))
+                        .p(px(10.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.hairline_strong)
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(theme.muted)
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.hover))
+                        .child(match &sp_status {
+                            crate::spotify::Status::SigningIn => {
+                                "Accedi nella pagina di Spotify che si è aperta nel browser…"
+                                    .to_owned()
+                            }
+                            crate::spotify::Status::Failed(error) => {
+                                format!("Spotify non è collegato: {error}")
+                            }
+                            _ => "Accedi con Spotify Premium: le tue playlist compaiono qui."
+                                .to_owned(),
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.go_root(Page::SpLiked, cx)
+                        })),
+                )
+            });
         div()
             .id("sidebar")
-            .w(px(if compact { SIDEBAR_COMPACT } else { SIDEBAR_WIDTH }))
+            .w(px(if compact {
+                SIDEBAR_COMPACT
+            } else {
+                SIDEBAR_WIDTH
+            }))
             .h_full()
             .flex_none()
             .px(px(10.))
@@ -1177,15 +1403,31 @@ impl LibraryWindow {
             .flex_col()
             .gap(px(18.))
             .overflow_y_scroll()
+            .child(sp_section)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .when(!compact, |d| d.child(section("LIBRERIA")))
-                    .child(item("nav-albums".into(), "grid", "Album".into(), Page::Albums))
-                    .child(item("nav-artists".into(), "artist", "Artisti".into(), Page::Artists))
-                    .child(item("nav-tracks".into(), "note", "Brani".into(), Page::Tracks)),
+                    .when(!compact, |d| d.child(section("SUL COMPUTER")))
+                    .child(item(
+                        "nav-albums".into(),
+                        "grid",
+                        "Album".into(),
+                        Page::Albums,
+                    ))
+                    .child(item(
+                        "nav-artists".into(),
+                        "artist",
+                        "Artisti".into(),
+                        Page::Artists,
+                    ))
+                    .child(item(
+                        "nav-tracks".into(),
+                        "note",
+                        "Brani".into(),
+                        Page::Tracks,
+                    )),
             )
             .child(
                 div()
@@ -1269,33 +1511,6 @@ impl LibraryWindow {
                         })),
                 )
             })
-            .when(!compact, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(section("SERVIZI"))
-                        .child(
-                            div()
-                                .id("services-hint")
-                                .mx(px(4.))
-                                .p(px(10.))
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(theme.hairline_strong)
-                                .text_size(px(12.))
-                                .line_height(px(17.))
-                                .text_color(theme.muted)
-                                .cursor_pointer()
-                                .hover(|d| d.bg(theme.hover))
-                                .child("Spotify, Apple Music e altri compaiono qui quando li attivi nelle impostazioni.")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.show_settings(Some(Section::Services), cx)
-                                })),
-                        ),
-                )
-            })
             .child(div().flex_1())
             .when(!compact, |d| {
                 d.child(
@@ -1372,7 +1587,17 @@ impl LibraryWindow {
         let (title, artist, cover_image, quality, path) = match now {
             Some(n) => (
                 n.title.clone(),
-                n.artist.clone().unwrap_or_else(|| n.subtitle.clone()),
+                {
+                    let artist = n.artist.clone().unwrap_or_else(|| n.subtitle.clone());
+                    // As in the design: "Artista · da Spotify".
+                    if playback.is_loading() {
+                        SharedString::from(format!("{artist} · caricamento…"))
+                    } else if crate::spotify::is_spotify(&n.path) {
+                        SharedString::from(format!("{artist} · da Spotify"))
+                    } else {
+                        artist
+                    }
+                },
                 n.cover.clone(),
                 Some(n.quality.clone()),
                 Some(n.path.clone()),
