@@ -26,6 +26,8 @@ pub fn file_for(url: &str) -> PathBuf {
 
 struct Downloads {
     asked: Mutex<HashSet<String>>,
+    /// Failed downloads, by address: tried again a few times, not forever.
+    failures: Mutex<std::collections::HashMap<String, u32>>,
     queue: Mutex<Sender<String>>,
 }
 
@@ -49,20 +51,45 @@ static DOWNLOADS: LazyLock<Downloads> = LazyLock::new(|| {
                     };
                     if download(&agent, &url) {
                         super::changed();
+                    } else {
+                        failed(&url);
                     }
                 }
             });
     }
     Downloads {
         asked: Mutex::new(HashSet::new()),
+        failures: Mutex::new(std::collections::HashMap::new()),
         queue: Mutex::new(sender),
     }
 });
 
+/// A download failed: it may be asked again (up to three times in all).
+fn failed(url: &str) {
+    let tries = DOWNLOADS
+        .failures
+        .lock()
+        .map(|mut f| {
+            let n = f.entry(url.to_owned()).or_insert(0);
+            *n += 1;
+            *n
+        })
+        .unwrap_or(3);
+    if tries < 3
+        && let Ok(mut asked) = DOWNLOADS.asked.lock()
+    {
+        asked.remove(url);
+    }
+}
+
 fn download(agent: &ureq::Agent, url: &str) -> bool {
     let target = file_for(url);
-    let Ok(mut response) = agent.get(url).call() else {
-        return false;
+    let mut response = match agent.get(url).call() {
+        Ok(response) => response,
+        Err(error) => {
+            log::info!("spotify cover {url}: {error}");
+            return false;
+        }
     };
     let Ok(bytes) = response
         .body_mut()

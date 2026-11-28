@@ -77,6 +77,7 @@ pub struct Playback {
     _pending: Option<Task<()>>,
     _prefetch: Option<Task<()>>,
     executor: gpui::BackgroundExecutor,
+    cover_ticks: u32,
     _ticker: Task<()>,
 }
 
@@ -131,6 +132,7 @@ impl Playback {
             _pending: None,
             _prefetch: None,
             executor: cx.background_executor().clone(),
+            cover_ticks: 0,
             _ticker: ticker,
         }
     }
@@ -255,6 +257,34 @@ impl Playback {
             && let Some(cover) = old.cover
         {
             cover.remove_asset(cx);
+        }
+    }
+
+    /// A Spotify track that started without its cover (still downloading): put it in when it
+    /// arrives. Checked about once a second.
+    fn late_cover(&mut self, cx: &mut Context<Self>) {
+        self.cover_ticks = self.cover_ticks.wrapping_add(1);
+        if !self.cover_ticks.is_multiple_of(20) {
+            return;
+        }
+        let Some(now) = self.now.as_ref() else {
+            return;
+        };
+        if now.cover.is_some() || !crate::spotify::is_spotify(&now.path) {
+            return;
+        }
+        let Some(file) = crate::spotify::describe(&now.path).and_then(|d| d.cover) else {
+            return;
+        };
+        let cover = std::fs::read(file).ok().and_then(|data| {
+            cover_image(&Artwork {
+                media_type: Some("image/jpeg".into()),
+                data,
+            })
+        });
+        if let (Some(cover), Some(now)) = (cover, self.now.as_mut()) {
+            now.cover = Some(cover);
+            cx.notify();
         }
     }
 
@@ -452,6 +482,7 @@ impl Playback {
         if !self.loaded {
             return;
         }
+        self.late_cover(cx);
         self.top_up(cx);
         // The engine went on to the next track by itself: follow it.
         let index = self.engine.track_index();

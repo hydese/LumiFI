@@ -536,6 +536,24 @@ pub fn sync_library() -> anyhow::Result<()> {
         artists.into_iter().for_each(|a| c.add_artist(a));
         c.followed = followed.clone();
     });
+
+    // Playlists without a picture of their own show their first track's cover: that needs
+    // their tracks, so they are fetched now, one after the other.
+    let bare: Vec<String> = catalog::catalog()
+        .read()
+        .map(|c| {
+            c.playlists
+                .iter()
+                .filter(|p| p.image.is_none() && !p.loaded)
+                .map(|p| p.id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    for id in bare {
+        if let Err(error) = load_playlist(&id) {
+            log::info!("spotify playlist {id}: {error:#}");
+        }
+    }
     Ok(())
 }
 
