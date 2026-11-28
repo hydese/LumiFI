@@ -1,8 +1,9 @@
 # Builds LumiFi from a version tag and publishes it, so LumiFi can update itself.
 #
 # Only when asked: set the version in Cargo.toml ([workspace.package]) and give it an entry in
-# crates/app/data/releases.json, commit, then
-#   git tag v0.8.0-beta && git push origin v0.8.0-beta
+# crates/app/data/releases.json, then either push a tag (git tag v0.8.0-beta && git push origin
+# v0.8.0-beta) or put [release] in the commit message on main: the tag is then made here, from
+# the version in Cargo.toml.
 #
 # Betas (a version with "-beta") are published straight away as pre-releases: LumiFi finds them
 # and installs them (automatically, or when you click, as chosen in Settings). A version without
@@ -15,6 +16,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: write
@@ -24,15 +26,21 @@ env:
 
 jobs:
   check:
-    name: Version matches the tag
+    name: Version
+    if: startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[release]')
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      - run: |
+      - id: version
+        run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match Cargo.toml (v$version)"; exit 1
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$tag" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match Cargo.toml ($tag)"; exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   windows:
     name: Windows (x64)
@@ -60,7 +68,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: windows
+    needs: [check, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -69,10 +77,12 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Notes from releases.json
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
           python3 - <<'EOF'
           import json, os
-          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          version = os.environ["TAG"].lstrip("v")
           data = json.load(open("crates/app/data/releases.json", encoding="utf-8"))
           entry = next((r for r in data["releases"] if r["version"] == version), None)
           lines = []
@@ -87,10 +97,11 @@ jobs:
           EOF
       - env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
-          case "$GITHUB_REF_NAME" in
+          case "$TAG" in
             *-*) mode="--prerelease" ;;
             *)   mode="--draft" ;;
           esac
-          gh release create "$GITHUB_REF_NAME" dist/* $mode \
+          gh release create "$TAG" dist/* $mode --target "$GITHUB_SHA" \
             --title "$(cat title.txt)" --notes-file notes.md
