@@ -293,21 +293,29 @@ pub fn frame(window: &Window) -> gpui::Bounds<gpui::Pixels> {
     window.bounds()
 }
 
-/// Moves the window so what the user sees of it starts at `origin`.
+/// Makes what the user sees of the window exactly `frame` (position and size). On Windows the
+/// outer rectangle is set from the window's own measured invisible borders, so two windows
+/// line up to the pixel whatever borders each has.
 #[cfg(target_os = "windows")]
-pub fn place_frame(window: &Window, origin: gpui::Point<gpui::Pixels>) {
+pub fn set_frame(window: &mut Window, frame: gpui::Bounds<gpui::Pixels>) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
     };
     let Some(hwnd) = hwnd(window) else {
         return;
     };
-    let (dx, dy) = rects(hwnd)
-        .map(|(o, v)| (v.left - o.left, v.top - o.top))
-        .unwrap_or((0, 0));
+    let Some((outer, visible)) = rects(hwnd) else {
+        return;
+    };
     let scale = window.scale_factor();
-    let x = (f32::from(origin.x) * scale).round() as i32 - dx;
-    let y = (f32::from(origin.y) * scale).round() as i32 - dy;
+    let px = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
+    // Invisible border on each side.
+    let (left, top) = (visible.left - outer.left, visible.top - outer.top);
+    let (right, bottom) = (outer.right - visible.right, outer.bottom - visible.bottom);
+    let x = px(frame.origin.x) - left;
+    let y = px(frame.origin.y) - top;
+    let w = px(frame.size.width) + left + right;
+    let h = px(frame.size.height) + top + bottom;
     // SAFETY: `hwnd` is this window's live handle.
     unsafe {
         SetWindowPos(
@@ -315,16 +323,19 @@ pub fn place_frame(window: &Window, origin: gpui::Point<gpui::Pixels>) {
             std::ptr::null_mut(),
             x,
             y,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            w,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         );
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn place_frame(window: &Window, origin: gpui::Point<gpui::Pixels>) {
-    move_to(window, origin);
+pub fn set_frame(window: &mut Window, frame: gpui::Bounds<gpui::Pixels>) {
+    if window.bounds().size != frame.size {
+        window.resize(frame.size);
+    }
+    move_to(window, frame.origin);
 }
 
 /// Moves the window so its top-left corner is at `origin` (gpui screen coordinates).

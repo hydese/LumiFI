@@ -24,7 +24,30 @@ intera): LumiFi la riconosce. Limiti: 200 file, 8 MB per file, 50 MB in tutto.
 del mini player › *Installa skin…*. Una skin con lo stesso nome di una già installata la
 aggiorna.
 
-## Fare una skin: la modalità creatore
+## Fare una skin: l'editor
+
+Impostazioni › Aspetto › Skin del mini player › **Crea nuova skin** apre l'editor su una skin
+nuova (una copia dell'esempio in `Documenti\LumiFi Skin\`). Una skin già installata si apre con
+**Modifica**.
+
+- **A sinistra** gli elementi: in alto quelli davanti. Sull'elemento scelto: avanti, indietro,
+  duplica, elimina. "+ Aggiungi elemento" ne mette uno nuovo al centro.
+- **Al centro** la skin: un elemento si sposta trascinandolo e si ridimensiona dal quadratino
+  nell'angolo; le guide rosa lo agganciano ai bordi e ai centri degli altri e della skin (Alt
+  mentre trascini: senza calamita). Le frecce spostano di 1 punto, con Maiusc di 10. "A riposo" e
+  "Col mouse sopra" mostrano la skin nei due stati.
+- **A destra** le impostazioni dell'elemento scelto (o della skin, se non ne è scelto nessuno):
+  colori con la tavolozza della famiglia Lumi, font, azioni dei pulsanti, immagini.
+- **Immagini e font** si possono trascinare dentro la finestra: vengono copiati nella skin.
+- Ctrl+Z / Ctrl+Y annullano e ripetono, Ctrl+D duplica, Canc elimina.
+- Ogni modifica è salvata subito, e con **Anteprima sul mini player** il mini player vero mostra la
+  skin mentre la fai, con la musica che suona.
+- **Usa questa skin** la installa e la mette sul mini player; **Esporta .lumiskin…** crea il file
+  da condividere, con l'anteprima disegnata da sola.
+
+## Fare una skin a mano: la modalità creatore
+
+Chi preferisce scrivere `skin.json`:
 
 1. Impostazioni › Aspetto › *Aggiungi la skin d'esempio*, poi *Apri la cartella delle skin* e
    copia la cartella `esempio` dove vuoi, con un altro nome.

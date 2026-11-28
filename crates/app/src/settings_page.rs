@@ -1154,6 +1154,22 @@ impl SettingsPage {
                                     .child(hint),
                             ),
                     )
+                    .when(usable, |d| {
+                        let edit = crate::skin::skins_dir().join(folder);
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("skin-edit-{folder}")))
+                                .text_size(px(12.))
+                                .text_color(theme.muted)
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(theme.accent_text))
+                                .child("Modifica")
+                                .on_click(move |_, _, cx| {
+                                    let edit = edit.clone();
+                                    cx.defer(move |cx| crate::windows::open_skin_editor(edit, cx))
+                                }),
+                        )
+                    })
                     .child(
                         div()
                             .id(SharedString::from(format!("skin-remove-{folder}")))
@@ -1194,6 +1210,28 @@ impl SettingsPage {
                 .flex_wrap()
                 .gap(px(8.))
                 .child(
+                    outline_button("skin-new", "Crea nuova skin", theme)
+                        .bg(theme.accent)
+                        .border_color(theme.accent)
+                        .text_color(theme.on_accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            match crate::skin_doc::create_skin("Nuova skin") {
+                                Ok(folder) => {
+                                    this.skin_problem = None;
+                                    cx.defer(move |cx| {
+                                        crate::windows::open_skin_editor(folder, cx)
+                                    });
+                                }
+                                Err(e) => {
+                                    this.skin_problem =
+                                        Some(format!("Non riesco a creare la skin: {e}").into());
+                                }
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
                     outline_button("skin-install", "Installa skin…", theme)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_skin(cx))),
                 )
@@ -1224,20 +1262,39 @@ impl SettingsPage {
             None => row(
                 "Modalità creatore",
                 Some(
-                    "Per chi fa una skin: LumiFi la legge da una cartella e la ricarica a ogni salvataggio; gli errori compaiono sul mini player. Parti dalla skin d'esempio.",
+                    "Per chi scrive la skin a mano: LumiFi la legge da una cartella e la ricarica a ogni salvataggio. Per farla col mouse c'è \"Crea nuova skin\" (l'editor).",
                 ),
                 outline_button("skin-creator", "Scegli cartella…", theme)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.creator_folder(cx))),
                 theme,
             ),
-            Some(folder) => row(
-                SharedString::from(format!("Modalità creatore: {}", folder.display())),
-                Some("La skin si ricarica da sola quando salvi."),
-                outline_button("skin-creator-off", "Esci", theme).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| this.change(cx, |v| v.skin_folder = None),
-                )),
-                theme,
-            ),
+            Some(folder) => {
+                let edit = folder.clone();
+                row(
+                    SharedString::from(format!("Modalità creatore: {}", folder.display())),
+                    Some("La skin si ricarica da sola quando salvi."),
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .when(folder.join("skin.json").is_file(), |d| {
+                            d.child(
+                                outline_button("skin-creator-edit", "Apri nell'editor", theme)
+                                    .on_click(move |_, _, cx| {
+                                        let edit = edit.clone();
+                                        cx.defer(move |cx| {
+                                            crate::windows::open_skin_editor(edit, cx)
+                                        })
+                                    }),
+                            )
+                        })
+                        .child(outline_button("skin-creator-off", "Esci", theme).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.change(cx, |v| v.skin_folder = None)
+                            }),
+                        )),
+                    theme,
+                )
+            }
         };
         rows.push(creator_row.into_any_element());
         let problem = self

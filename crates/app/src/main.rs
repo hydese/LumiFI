@@ -19,6 +19,8 @@ mod queue_drag;
 mod settings;
 mod settings_page;
 mod skin;
+mod skin_doc;
+mod skin_editor;
 mod strip_queue;
 mod text_input;
 mod theme;

@@ -2,6 +2,8 @@
 //! an alternative to it (⌘L / Ctrl+L). They are never open together; the music keeps playing
 //! because it lives in `Playback`, not in a window.
 
+use std::path::PathBuf;
+
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Global, Pixels, Point, Size, TitlebarOptions,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
@@ -24,6 +26,7 @@ struct Windows {
     equalizer: Option<WindowHandle<crate::eq_panel::EqWindow>>,
     /// The queue docked to the strip.
     strip_queue: Option<WindowHandle<crate::strip_queue::StripQueue>>,
+    editor: Option<WindowHandle<crate::skin_editor::SkinEditor>>,
     /// The library was opened from the mini player just to show the settings: closing it goes
     /// back to the mini player instead of quitting LumiFi.
     back_to_mini: bool,
@@ -258,24 +261,17 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
         (Some(strip), Some(handle)) => {
             let bounds = strip_queue_bounds(strip, scale, above);
             let _ = handle.update(cx, |_, window, _| {
-                if (f32::from(window.bounds().size.height) - f32::from(bounds.size.height)).abs()
-                    > 1.0
-                    || (f32::from(window.bounds().size.width) - f32::from(bounds.size.width)).abs()
-                        > 1.0
-                {
-                    window.resize(bounds.size);
-                }
-                // Centered under what the user sees of the strip, whatever invisible borders
-                // the system keeps around either window.
+                // Exactly under (or over) what the user sees of the strip, same width, set in
+                // the system's own pixels: gpui's sizes left it a few pixels narrower and off
+                // to one side on Windows.
                 let current = crate::platform::frame(window);
-                let origin = point(
-                    bounds.origin.x + (bounds.size.width - current.size.width) / 2.,
-                    bounds.origin.y,
-                );
-                if (f32::from(current.origin.x) - f32::from(origin.x)).abs() > 0.5
-                    || (f32::from(current.origin.y) - f32::from(origin.y)).abs() > 0.5
+                let off = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() > 0.5;
+                if off(current.origin.x, bounds.origin.x)
+                    || off(current.origin.y, bounds.origin.y)
+                    || off(current.size.width, bounds.size.width)
+                    || off(current.size.height, bounds.size.height)
                 {
-                    crate::platform::place_frame(window, origin);
+                    crate::platform::set_frame(window, bounds);
                 }
             });
         }
@@ -302,10 +298,53 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
             match cx.open_window(options, |window, cx| {
                 cx.new(|cx| crate::strip_queue::StripQueue::new(window, cx))
             }) {
-                Ok(handle) => windows(cx).strip_queue = Some(handle),
+                Ok(handle) => {
+                    windows(cx).strip_queue = Some(handle);
+                    // Checked again once it is on screen: where the system really put it is
+                    // corrected to the pixel.
+                    cx.defer(move |cx| sync_strip_queue(Some(strip), scale, above, cx));
+                }
                 Err(error) => log::error!("cannot open the strip's queue: {error}"),
             }
         }
+    }
+}
+
+/// Opens the skin editor on the skin in `folder` (or brings it forward, switching skin).
+pub fn open_skin_editor(folder: PathBuf, cx: &mut App) {
+    if let Some(handle) = windows(cx).editor
+        && handle
+            .update(cx, |editor, window, cx| {
+                editor.open(folder.clone(), cx);
+                window.activate_window();
+            })
+            .is_ok()
+    {
+        return;
+    }
+    let bounds = centered_here(size(px(1240.), px(800.)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: display_at(bounds.center(), cx),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Editor skin · LumiFi".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.), px(13.))),
+        }),
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        kind: WindowKind::Normal,
+        is_resizable: true,
+        is_minimizable: true,
+        window_min_size: Some(size(px(980.), px(600.))),
+        window_background: WindowBackgroundAppearance::Opaque,
+        app_id: Some("lumifi".into()),
+        ..Default::default()
+    };
+    match cx.open_window(options, |window, cx| {
+        cx.new(|cx| crate::skin_editor::SkinEditor::new(folder, window, cx))
+    }) {
+        Ok(handle) => windows(cx).editor = Some(handle),
+        Err(error) => log::error!("cannot open the skin editor: {error}"),
     }
 }
 

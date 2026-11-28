@@ -66,6 +66,12 @@ static ICONS: &[(&str, &[u8])] = icons![
     "win-restore",
 ];
 
+/// One of the icons' SVG text, by name ("play"), for drawing outside gpui (skin previews).
+pub fn icon_svg(name: &str) -> Option<&'static [u8]> {
+    let path = format!("icons/{name}.svg");
+    ICONS.iter().find(|(n, _)| *n == path).map(|(_, b)| *b)
+}
+
 pub struct Assets;
 
 impl AssetSource for Assets {

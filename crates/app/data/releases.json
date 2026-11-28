@@ -2,6 +2,17 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.7.1",
+      "date": "2026-11-28",
+      "title": "LumiFi 0.7.1",
+      "items": [
+        { "tag": "new", "title": "Editor delle skin", "text": "Le skin si fanno col mouse: Impostazioni › Aspetto › Crea nuova skin. Elementi da spostare e ridimensionare con guide che si agganciano, impostazioni a destra con la tavolozza dei colori, immagini e font da trascinare dentro, annulla e ripeti. Il mini player mostra la skin mentre la fai." },
+        { "tag": "new", "title": "Usa ed esporta", "text": "Dall'editor la skin si mette sul mini player con un clic o si esporta in un .lumiskin da condividere, con l'anteprima disegnata da sola." },
+        { "tag": "fixed", "title": "Coda della striscia", "text": "Adesso è larga esattamente come la striscia e allineata ai suoi bordi anche su Windows." },
+        { "tag": "fixed", "title": "Dal mini player alla libreria", "text": "Con la coda della striscia aperta, tornare alla libreria chiudeva LumiFi." }
+      ]
+    },
+    {
       "version": "0.7.0",
       "date": "2026-11-28",
       "title": "LumiFi 0.7",
