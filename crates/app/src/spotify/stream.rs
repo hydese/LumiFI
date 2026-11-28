@@ -179,13 +179,24 @@ fn build(name: &str) -> anyhow::Result<RemoteStream> {
         let bytes_per_second = kbps as usize * 1024 / 8;
         let file = AudioFile::open(&session, file_id, bytes_per_second).await?;
         let id = SpotifyId::try_from(&item.track_id)?;
-        let key = match session.audio_key().request(id, file_id).await {
-            Ok(key) => Some(key),
-            Err(error) => {
-                log::warn!("spotify: no key for {name}: {error}");
-                None
+        // Without its key the file is noise: ask again a couple of times, then say so.
+        let mut key = None;
+        for attempt in 0..3 {
+            match session.audio_key().request(id, file_id).await {
+                Ok(found) => {
+                    key = Some(found);
+                    break;
+                }
+                Err(error) => {
+                    log::warn!("spotify: no key for {name} (attempt {attempt}): {error}");
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                }
             }
-        };
+        }
+        let key = Some(key.ok_or_else(|| {
+            anyhow!("Spotify non ha dato la chiave per questo brano (account non Premium o brano non disponibile nel tuo paese?)")
+        })?);
+        log::info!("spotify: {name} → {format:?}, {kbps} kbps");
         Ok::<_, anyhow::Error>((item, format, kbps, file, key))
     })?;
 

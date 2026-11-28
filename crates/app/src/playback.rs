@@ -323,10 +323,11 @@ impl Playback {
             }
             Err(error) => {
                 log::warn!("cannot play {}: {error}", path.display());
-                self.error = Some(SharedString::from(format!(
-                    "Non riesco a suonare {}",
-                    file_name(path)
-                )));
+                self.error = Some(SharedString::from(match crate::spotify::describe(path) {
+                    // Spotify: the title and why, so it can be told apart from a bad file.
+                    Some(d) => format!("Non riesco a suonare «{}»: {error}", d.title),
+                    None => format!("Non riesco a suonare {}", file_name(path)),
+                }));
                 self.engine.clear();
                 self.loaded = false;
                 self.set_now(None, cx);
