@@ -2,6 +2,16 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.8.1-beta",
+      "date": "2026-11-28",
+      "title": "LumiFi Beta 0.8.1",
+      "items": [
+        { "tag": "new", "title": "Installer", "text": "LumiFi si installa come LumiPDF: un installer per il tuo utente (niente permessi da amministratore), con LumiFi nel menu Start e sul desktop e la voce in App installate per disinstallarlo. Impostazioni, playlist e accesso a Spotify restano." },
+        { "tag": "new", "title": "Aggiornamenti dall'installer", "text": "Da questa versione LumiFi installato si aggiorna da solo con il nuovo installer, in automatico quando chiudi LumiFi o quando lo dici tu." },
+        { "tag": "better", "title": "Icona", "text": "LumiFi.exe ha la sua icona in Esplora file e nella barra delle applicazioni." }
+      ]
+    },
+    {
       "version": "0.8.0-beta",
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8",

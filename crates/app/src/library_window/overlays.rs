@@ -132,7 +132,7 @@ impl LibraryWindow {
             (u.can_install(), u.install.clone())
         };
         let footer: SharedString = if !can_install {
-            "Questa copia di LumiFi non può aggiornarsi da sola: scarica la nuova versione da GitHub."
+            "Questa copia di LumiFi non è installata: scarica l'installer da GitHub, da lì in poi si aggiorna da sola."
                 .into()
         } else {
             match &install {
@@ -153,7 +153,7 @@ impl LibraryWindow {
         };
         let busy = matches!(install, Install::Downloading(_) | Install::Installing);
         let main_label: &'static str = if !can_install {
-            "Scarica da GitHub"
+            "Scarica l'installer"
         } else if matches!(install, Install::Failed(_)) {
             "Riprova"
         } else if matches!(install, Install::Ready(_)) {

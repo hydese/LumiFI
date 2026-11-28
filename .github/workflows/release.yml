@@ -9,8 +9,8 @@
 # and installs them (automatically, or when you click, as chosen in Settings). A version without
 # "-" (1.0 onwards) is saved as a DRAFT and goes public only when published from the Releases page.
 #
-# Files on each release: LumiFi-windows-x64.zip (LumiFi.exe inside) and its .sha256, which the
-# app checks before installing. macOS joins with 0.10.
+# Files on each release: the installer LumiFi-Setup-windows-x64.exe (NSIS, packaging/windows) and
+# its .sha256, which the app checks before installing. macOS joins with 0.10.
 name: Release
 
 on:
@@ -52,15 +52,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo build --release --workspace
-      - name: Package
+      - name: Installer
         shell: pwsh
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
+          $version = $env:TAG.TrimStart('v')
+          $label = python -c "import sys;v=sys.argv[1];c,_,p=v.partition('-');parts=c.split('.');parts=parts[:2] if len(parts)==3 and parts[2]=='0' else parts;c='.'.join(parts);print(('Beta '+c) if p.startswith('beta') else v)" $version
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $nsis = "${env:ProgramFiles(x86)}\NSIS"
+            if (-not (Test-Path "$nsis\makensis.exe")) { choco install nsis -y --no-progress | Out-Null }
+            $env:Path = "$nsis;$env:Path"
+          }
           New-Item -ItemType Directory out | Out-Null
-          New-Item -ItemType Directory pack | Out-Null
-          Copy-Item target/release/lumifi.exe pack/LumiFi.exe
-          Compress-Archive pack/LumiFi.exe out/LumiFi-windows-x64.zip
-          $hash = (Get-FileHash out/LumiFi-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-          Set-Content -NoNewline -Path out/LumiFi-windows-x64.zip.sha256 -Value "$hash  LumiFi-windows-x64.zip"
+          $exe = (Resolve-Path target/release/lumifi.exe).Path
+          $outFile = Join-Path (Resolve-Path out).Path "LumiFi-Setup-windows-x64.exe"
+          Push-Location packaging/windows
+          makensis /V2 "/DVERSION=$version" "/DLABEL=$label" "/DEXE=$exe" "/DOUT=$outFile" lumifi.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location
+          $hash = (Get-FileHash out/LumiFi-Setup-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Path out/LumiFi-Setup-windows-x64.exe.sha256 -Value "$hash  LumiFi-Setup-windows-x64.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows-x64
@@ -90,7 +102,7 @@ jobs:
               for item in entry["items"]:
                   lines.append(f"- **{item['title']}**: {item['text']}")
           lines.append("")
-          lines.append("Download: LumiFi-windows-x64.zip, poi apri LumiFi.exe. Le copie già installate si aggiornano da sole.")
+          lines.append("Scarica LumiFi-Setup-windows-x64.exe e installalo (niente permessi da amministratore). Le copie già installate si aggiornano da sole.")
           open("notes.md", "w", encoding="utf-8").write("\n".join(lines))
           title = entry["title"] if entry else f"LumiFi {version}"
           open("title.txt", "w", encoding="utf-8").write(title)

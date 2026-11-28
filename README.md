@@ -34,8 +34,10 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 
 ## Provare LumiFi
 
-Scarica `LumiFi.app` (macOS) o `LumiFi.exe` (Windows) dalla pagina
-[Releases](https://github.com/hydese/LumiFI/releases), oppure compilalo (serve
+Su Windows scarica l'installer `LumiFi-Setup-windows-x64.exe` dalla pagina
+[Releases](https://github.com/hydese/LumiFI/releases): si installa per il tuo utente, senza
+permessi da amministratore, e poi si aggiorna da solo. Il Mac arriva con la 0.10. Oppure
+compilalo (serve
 [Rust](https://rustup.rs)):
 
 ```sh

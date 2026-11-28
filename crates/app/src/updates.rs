@@ -1,16 +1,17 @@
 //! New versions, as LumiPDF does it: look at the releases on GitHub (at launch, every few hours
 //! and on "Cerca ora"), show "Aggiorna" when there is something newer, and install it.
 //!
-//! Installing (Windows, for now): the release carries `LumiFi-windows-x64.zip` and its SHA-256.
-//! LumiFi downloads both, checks the zip against the hash, takes `LumiFi.exe` out of it and swaps
-//! it for the running one (Windows lets a running program be renamed: the old one becomes
-//! `LumiFi.exe.old` and is deleted at the next launch).
+//! Installing (Windows, for now), as LumiPDF does it: the release carries the installer
+//! `LumiFi-Setup-windows-x64.exe` and its SHA-256. An installed LumiFi (the installer's
+//! uninstall.exe sits next to it) downloads both, checks the installer against the hash and runs
+//! it silently as it closes; the installer replaces the program and, after "Riavvia per
+//! aggiornare", starts it again.
 //!  - Automatically: downloaded in the background, installed when LumiFi closes (or on
 //!    "Riavvia per aggiornare").
 //!  - Ask first: the "Aggiorna" window downloads, installs and restarts when you click.
 //!
-//! Where LumiFi can't replace itself (a folder it can't write to, macOS until 0.10, Linux
-//! builds) the window opens the release page instead.
+//! A copy that wasn't installed (an exe on its own, macOS until 0.10, Linux builds) opens the
+//! release page instead.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -25,9 +26,9 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// How often a running LumiFi looks again.
 const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// The zip this build installs from, by platform.
+/// The installer this build updates with, by platform.
 const ASSET: Option<&str> = if cfg!(target_os = "windows") {
-    Some("LumiFi-windows-x64.zip")
+    Some("LumiFi-Setup-windows-x64.exe")
 } else {
     None
 };
@@ -63,7 +64,7 @@ pub enum Install {
     None,
     /// 0…1, `None` while the size isn't known.
     Downloading(Option<f32>),
-    /// Downloaded and checked: the new program waits here.
+    /// Downloaded and checked: the installer waits here.
     Ready(PathBuf),
     Installing,
     Failed(String),
@@ -220,23 +221,14 @@ fn fetch(include_beta: bool) -> anyhow::Result<Option<Release>> {
     Ok(newest(releases, include_beta))
 }
 
-/// This copy can replace itself: there is a file for this platform and LumiFi may write next
-/// to its program.
+/// This copy can update itself: there is an installer for this platform and this copy was
+/// installed with it (its uninstaller sits next to the program), as in LumiPDF.
 pub fn installable() -> bool {
-    ASSET.is_some() && exe_folder_writable()
-}
-
-fn exe_folder_writable() -> bool {
-    let Some(folder) = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(Path::to_path_buf))
-    else {
-        return false;
-    };
-    let probe = folder.join(".lumifi-update-check");
-    let ok = std::fs::write(&probe, b"").is_ok();
-    let _ = std::fs::remove_file(&probe);
-    ok
+    ASSET.is_some()
+        && std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join("uninstall.exe").exists()))
+            .unwrap_or(false)
 }
 
 fn updates_dir() -> PathBuf {
@@ -251,7 +243,8 @@ fn old_copy(exe: &Path) -> PathBuf {
     exe.with_file_name(format!("{name}.old"))
 }
 
-/// At launch: the program replaced by the last update, and any leftover download, go away.
+/// At launch: what an older version left behind (a replaced program, a downloaded installer)
+/// goes away.
 pub fn clean_up() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(old_copy(&exe));
@@ -269,22 +262,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The program inside the release zip.
-fn program_in(zip_bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes))?;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        let name = entry.name().to_ascii_lowercase();
-        if entry.is_file() && (name == "lumifi.exe" || name.ends_with("/lumifi.exe")) {
-            let mut out = Vec::with_capacity(entry.size() as usize);
-            entry.read_to_end(&mut out)?;
-            return Ok(out);
-        }
-    }
-    anyhow::bail!("nel file scaricato manca LumiFi.exe")
-}
-
-/// Downloads, checks and unpacks. Returns where the new program waits.
+/// Downloads and checks the installer. Returns where it waits.
 fn download(asset: &Asset, progress: impl Fn(Option<f32>)) -> anyhow::Result<PathBuf> {
     let agent = agent(Duration::from_secs(300));
     let sha_text = agent
@@ -325,26 +303,11 @@ fn download(asset: &Asset, progress: impl Fn(Option<f32>)) -> anyhow::Result<Pat
     if hex(&hasher.finalize()) != expected {
         anyhow::bail!("il file scaricato non corrisponde (scaricalo di nuovo)");
     }
-    let program = program_in(&bytes)?;
     let dir = updates_dir();
     std::fs::create_dir_all(&dir)?;
-    let target = dir.join("LumiFi-new.exe");
-    std::fs::write(&target, program)?;
+    let target = dir.join("LumiFi-Setup.exe");
+    std::fs::write(&target, bytes)?;
     Ok(target)
-}
-
-/// Puts `new` in place of `exe`: the running program is renamed aside (allowed on Windows) and
-/// put back if the copy fails.
-fn swap(exe: &Path, new: &Path) -> anyhow::Result<()> {
-    let old = old_copy(exe);
-    let _ = std::fs::remove_file(&old);
-    std::fs::rename(exe, &old)?;
-    if let Err(error) = std::fs::copy(new, exe) {
-        let _ = std::fs::rename(&old, exe);
-        return Err(error.into());
-    }
-    let _ = std::fs::remove_file(new);
-    Ok(())
 }
 
 pub struct Updates {
@@ -536,15 +499,19 @@ impl Updates {
         cx.notify();
     }
 
-    /// Puts the downloaded program in place. Returns false when there was nothing to install or
-    /// it failed (LumiFi then carries on as it is).
-    fn apply(&mut self) -> bool {
-        let Install::Ready(new) = self.install.clone() else {
+    /// Starts the downloaded installer, silent; it waits for LumiFi to close, replaces it and,
+    /// with `restart`, opens it again. Returns false when there was nothing to install or it
+    /// couldn't start (LumiFi then carries on as it is).
+    fn apply(&mut self, restart: bool) -> bool {
+        let Install::Ready(setup) = self.install.clone() else {
             return false;
         };
-        let result = std::env::current_exe()
-            .map_err(anyhow::Error::from)
-            .and_then(|exe| swap(&exe, &new));
+        let mut command = std::process::Command::new(&setup);
+        command.arg("/S");
+        if restart {
+            command.arg("/RUN");
+        }
+        let result = command.spawn().map(|_| ()).map_err(anyhow::Error::from);
         match result {
             Ok(()) => {
                 self.install = Install::Installing;
@@ -565,25 +532,22 @@ pub fn before_quit(cx: &mut App) {
         return;
     }
     updates(cx).update(cx, |u, _| {
-        u.apply();
+        u.apply(false);
     });
 }
 
 /// Installs the downloaded update and starts the new LumiFi.
 pub fn restart_now(cx: &mut App) {
-    let installed = updates(cx).update(cx, |u, cx| {
-        let ok = u.apply();
+    crate::playback::playback(cx).update(cx, |p, _| p.save_session());
+    let started = updates(cx).update(cx, |u, cx| {
+        let ok = u.apply(true);
         cx.notify();
         ok
     });
-    if !installed {
-        return;
+    if started {
+        // The installer opens the new LumiFi once it is in place.
+        cx.quit();
     }
-    crate::playback::playback(cx).update(cx, |p, _| p.save_session());
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).spawn();
-    }
-    cx.quit();
 }
 
 /// A tiny channel for download progress (std's, read with `try_iter`).
@@ -684,39 +648,5 @@ mod tests {
         assert_eq!(parse_sha(&format!("{h}  LumiFi.zip\n")), Some(h.clone()));
         assert_eq!(parse_sha(&h.to_uppercase()), Some(h));
         assert_eq!(parse_sha("nope"), None);
-    }
-
-    #[test]
-    fn swaps_the_program_and_keeps_the_old_one_aside() {
-        let dir = std::env::temp_dir().join(format!("lumifi-swap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("LumiFi.exe");
-        let new = dir.join("new.exe");
-        std::fs::write(&exe, b"old").unwrap();
-        std::fs::write(&new, b"new").unwrap();
-        swap(&exe, &new).unwrap();
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        assert_eq!(std::fs::read(old_copy(&exe)).unwrap(), b"old");
-        assert!(!new.exists());
-        // A missing download leaves the old program where it was.
-        assert!(swap(&exe, &dir.join("missing.exe")).is_err());
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn finds_the_program_in_the_zip() {
-        let mut buffer = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buffer);
-            let options = zip::write::SimpleFileOptions::default();
-            zip.start_file("LEGGIMI.txt", options).unwrap();
-            std::io::Write::write_all(&mut zip, b"ciao").unwrap();
-            zip.start_file("LumiFi.exe", options).unwrap();
-            std::io::Write::write_all(&mut zip, b"MZ...").unwrap();
-            zip.finish().unwrap();
-        }
-        assert_eq!(program_in(buffer.get_ref()).unwrap(), b"MZ...");
     }
 }
