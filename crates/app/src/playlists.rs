@@ -262,10 +262,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumifi-pl-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Aaa.m3u8"), "#EXTM3U\n/x.flac\n").unwrap();
+        // An absolute path on every system ("/x.flac" isn't one on Windows).
+        let track = dir.join("x.flac");
+        std::fs::write(
+            dir.join("Aaa.m3u8"),
+            format!("#EXTM3U\n{}\n", track.display()),
+        )
+        .unwrap();
         let lists = Playlists::load(dir.clone());
         assert_eq!(lists.all()[0].name, FAVORITES);
-        assert_eq!(lists.all()[1].tracks, vec![PathBuf::from("/x.flac")]);
+        assert_eq!(lists.all()[1].tracks, vec![track]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
