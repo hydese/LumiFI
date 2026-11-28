@@ -34,7 +34,12 @@ fn call(method: Method, url: &str) -> anyhow::Result<Value> {
     };
     let agent = agent();
     let mut token = core::access_token()?;
+    // However Spotify answers, a call gives up within this time.
+    let deadline = std::time::Instant::now() + Duration::from_secs(45);
     for attempt in 0..5 {
+        if std::time::Instant::now() > deadline {
+            break;
+        }
         let bearer = format!("Bearer {token}");
         let result = match method {
             Method::Get => agent.get(&url).header("Authorization", &bearer).call(),
@@ -55,6 +60,18 @@ fn call(method: Method, url: &str) -> anyhow::Result<Value> {
             Err(error) => return Err(error.into()),
         };
         let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let retry = response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("-")
+                .to_owned();
+            log::warn!(
+                "spotify web: {} → {status} (retry-after {retry})",
+                url.split('?').next().unwrap_or(&url)
+            );
+        }
         match status {
             200..=299 => {
                 let text = response.body_mut().read_to_string().unwrap_or_default();
@@ -70,9 +87,15 @@ fn call(method: Method, url: &str) -> anyhow::Result<Value> {
                     .get("retry-after")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(2)
-                    .clamp(1, 15);
-                core::pause(Duration::from_secs(wait));
+                    .unwrap_or(2);
+                // Spotify asks to wait longer than makes sense here: say so instead of waiting.
+                if wait > 30 {
+                    bail!(
+                        "Spotify ha limitato le richieste per ora (riprova tra {} min)",
+                        wait.div_ceil(60)
+                    );
+                }
+                core::pause(Duration::from_secs(wait.max(1)));
             }
             500..=599 => core::pause(Duration::from_millis(800)),
             _ => {

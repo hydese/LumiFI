@@ -1516,15 +1516,20 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                     |_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.sign_out(cx)),
                 )),
             ),
-        Status::SigningIn => buttons.child(outline_button("sp-cancel", "Annulla", theme).on_click(
-            cx.listener(|_, _: &ClickEvent, _, cx| {
-                spotify(cx).update(cx, |s, cx| s.cancel_sign_in(cx))
-            }),
-        )),
+        Status::SigningIn => buttons
+            .child(
+                outline_button("sp-log2", "Registro", theme)
+                    .on_click(|_, _, cx: &mut App| cx.open_with_system(&crate::logfile::path())),
+            )
+            .child(
+                outline_button("sp-cancel", "Annulla", theme).on_click(cx.listener(
+                    |_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.cancel_sign_in(cx)),
+                )),
+            ),
         Status::Connecting => buttons,
         Status::SignedOut | Status::Failed(_) => {
             buttons
-                .when(matches!(status, Status::Failed(_)), |d| {
+                .map(|d| {
                     d.child(outline_button("sp-log", "Registro", theme).on_click(
                         |_, _, cx: &mut App| cx.open_with_system(&crate::logfile::path()),
                     ))
