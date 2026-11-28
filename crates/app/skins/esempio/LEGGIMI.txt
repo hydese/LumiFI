@@ -1,0 +1,14 @@
+Skin d'esempio di LumiFi
+========================
+
+Questa cartella è una skin. Per farne una tua:
+
+1. Copia la cartella "esempio" dove vuoi e rinominala.
+2. In LumiFi: Impostazioni › Aspetto › Skin › "Modalità creatore" e scegli la tua cartella.
+3. Modifica skin.json e le immagini: LumiFi ricarica la skin appena salvi
+   e, se qualcosa non va, ti dice in che riga e perché.
+4. Quando è pronta, comprimi la cartella in uno zip e rinominalo in "nome.lumiskin".
+   Chi la riceve la installa trascinandola su LumiFi.
+
+Tutto il formato (elementi, colori, azioni dei pulsanti, icone) è spiegato in
+docs/SKINS.md su https://github.com/hydese/LumiFI

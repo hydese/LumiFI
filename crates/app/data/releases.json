@@ -2,6 +2,20 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.7.0",
+      "date": "2026-11-28",
+      "title": "LumiFi 0.7",
+      "items": [
+        { "tag": "new", "title": "Skin del mini player", "text": "Il mini player può prendere un aspetto tutto nuovo: le skin sono file .lumiskin che si installano trascinandoli su LumiFi o da Impostazioni › Aspetto. La striscia e il quadrato di LumiFi restano lì: se una skin non va, tornano loro." },
+        { "tag": "new", "title": "Fai la tua skin", "text": "C'è una skin d'esempio da copiare e una modalità creatore: LumiFi ricarica la skin a ogni salvataggio e dice in che riga c'è un errore. Tutto il formato è spiegato in docs/SKINS.md." },
+        { "tag": "new", "title": "Chiudi LumiFi dal mini player", "text": "Una piccola × in alto a destra: sempre visibile nella striscia, col mouse sopra nel quadrato." },
+        { "tag": "fixed", "title": "Impostazioni dal mini player", "text": "Chiudendole si torna al mini player invece di chiudere LumiFi." },
+        { "tag": "better", "title": "Striscia", "text": "Il tempo è più vicino alla barra e il titolo lungo scorre in modo continuo, senza scatti, e finisce dove era partito." },
+        { "tag": "better", "title": "Equalizzatore", "text": "Lo spettro si muove più fluido. Un doppio clic seguito subito da un trascinamento sposta il filtro appena creato invece di toglierlo." },
+        { "tag": "fixed", "title": "Coda della libreria", "text": "Titoli e artisti arrivano fino al bordo; i pulsanti compaiono sopra la riga solo col mouse. L'icona del brano che suona è più grande." }
+      ]
+    },
+    {
       "version": "0.6.1",
       "date": "2026-11-27",
       "title": "LumiFi 0.6.1",

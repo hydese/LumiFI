@@ -141,7 +141,7 @@ impl Render for StripQueue {
                                 ),
                         )
                         .child(if current {
-                            icon(if playing { "waves" } else { "pause" }, 14., theme.accent)
+                            icon(if playing { "waves" } else { "pause" }, 18., theme.accent)
                                 .into_any_element()
                         } else {
                             div()

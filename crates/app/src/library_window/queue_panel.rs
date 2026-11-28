@@ -141,6 +141,7 @@ impl LibraryWindow {
                                 div()
                                     .id(("queue-row", position))
                                     .group(group.clone())
+                                    .relative()
                                     .w_full()
                                     .h(px(52.))
                                     .px(px(8.))
@@ -201,7 +202,15 @@ impl LibraryWindow {
                                             ),
                                     )
                                     .child(
+                                        // Over the end of the row, only under the mouse: the
+                                        // title keeps the whole width the rest of the time.
                                         div()
+                                            .absolute()
+                                            .right(px(6.))
+                                            .top(px(12.))
+                                            .p(px(2.))
+                                            .rounded(px(7.))
+                                            .bg(theme.raised)
                                             .flex()
                                             .flex_none()
                                             .gap(px(2.))
@@ -254,7 +263,7 @@ impl LibraryWindow {
                                     .when(current, |d| {
                                         d.child(icon(
                                             if playing { "waves" } else { "pause" },
-                                            16.,
+                                            22.,
                                             theme.accent,
                                         ))
                                     })

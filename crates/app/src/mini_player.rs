@@ -22,6 +22,9 @@ use crate::settings::{Dock, MiniStyle, Settings, SettingsModel, settings};
 use crate::theme::Theme;
 use crate::widgets::{SlideEvent, slider};
 
+#[path = "skin_view.rs"]
+mod skin_view;
+
 /// Height of the square's extra controls (times, buttons, volume) when they are up.
 const SQUARE_EXTRA: f32 = 100.0;
 
@@ -30,6 +33,23 @@ pub fn base_size(style: MiniStyle) -> (f32, f32) {
     match style {
         MiniStyle::Strip => (480.0, 72.0),
         MiniStyle::Square => (280.0, 280.0),
+    }
+}
+
+/// A skin's window size at `scale`.
+pub fn skin_size(skin: &crate::skin::Skin, scale: f32) -> Size<Pixels> {
+    let scale = scale.clamp(0.5, 3.0);
+    size(
+        px((skin.width * scale).round()),
+        px((skin.height * scale).round()),
+    )
+}
+
+/// The mini player's size for these settings: the chosen skin's, or the strip's or square's.
+pub fn player_size(value: &Settings, cx: &App) -> Size<Pixels> {
+    match &crate::skin::active(cx).read(cx).skin {
+        Some(skin) => skin_size(skin, value.mini_scale),
+        None => window_size(value.mini_style, value.mini_scale),
     }
 }
 
@@ -96,6 +116,15 @@ pub struct MiniPlayer {
     press: Option<Point<Pixels>>,
     /// The strip shows the time left instead of the time gone (a click on the time swaps).
     remaining: bool,
+    /// Counts the times the mouse came over the strip: each time the title starts gliding anew.
+    hover_epoch: usize,
+    /// A skin in place of the strip or the square, and why the chosen one cannot be shown.
+    skin: Option<std::rc::Rc<crate::skin::Skin>>,
+    skin_error: Option<SharedString>,
+    creator: bool,
+    /// The skin's spectrum bars, in dB, while it has some and the music plays.
+    spectrum: Vec<f32>,
+    _spectrum: Option<Task<()>>,
     _hide: Option<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -123,12 +152,19 @@ impl MiniPlayer {
             }),
             // The docked queue goes with the strip.
             cx.on_release(|_, cx| crate::windows::sync_strip_queue(None, 1.0, false, cx)),
+            cx.observe_in(&crate::skin::active(cx), window, |this, _, window, cx| {
+                this.take_skin(window, cx)
+            }),
+            cx.on_release(|_, cx| crate::playback::playback(cx).read(cx).set_spectrum(false)),
         ];
         cx.defer_in(window, |this: &mut Self, window, cx| {
             this.sync_queue(window, cx)
         });
         // No synced lyrics here: the clock can tick once a second.
         playback.read(cx).set_fine_clock(false);
+        cx.defer_in(window, |this: &mut Self, window, cx| {
+            this.take_skin(window, cx)
+        });
         // Never maximized, never another size than the one chosen (Windows can hand over the
         // maximized state of the library window it replaces).
         cx.defer_in(window, |this: &mut Self, window, cx| {
@@ -150,9 +186,100 @@ impl MiniPlayer {
             epoch: 0,
             press: None,
             remaining: false,
+            hover_epoch: 0,
+            skin: None,
+            skin_error: None,
+            creator: false,
+            spectrum: Vec::new(),
+            _spectrum: None,
             _hide: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The window's size now: the skin's, or the strip's or square's.
+    fn size_now(&self) -> Size<Pixels> {
+        match &self.skin {
+            Some(skin) => skin_size(skin, self.scale),
+            None => window_size(self.style, self.scale),
+        }
+    }
+
+    /// The skin changed (chosen, removed, or saved again in creator mode).
+    fn take_skin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = crate::skin::active(cx).read(cx);
+        let skin = active.skin.clone();
+        self.skin_error = active.error.clone();
+        self.creator = active.is_creator();
+        let before = self.size_now();
+        self.skin = skin;
+        let wants_spectrum = self.skin.as_ref().is_some_and(|s| {
+            s.elements
+                .iter()
+                .any(|e| matches!(e.kind, crate::skin::Kind::Spectrum { .. }))
+        });
+        self.run_spectrum(wants_spectrum, cx);
+        let after = self.size_now();
+        if before != after {
+            cx.defer_in(window, move |this, window, cx| {
+                window.resize(after);
+                this.place(window, cx);
+            });
+        }
+        self.sync_queue(window, cx);
+        cx.notify();
+    }
+
+    /// The skin's spectrum: 25 pictures a second while it has bars to move.
+    fn run_spectrum(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.playback.read(cx).set_spectrum(on);
+        if !on {
+            self._spectrum = None;
+            self.spectrum.clear();
+            return;
+        }
+        if self._spectrum.is_some() {
+            return;
+        }
+        self._spectrum = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    let bands = this
+                        .skin
+                        .as_ref()
+                        .and_then(|s| {
+                            s.elements.iter().find_map(|e| match e.kind {
+                                crate::skin::Kind::Spectrum { bars, .. } => Some(bars),
+                                _ => None,
+                            })
+                        })
+                        .unwrap_or(16);
+                    let fresh = this.playback.read(cx).spectrum(bands);
+                    if this.spectrum.len() != bands {
+                        this.spectrum = vec![-84.0; bands];
+                    }
+                    let mut moved = false;
+                    for (shown, new) in this.spectrum.iter_mut().zip(fresh) {
+                        let next = if new > *shown {
+                            *shown + (new - *shown) * 0.6
+                        } else {
+                            (*shown - 2.0).max(new)
+                        }
+                        .max(-84.0);
+                        moved |= (next - *shown).abs() > 0.05;
+                        *shown = next;
+                    }
+                    if moved {
+                        cx.notify();
+                    }
+                }) else {
+                    break;
+                };
+            }
+        }));
     }
 
     /// Follows a change in the settings: shape, size, dock, always on top.
@@ -165,7 +292,7 @@ impl MiniPlayer {
         self.scale = value.mini_scale;
         self.dock = value.mini_dock;
         if resized {
-            let target = window_size(self.style, self.scale);
+            let target = self.size_now();
             cx.defer_in(window, move |this, window, cx| {
                 window.resize(target);
                 this.place(window, cx);
@@ -178,7 +305,9 @@ impl MiniPlayer {
 
     /// Shows, moves or hides the queue docked to the strip.
     fn sync_queue(&self, window: &Window, cx: &mut Context<Self>) {
-        let show = self.style == MiniStyle::Strip && self.settings.read(cx).value.strip_queue;
+        let show = self.skin.is_none()
+            && self.style == MiniStyle::Strip
+            && self.settings.read(cx).value.strip_queue;
         let strip = show.then(|| platform::frame(window));
         let (scale, above) = (self.scale, self.dock == Dock::Bottom);
         cx.defer(move |cx| crate::windows::sync_strip_queue(strip, scale, above, cx));
@@ -225,7 +354,7 @@ impl MiniPlayer {
 
     /// Puts the window back to its size if something maximized or stretched it.
     fn keep_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = window_size(self.style, self.scale);
+        let target = self.size_now();
         let now = window.bounds().size;
         let off = (f32::from(now.width) - f32::from(target.width)).abs() > 1.0
             || (f32::from(now.height) - f32::from(target.height)).abs() > 1.0;
@@ -240,7 +369,7 @@ impl MiniPlayer {
 
     /// Moves the window to its dock, if it has one.
     fn place(&self, window: &mut Window, cx: &App) {
-        let size = window_size(self.style, self.scale);
+        let size = self.size_now();
         let area = platform::work_area(window).or_else(|| window.display(cx).map(|d| d.bounds()));
         if let Some(area) = area
             && let Some(origin) = docked_origin(area, size, self.dock)
@@ -270,6 +399,9 @@ impl MiniPlayer {
     }
 
     fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if hovered && !self.hovered {
+            self.hover_epoch += 1;
+        }
         self.hovered = hovered;
         if hovered {
             self._hide = None;
@@ -349,6 +481,22 @@ impl Render for MiniPlayer {
         // The rem carries the scale: every length below is in design points through `u`.
         window.set_rem_size(px(16.0 * self.scale));
         let theme = Theme::current(window, cx);
+        if let Some(skin) = self.skin.clone() {
+            return self.render_skin(&skin, &theme, window, cx);
+        }
+        self.render_own(&theme, window, cx)
+    }
+}
+
+impl MiniPlayer {
+    /// LumiFi's own strip or square.
+    fn render_own(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = *theme;
         let content = match self.style {
             MiniStyle::Strip => self.render_strip(&theme, window, cx),
             MiniStyle::Square if self.is_tiny() => self.render_tiny(&theme, cx),
@@ -383,7 +531,9 @@ impl Render for MiniPlayer {
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 let paths = paths.paths().to_vec();
-                this.playback.update(cx, |p, cx| p.open_paths(paths, cx));
+                if !crate::skin::take_dropped(&paths, cx) {
+                    this.playback.update(cx, |p, cx| p.open_paths(paths, cx));
+                }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::open_menu))
             // Behind everything: pressing on any empty spot moves the window. Buttons and sliders
@@ -395,6 +545,7 @@ impl Render for MiniPlayer {
                 },
             ))
             .child(content)
+            .into_any_element()
     }
 }
 
@@ -640,39 +791,52 @@ impl MiniPlayer {
             _ => format_time(gone).into(),
         };
         let overflow = (text_width - room).max(0.0);
-        let text = div()
-            .flex()
-            .whitespace_nowrap()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
-            .child(
-                div()
-                    .text_color(theme.muted)
-                    .child(SharedString::from(format!(" · {artist}"))),
-            );
-        // The glide runs once when the track starts and again for as long as the mouse is over
-        // the strip; the rest of the time the title stands still (an endless animation redraws
-        // the strip 60 times a second).
+        let line_text = || {
+            div()
+                .flex()
+                .flex_none()
+                .whitespace_nowrap()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
+                .child(
+                    div()
+                        .text_color(theme.muted)
+                        .child(SharedString::from(format!(" · {artist}"))),
+                )
+        };
+        // A title too long for its room glides like a ticker: a pause, then it slides left at a
+        // steady pace and comes round again (the line is drawn twice, a gap apart), ending
+        // where it started — no jumps, no going back. Once when the track starts, and over and
+        // over while the mouse is on the strip.
         let title_view = if overflow > 0.5 {
-            let seconds = 4.0 + overflow / (28.0 * self.scale);
-            let animation = Animation::new(Duration::from_secs_f32(seconds));
+            let gap = 40.0 * self.scale;
+            let cycle = text_width + gap;
+            let pause = 1.5;
+            let glide = cycle / (30.0 * self.scale);
+            let total_s = pause + glide;
+            let animation = Animation::new(Duration::from_secs_f32(total_s));
             let animation = if self.hovered {
                 animation.repeat()
             } else {
                 animation
             };
-            text.relative()
+            let start = pause / total_s;
+            div()
+                .flex()
+                .relative()
+                .child(line_text())
+                .child(div().flex_none().w(px(gap)))
+                .child(line_text())
                 .with_animation(
-                    SharedString::from(format!("marquee-{line}-{}", self.hovered)),
+                    SharedString::from(format!("marquee-{line}-{}", self.hover_epoch)),
                     animation,
                     move |el, t| {
-                        let glide = ((t - 0.15) / 0.7).clamp(0.0, 1.0);
-                        let eased = glide * glide * (3.0 - 2.0 * glide);
-                        el.left(px(-overflow * eased))
+                        let moved = ((t - start) / (1.0 - start)).clamp(0.0, 1.0);
+                        el.left(px(-cycle * moved))
                     },
                 )
                 .into_any_element()
         } else {
-            text.into_any_element()
+            line_text().into_any_element()
         };
 
         let this = cx.entity().downgrade();
@@ -841,16 +1005,15 @@ impl MiniPlayer {
                     .line_height(u(18.))
                     .child(title_view),
             )
-            .child(at(88., 44.).w(u(184.)).child(seek))
+            .child(at(88., 44.).w(u(176.)).child(seek))
             // The time, small beside the bar; a click swaps time gone and time left.
             .child(
-                at(276., 44.)
+                at(270., 44.)
                     .id("strip-time")
-                    .w(u(38.))
+                    .w(u(40.))
                     .h(u(16.))
                     .flex()
                     .items_center()
-                    .justify_end()
                     .text_size(u(10.5))
                     .text_color(theme.muted)
                     .cursor_pointer()
@@ -907,6 +1070,22 @@ impl MiniPlayer {
                     )),
             )
             .child(at(358., 45.).w(u(80.)).child(volume_slider))
+            // Quits LumiFi: small and discreet in the top-right corner.
+            .child(
+                at(462., 3.)
+                    .id("strip-quit")
+                    .size(u(14.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(u(3.))
+                    .cursor_pointer()
+                    .opacity(0.45)
+                    .hover(|d| d.opacity(1.).bg(theme.hover))
+                    .child(icon("close", 8., theme.text))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Quit), cx)),
+            )
             // The docked queue: a small triangle in the corner opens it, pointing where it will
             // appear; the queue itself has the one that closes it.
             .when(!queue_open, |d| {
@@ -943,7 +1122,7 @@ impl MiniPlayer {
     // The smallest square (50%): only the cover; controls in a small bar under the mouse ------
 
     fn is_tiny(&self) -> bool {
-        self.style == MiniStyle::Square && self.scale < 0.6
+        self.skin.is_none() && self.style == MiniStyle::Square && self.scale < 0.6
     }
 
     fn render_tiny(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -1005,6 +1184,14 @@ impl MiniPlayer {
                                 )
                                 .child(button("next", 48., 56., icon("next", 28., white), Next)),
                         ),
+                )
+                // Quits LumiFi.
+                .child(
+                    div().absolute().top(u(14.)).right(u(14.)).child(
+                        button("quit", 44., 44., icon("close", 20., white), Quit)
+                            .rounded(u(12.))
+                            .bg(gpui::rgba(0x0b0b0cd9)),
+                    ),
                 )
             })
             .into_any_element()
@@ -1156,6 +1343,12 @@ impl MiniPlayer {
                             )
                             .rounded(u(8.))
                             .bg(chip),
+                        )
+                        // Quits LumiFi.
+                        .child(
+                            button("quit", 28., 28., icon("close", 12., white), Quit)
+                                .rounded(u(8.))
+                                .bg(chip),
                         ),
                 )
             })

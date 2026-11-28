@@ -122,7 +122,12 @@ cargo run --release -p lumifi-cli -- devices
    equalizzatore a 10 bande e parametrico con import AutoEq, striscia con la coda attaccata,
    coda da trascinare, una playlist per cartella, aspetto identico a LumiPDF. La modalità
    esclusiva arriva quando cpal la supporterà.
-5. **v1.0 — Servizi:** Spotify, telecomando di Music.app, Last.fm, aggiornamenti automatici.
+5. **v0.7 — Skin e temi:** skin del mini player (file `.lumiskin`, vedi
+   [docs/SKINS.md](docs/SKINS.md)) con modalità creatore; temi della libreria.
+6. **v0.8 — Spotify**, poi LumiFi come dispositivo Spotify Connect.
+7. **v0.9–0.12:** inglese e funzioni locali, Mac e installer, altri servizi (YouTube Music,
+   SoundCloud, Apple Music, Last.fm), Jam per ascoltare insieme.
+8. **v1.0:** la release, con tutto quanto sopra.
 
 ## Licenza
 

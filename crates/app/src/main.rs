@@ -18,6 +18,7 @@ mod queue;
 mod queue_drag;
 mod settings;
 mod settings_page;
+mod skin;
 mod strip_queue;
 mod text_input;
 mod theme;
@@ -87,6 +88,7 @@ fn main() {
         Library::install(folders, cx);
         playlists::Playlists::install(cx);
         lyrics::LyricsModel::install(cx);
+        skin::install_active(cx);
         updates::Updates::install(check_updates, beta, cx);
 
         actions::bind_keys(cx);

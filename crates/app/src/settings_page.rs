@@ -69,6 +69,10 @@ pub struct SettingsPage {
     devices: Option<Vec<DeviceInfo>>,
     /// The equalizer, the same panel as in its own window.
     eq: Entity<crate::eq_panel::EqPanel>,
+    /// The installed skins, read from disk when the page opens and after each change.
+    skins: std::collections::BTreeMap<String, Result<crate::skin::Skin, crate::skin::SkinError>>,
+    /// The last problem installing a skin.
+    skin_problem: Option<SharedString>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -81,6 +85,7 @@ impl SettingsPage {
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&playback(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::skin::active(cx), |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             section,
@@ -88,6 +93,8 @@ impl SettingsPage {
             library,
             devices: None,
             eq: cx.new(|cx| crate::eq_panel::EqPanel::new(false, cx)),
+            skins: crate::skin::installed(),
+            skin_problem: None,
             _subscriptions: subscriptions,
         };
         this.refresh_devices(cx);
@@ -113,6 +120,64 @@ impl SettingsPage {
 
     fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         self.settings.update(cx, |s, cx| s.update(cx, change));
+    }
+
+    fn choose_skin(&mut self, folder: String, cx: &mut Context<Self>) {
+        self.change(cx, |v| {
+            v.skin = folder;
+            v.skin_folder = None;
+        });
+        crate::skin::active(cx).update(cx, |a, cx| a.reload(cx));
+    }
+
+    fn install_skin(&mut self, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Installa".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = answer.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| match crate::skin::install(&path) {
+                Ok(folder) => {
+                    this.skin_problem = None;
+                    this.skins = crate::skin::installed();
+                    this.choose_skin(folder, cx);
+                }
+                Err(e) => {
+                    this.skin_problem = Some(e.0.into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn creator_folder(&mut self, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Usa questa cartella".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = answer.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.change(cx, |v| v.skin_folder = Some(folder));
+            });
+        })
+        .detach();
     }
 
     fn rescan(&mut self, cx: &mut Context<Self>) {
@@ -865,6 +930,7 @@ impl SettingsPage {
         let mode = value.theme;
         let style = value.mini_style;
         let on_top = value.always_on_top;
+        let no_skin = value.skin.is_empty() && value.skin_folder.is_none();
         let theme_segment = |id: &'static str,
                              label: &'static str,
                              m: ThemeMode,
@@ -875,7 +941,7 @@ impl SettingsPage {
         };
         let mini_card =
             |id: &'static str, label: &'static str, s: MiniStyle, cx: &mut Context<Self>| {
-                let selected = style == s;
+                let selected = style == s && no_skin;
                 div()
                     .id(id)
                     .flex_1()
@@ -914,6 +980,9 @@ impl SettingsPage {
                         this.change(cx, |v| {
                             v.mini_style = s;
                             v.mini_scale = crate::settings::fit_scale(s, v.mini_scale);
+                            // Choosing LumiFi's own player puts the skin away.
+                            v.skin.clear();
+                            v.skin_folder = None;
                         })
                     }))
             };
@@ -959,6 +1028,7 @@ impl SettingsPage {
                             .child(mini_card("mini-square", "Quadrato", MiniStyle::Square, cx)),
                     ),
             )
+            .child(self.skins_block(value, theme, cx))
             .child(group(
                 "",
                 theme,
@@ -976,6 +1046,226 @@ impl SettingsPage {
                     .into_any_element(),
                 ],
             ))
+            .into_any_element()
+    }
+}
+
+impl SettingsPage {
+    /// Skins: LumiFi's own player first (always there), then the installed skins, the ways to
+    /// add one and creator mode.
+    fn skins_block(&self, value: &Settings, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let active = crate::skin::active(cx).read(cx);
+        let error = active.error.clone();
+        let creator = value.skin_folder.clone();
+        let chosen = if creator.is_some() {
+            String::new()
+        } else {
+            value.skin.clone()
+        };
+        let mut rows: Vec<AnyElement> = Vec::new();
+        rows.push(
+            row(
+                "Nessuna skin",
+                Some("Il mini player di LumiFi: la striscia o il quadrato scelti qui sopra."),
+                div()
+                    .id("skin-none")
+                    .cursor_pointer()
+                    .child(radio(chosen.is_empty() && creator.is_none(), theme))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.choose_skin(String::new(), cx)
+                    })),
+                theme,
+            )
+            .into_any_element(),
+        );
+        for (folder, read) in &self.skins {
+            let selected = *folder == chosen;
+            let pick = folder.clone();
+            let drop = folder.clone();
+            let preview = self
+                .skins
+                .get(folder)
+                .and_then(|r| r.as_ref().ok())
+                .map(|s| s.folder.join("preview.png"))
+                .filter(|p| p.is_file());
+            let (title, hint): (SharedString, SharedString) = match read {
+                Ok(skin) => (
+                    skin.name.clone().into(),
+                    [
+                        (!skin.author.is_empty()).then(|| format!("di {}", skin.author)),
+                        (!skin.version.is_empty()).then(|| format!("versione {}", skin.version)),
+                        Some(format!("{}×{}", skin.width, skin.height)),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+                    .into(),
+                ),
+                Err(e) => (
+                    folder.clone().into(),
+                    format!("Non si può usare: {e}").into(),
+                ),
+            };
+            let usable = read.is_ok();
+            rows.push(
+                div()
+                    .w_full()
+                    .px(px(18.))
+                    .py(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .w(px(84.))
+                            .h(px(48.))
+                            .flex_none()
+                            .rounded(px(6.))
+                            .overflow_hidden()
+                            .bg(theme.ground)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(match preview {
+                                Some(path) => gpui::img(path)
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain)
+                                    .into_any_element(),
+                                None => icon("waves", 18., theme.faint).into_any_element(),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(if usable {
+                                        theme.muted
+                                    } else {
+                                        theme.accent_text
+                                    })
+                                    .child(hint),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("skin-remove-{folder}")))
+                            .text_size(px(12.))
+                            .text_color(theme.muted)
+                            .cursor_pointer()
+                            .hover(|d| d.text_color(theme.accent_text))
+                            .child("Rimuovi")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                crate::skin::remove(&drop);
+                                this.skins = crate::skin::installed();
+                                if this.settings.read(cx).value.skin == drop {
+                                    this.choose_skin(String::new(), cx);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(usable, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("skin-pick-{folder}")))
+                                .cursor_pointer()
+                                .child(radio(selected, theme))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.choose_skin(pick.clone(), cx)
+                                })),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            div()
+                .w_full()
+                .px(px(18.))
+                .py(px(12.))
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(
+                    outline_button("skin-install", "Installa skin…", theme)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_skin(cx))),
+                )
+                .child(
+                    outline_button("skin-example", "Aggiungi la skin d'esempio", theme).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            match crate::skin::install_example() {
+                                Ok(_) => this.skin_problem = None,
+                                Err(e) => this.skin_problem = Some(e.0.into()),
+                            }
+                            this.skins = crate::skin::installed();
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    outline_button("skin-folder", "Apri la cartella delle skin", theme).on_click(
+                        |_, _, cx| {
+                            let dir = crate::skin::skins_dir();
+                            let _ = std::fs::create_dir_all(&dir);
+                            cx.open_with_system(&dir);
+                        },
+                    ),
+                )
+                .into_any_element(),
+        );
+        let creator_row = match &creator {
+            None => row(
+                "Modalità creatore",
+                Some(
+                    "Per chi fa una skin: LumiFi la legge da una cartella e la ricarica a ogni salvataggio; gli errori compaiono sul mini player. Parti dalla skin d'esempio.",
+                ),
+                outline_button("skin-creator", "Scegli cartella…", theme)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.creator_folder(cx))),
+                theme,
+            ),
+            Some(folder) => row(
+                SharedString::from(format!("Modalità creatore: {}", folder.display())),
+                Some("La skin si ricarica da sola quando salvi."),
+                outline_button("skin-creator-off", "Esci", theme).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| this.change(cx, |v| v.skin_folder = None),
+                )),
+                theme,
+            ),
+        };
+        rows.push(creator_row.into_any_element());
+        let problem = self
+            .skin_problem
+            .clone()
+            .or_else(|| error.filter(|_| creator.is_some() || !value.skin.is_empty()));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(group("Skin del mini player", theme, rows))
+            .children(problem.map(|p| {
+                div()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(10.))
+                    .bg(theme.accent_soft)
+                    .text_color(theme.accent_text)
+                    .text_size(px(12.5))
+                    .child(p)
+            }))
+            .child(
+                div()
+                    .px(px(4.))
+                    .text_size(px(12.))
+                    .text_color(theme.faint)
+                    .child("Una skin si installa anche trascinando il file .lumiskin su LumiFi. Se una skin non si carica, torna il mini player di LumiFi."),
+            )
             .into_any_element()
     }
 }

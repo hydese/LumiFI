@@ -780,7 +780,10 @@ impl Render for LibraryWindow {
             )
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 let paths = paths.paths().to_vec();
-                this.playback.update(cx, |p, cx| p.open_paths(paths, cx));
+                // A .lumiskin dropped here is installed and put on the mini player.
+                if !crate::skin::take_dropped(&paths, cx) {
+                    this.playback.update(cx, |p, cx| p.open_paths(paths, cx));
+                }
             }))
             .when(self.resizing_queue, |d| {
                 d.cursor_col_resize()
@@ -1079,11 +1082,9 @@ impl LibraryWindow {
                                 )
                                 .child(window_button("win-close", "win-close", true).on_click(
                                     |_, window, cx| {
-                                        crate::windows::remember_maximized(
-                                            &window.window_bounds(),
-                                            cx,
-                                        );
-                                        window.remove_window()
+                                        if !crate::windows::close_library(window, cx) {
+                                            window.remove_window()
+                                        }
                                     },
                                 )),
                         )

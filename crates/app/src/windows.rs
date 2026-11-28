@@ -24,6 +24,9 @@ struct Windows {
     equalizer: Option<WindowHandle<crate::eq_panel::EqWindow>>,
     /// The queue docked to the strip.
     strip_queue: Option<WindowHandle<crate::strip_queue::StripQueue>>,
+    /// The library was opened from the mini player just to show the settings: closing it goes
+    /// back to the mini player instead of quitting LumiFi.
+    back_to_mini: bool,
 }
 
 impl Global for Windows {}
@@ -59,8 +62,7 @@ fn centered_here(window_size: Size<Pixels>, cx: &mut App) -> Bounds<Pixels> {
 
 pub fn open_mini(cx: &mut App) {
     let value = settings(cx).read(cx).value.clone();
-    let style = value.mini_style;
-    let window_size = mini_player::window_size(style, value.mini_scale);
+    let window_size = mini_player::player_size(&value, cx);
     let bounds = match windows(cx).mini_origin {
         Some(origin) => Bounds::new(origin, window_size),
         None => centered_here(window_size, cx),
@@ -130,6 +132,9 @@ pub fn open_library(cx: &mut App) {
     let mut options = normal_window("LumiFi", bounds, size(px(720.), px(480.)));
     options.display_id = display_at(bounds.get_bounds().center(), cx);
     match cx.open_window(options, |window, cx| {
+        // The system's close (the red light on the Mac, Alt+F4) follows the same rule as the
+        // library's own ×.
+        window.on_window_should_close(cx, |window, cx| !close_library(window, cx));
         cx.new(|cx| LibraryWindow::new(window, cx))
     }) {
         Ok(handle) => windows(cx).library = Some(handle),
@@ -141,7 +146,9 @@ pub fn open_library(cx: &mut App) {
 /// showing.
 pub fn open_settings(section: Option<Section>, cx: &mut App) {
     if windows(cx).library.is_none() {
+        let from_mini = windows(cx).mini.is_some();
         toggle_library(cx);
+        windows(cx).back_to_mini = from_mini;
     }
     if let Some(handle) = windows(cx).library {
         let _ = handle.update(cx, |view, window, cx| {
@@ -170,9 +177,22 @@ pub fn player_is_open(cx: &mut App) -> bool {
     handles.iter().any(|h| open.contains(h))
 }
 
+/// The library's × (or the system's close). When the library was opened from the mini player
+/// only for the settings, it goes back to the mini player and returns true; otherwise it
+/// remembers the window's state and returns false, and the window closes (quitting LumiFi).
+pub fn close_library(window: &mut gpui::Window, cx: &mut App) -> bool {
+    if windows(cx).back_to_mini {
+        cx.defer(toggle_library);
+        return true;
+    }
+    remember_maximized(&window.window_bounds(), cx);
+    false
+}
+
 /// Mini player ⇄ library. The new window opens before the old one closes, so LumiFi never has
 /// no player window (which would quit it).
 pub fn toggle_library(cx: &mut App) {
+    windows(cx).back_to_mini = false;
     let library = windows(cx).library.take();
     if let Some(handle) = library
         && let Ok(bounds) = handle.update(cx, |_, window, _| window.window_bounds())

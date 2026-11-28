@@ -39,7 +39,7 @@ enum Choice {
     Quit,
 }
 
-fn entries(value: &Settings) -> Vec<Entry> {
+fn entries(value: &Settings, cx: &App) -> Vec<Entry> {
     let mut list = vec![Entry::Header("Dimensione")];
     for &scale in mini_scales(value.mini_style) {
         list.push(Entry::Item {
@@ -74,8 +74,18 @@ fn entries(value: &Settings) -> Vec<Entry> {
     ] {
         list.push(Entry::Item {
             label: label.into(),
-            checked: value.mini_style == style,
+            checked: value.mini_style == style
+                && value.skin.is_empty()
+                && value.skin_folder.is_none(),
             action: Choice::Style(style),
+        });
+    }
+    // The skin on, if any: picking the strip or the square puts it away.
+    if let Some(skin) = crate::skin::active(cx).read(cx).skin.clone() {
+        list.push(Entry::Item {
+            label: format!("Skin: {}", skin.name).into(),
+            checked: true,
+            action: Choice::Settings,
         });
     }
     list.push(Entry::Separator);
@@ -108,7 +118,7 @@ fn height(list: &[Entry]) -> f32 {
 /// known: near the bottom it opens upwards, near the right edge to the left.
 pub fn open(at: Point<Pixels>, area: Option<Bounds<Pixels>>, cx: &mut App) {
     let value = settings(cx).read(cx).value.clone();
-    let list = entries(&value);
+    let list = entries(&value, cx);
     let menu = size(px(WIDTH), px(height(&list)));
     let mut origin = at;
     if let Some(area) = area {
@@ -181,6 +191,8 @@ impl MiniMenu {
                 s.update(cx, |v| {
                     v.mini_style = style;
                     v.mini_scale = fit_scale(style, v.mini_scale);
+                    v.skin.clear();
+                    v.skin_folder = None;
                 })
             }),
             Choice::Settings => cx.dispatch_action(&OpenSettings),
@@ -194,7 +206,7 @@ impl Render for MiniMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(window, cx);
         let value = settings(cx).read(cx).value.clone();
-        let list = entries(&value);
+        let list = entries(&value, cx);
         div()
             .id("mini-menu")
             .track_focus(&self.focus)

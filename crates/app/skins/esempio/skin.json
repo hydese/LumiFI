@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "Esempio",
+  "author": "LumiFi",
+  "version": "1.0",
+  "size": [340, 124],
+  "corner_radius": 14,
+  "background": "#141416",
+  "elements": [
+    { "type": "cover", "at": [12, 12], "size": [100, 100], "radius": 8 },
+    { "type": "spectrum", "at": [12, 115], "size": [100, 5], "bars": 16, "color": "#f0613d80", "show": "playing" },
+
+    { "type": "text", "at": [124, 12], "width": 150, "text": "LumiFi · esempio", "font_size": 9.5, "weight": "bold", "uppercase": true, "color": "#f0613d", "show": "rest" },
+    { "type": "button", "at": [124, 9], "size": [18, 18], "action": "library", "icon": "expand", "icon_size": 11, "color": "#97979a", "background_hover": "#ffffff14", "radius": 4, "show": "hover" },
+    { "type": "button", "at": [144, 9], "size": [18, 18], "action": "settings", "icon": "settings", "icon_size": 11, "color": "#97979a", "background_hover": "#ffffff14", "radius": 4, "show": "hover" },
+    { "type": "button", "at": [164, 9], "size": [18, 18], "action": "equalizer", "icon": "eq", "icon_size": 11, "color": "#97979a", "background_hover": "#ffffff14", "radius": 4, "show": "hover" },
+    { "type": "button", "at": [314, 8], "size": [16, 16], "action": "quit", "icon": "close", "icon_size": 8, "color": "#97979a", "background_hover": "#ffffff14", "radius": 4, "opacity": 0.7 },
+
+    { "type": "title", "at": [124, 28], "width": 202, "font_size": 15, "weight": "semibold", "scroll": true },
+    { "type": "artist", "at": [124, 48], "width": 202, "font_size": 12, "color": "#97979a" },
+
+    { "type": "progress", "at": [124, 72], "width": 202, "thickness": 3, "track": "#ffffff1a", "fill": "#f0613d", "knob_size": 9, "knob_color": "#ffffff" },
+    { "type": "time", "at": [124, 82], "width": 50, "mode": "elapsed", "font_size": 10.5, "color": "#75757a" },
+    { "type": "time", "at": [276, 82], "width": 50, "mode": "remaining", "font_size": 10.5, "color": "#75757a", "align": "right" },
+
+    { "type": "button", "at": [180, 96], "size": [22, 22], "action": "previous", "icon": "previous", "icon_size": 13 },
+    { "type": "button", "at": [208, 93], "size": [28, 28], "action": "play_pause", "image": "play.svg", "image_on": "pause.svg" },
+    { "type": "button", "at": [242, 96], "size": [22, 22], "action": "next", "icon": "next", "icon_size": 13 },
+    { "type": "button", "at": [154, 98], "size": [18, 18], "action": "shuffle", "icon": "shuffle", "icon_size": 11, "color": "#97979a" },
+    { "type": "button", "at": [270, 98], "size": [18, 18], "action": "repeat", "icon": "repeat", "icon_size": 11, "color": "#97979a" }
+  ]
+}

@@ -96,7 +96,7 @@ impl EqPanel {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor()
-                        .timer(std::time::Duration::from_millis(40))
+                        .timer(std::time::Duration::from_millis(30))
                         .await;
                     let Ok(()) = this.update(cx, |this, cx| this.update_spectrum(cx)) else {
                         break;
@@ -164,7 +164,13 @@ impl EqPanel {
         let fresh = playback(cx).read(cx).spectrum(SPECTRUM_BANDS);
         let mut moved = false;
         for (shown, new) in self.spectrum.iter_mut().zip(fresh) {
-            let next = new.max(*shown - 2.5).max(SPECTRUM_FLOOR);
+            // Up quickly but not in one jump, down slowly: smooth like a meter.
+            let next = if new > *shown {
+                *shown + (new - *shown) * 0.55
+            } else {
+                (*shown - 1.4).max(new)
+            }
+            .max(SPECTRUM_FLOOR);
             if (next - *shown).abs() > 0.05 {
                 moved = true;
             }
@@ -231,7 +237,9 @@ impl EqPanel {
     fn press_graph(&mut self, event: &gpui::MouseDownEvent, cx: &mut Context<Self>) {
         let advanced = self.settings.read(cx).value.eq_profile().advanced;
         let node = self.node_at(event.position, cx);
-        if event.click_count >= 2 {
+        // Exactly the second click: a third one (a double click to add a filter, then a press
+        // to drag it) grabs the new node instead of taking it away again.
+        if event.click_count == 2 {
             match (node, advanced) {
                 (Some(i), true) => self.change(cx, false, move |v| {
                     let p = v.eq_profile_mut();
@@ -471,12 +479,25 @@ impl EqPanel {
                     .filter(|l| l.iter().any(|&v| v > SPECTRUM_FLOOR))
                 {
                     let n = levels.len() as f32;
+                    let points: Vec<_> = levels
+                        .iter()
+                        .enumerate()
+                        .map(|(i, level)| {
+                            let fy =
+                                1.0 - ((level - SPECTRUM_FLOOR) / -SPECTRUM_FLOOR).clamp(0.0, 1.0);
+                            at((i as f32 + 0.5) / n, fy)
+                        })
+                        .collect();
+                    // A soft outline: curves through the midpoints between bands.
                     let mut b = gpui::PathBuilder::fill();
                     b.move_to(at(0.0, 1.0));
-                    for (i, level) in levels.iter().enumerate() {
-                        let fy = 1.0 - ((level - SPECTRUM_FLOOR) / -SPECTRUM_FLOOR).clamp(0.0, 1.0);
-                        b.line_to(at((i as f32 + 0.5) / n, fy));
+                    b.line_to(points[0]);
+                    for pair in points.windows(2) {
+                        let mid =
+                            gpui::point((pair[0].x + pair[1].x) / 2., (pair[0].y + pair[1].y) / 2.);
+                        b.curve_to(mid, pair[0]);
                     }
+                    b.line_to(*points.last().unwrap_or(&at(1.0, 1.0)));
                     b.line_to(at(1.0, 1.0));
                     b.close();
                     if let Ok(path) = b.build() {

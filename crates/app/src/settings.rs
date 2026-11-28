@@ -294,6 +294,11 @@ pub struct Settings {
     pub strip_queue: bool,
     /// Play through the device alone (WASAPI exclusive mode).
     pub exclusive: bool,
+    /// The skin in place of the mini player: an installed skin's folder name, empty for LumiFi's
+    /// own strip or square.
+    pub skin: String,
+    /// Creator mode: a skin loaded straight from this folder and reloaded when it changes.
+    pub skin_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -322,6 +327,8 @@ impl Default for Settings {
             queue_width: 320.0,
             strip_queue: false,
             exclusive: false,
+            skin: String::new(),
+            skin_folder: None,
         }
     }
 }
