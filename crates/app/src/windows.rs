@@ -204,15 +204,18 @@ pub fn toggle_library(cx: &mut App) {
         return;
     }
     let mini = windows(cx).mini.take();
-    sync_strip_queue(None, 1.0, false, cx);
     if let Some(handle) = mini
         && let Ok(origin) = handle.update(cx, |_, window, _| window.bounds().origin)
     {
         windows(cx).mini_origin = Some(origin);
         open_library(cx);
+        // Only now, with the library open: closing the docked queue while no player window
+        // existed made LumiFi think it had been closed, and it quit.
+        sync_strip_queue(None, 1.0, false, cx);
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         return;
     }
+    sync_strip_queue(None, 1.0, false, cx);
     open_library(cx);
 }
 

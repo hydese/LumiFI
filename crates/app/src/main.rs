@@ -102,10 +102,14 @@ fn main() {
         // Closing the player (the library's close button) quits, like any music app; the
         // settings window alone does not keep LumiFi open.
         cx.on_window_closed(|cx| {
-            if !windows::player_is_open(cx) {
-                playback::playback(cx).update(cx, |p, _| p.save_session());
-                cx.quit();
-            }
+            // Checked once the current step is over: switching between library and mini player
+            // closes one window before or after opening the other, and must not quit.
+            cx.defer(|cx| {
+                if !windows::player_is_open(cx) {
+                    playback::playback(cx).update(cx, |p, _| p.save_session());
+                    cx.quit();
+                }
+            });
         })
         .detach();
         cx.set_menus(vec![
