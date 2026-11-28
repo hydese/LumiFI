@@ -1493,9 +1493,7 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
             "Le tue playlist e i brani che ti piacciono, suonati da LumiFi. Serve Spotify Premium."
                 .into()
         }
-        Status::SigningIn => {
-            "Accedi nella pagina di Spotify che si è aperta nel browser, poi torna qui.".into()
-        }
+        Status::SigningIn => crate::spotify::core::phase().into(),
         Status::Connecting => "Collegamento a Spotify…".into(),
         Status::SignedIn => format!(
             "Collegato come {} · {} brani che ti piacciono · {} playlist{}",
@@ -1524,15 +1522,23 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
             }),
         )),
         Status::Connecting => buttons,
-        Status::SignedOut | Status::Failed(_) => buttons.child(
-            outline_button("sp-in", "Accedi con Spotify", theme)
-                .bg(theme.accent)
-                .text_color(theme.on_accent)
-                .font_weight(FontWeight::SEMIBOLD)
-                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                    spotify(cx).update(cx, |s, cx| s.sign_in(cx))
-                })),
-        ),
+        Status::SignedOut | Status::Failed(_) => {
+            buttons
+                .when(matches!(status, Status::Failed(_)), |d| {
+                    d.child(outline_button("sp-log", "Registro", theme).on_click(
+                        |_, _, cx: &mut App| cx.open_with_system(&crate::logfile::path()),
+                    ))
+                })
+                .child(
+                    outline_button("sp-in", "Accedi con Spotify", theme)
+                        .bg(theme.accent)
+                        .text_color(theme.on_accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            spotify(cx).update(cx, |s, cx| s.sign_in(cx))
+                        })),
+                )
+        }
     };
     div()
         .px(px(18.))

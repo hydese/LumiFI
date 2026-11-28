@@ -8,6 +8,7 @@ mod assets;
 mod eq_panel;
 mod library;
 mod library_window;
+mod logfile;
 mod lyrics;
 mod mini_menu;
 mod mini_player;
@@ -61,7 +62,7 @@ fn file_url_to_path(url: &str) -> Option<PathBuf> {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    logfile::init();
     // Files passed on the command line (and by "Open with" on Windows).
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
 

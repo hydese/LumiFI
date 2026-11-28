@@ -2,6 +2,15 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.8.2-beta",
+      "date": "2026-11-28",
+      "title": "LumiFi Beta 0.8.2",
+      "items": [
+        { "tag": "fixed", "title": "Accesso a Spotify", "text": "Dopo aver fatto l'accesso nel browser LumiFi poteva restare fermo su «Accedi nel browser». Ora l'accesso lo gestisce LumiFi da solo: aspetta il browser anche se apre più collegamenti, dice a che punto è (account, collegamento) e se qualcosa va storto lo scrive invece di restare fermo." },
+        { "tag": "new", "title": "Registro", "text": "LumiFi scrive cosa succede (ed eventuali errori) nel file lumifi.log nella sua cartella dei dati; da Impostazioni › Servizi, se Spotify non si collega, il pulsante Registro lo apre." }
+      ]
+    },
+    {
       "version": "0.8.1-beta",
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8.1",

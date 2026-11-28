@@ -13,6 +13,7 @@
 pub mod catalog;
 pub mod core;
 pub mod covers;
+pub mod oauth;
 pub mod stream;
 pub mod web;
 
@@ -178,7 +179,7 @@ impl Spotify {
         }
         self.status = Status::SigningIn;
         cx.notify();
-        let job = cx.background_spawn(async move { core::sign_in() });
+        let job = cx.background_spawn(async move { guarded(core::sign_in) });
         self._job = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| this.connected(result, cx));
@@ -188,6 +189,7 @@ impl Spotify {
     /// Gives up waiting for the browser (the sign-in may still finish there; it is ignored).
     pub fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
         if self.status == Status::SigningIn {
+            oauth::cancel();
             self._job = None;
             self.status = Status::SignedOut;
             cx.notify();
@@ -197,7 +199,7 @@ impl Spotify {
     fn reconnect(&mut self, cx: &mut Context<Self>) {
         self.status = Status::Connecting;
         cx.notify();
-        let job = cx.background_spawn(async move { core::reconnect() });
+        let job = cx.background_spawn(async move { guarded(core::reconnect) });
         self._job = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| this.connected(result, cx));
@@ -357,6 +359,22 @@ impl Spotify {
             }
         })
         .detach();
+    }
+}
+
+/// Runs a Spotify step so that a crash inside it becomes an error on screen (and in the log)
+/// instead of a sign-in that waits forever.
+fn guarded(step: fn() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    match std::panic::catch_unwind(step) {
+        Ok(result) => result,
+        Err(panic) => {
+            let text = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "errore interno".into());
+            Err(anyhow::anyhow!("errore interno di LumiFi: {text}"))
+        }
     }
 }
 

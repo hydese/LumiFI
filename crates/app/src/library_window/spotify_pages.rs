@@ -113,10 +113,7 @@ impl LibraryWindow {
     ) -> AnyElement {
         let status = self.spotify.read(cx).status.clone();
         let (title, text): (&str, String) = match &status {
-            Status::SigningIn => (
-                "Accedi nel browser",
-                "Si è aperta la pagina di Spotify: accedi lì, poi torna qui.".into(),
-            ),
+            Status::SigningIn => ("Accedi nel browser", spotify::core::phase()),
             Status::Connecting => ("Collegamento a Spotify…", "Un attimo.".into()),
             Status::Failed(error) => ("Spotify non è collegato", error.clone()),
             _ => (

@@ -27,7 +27,6 @@ symphonia.workspace = true
 librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-audio = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-metadata = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
-librespot-oauth = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }

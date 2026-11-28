@@ -22,8 +22,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::Paths;
 
-const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
-const REDIRECT: &str = "http://127.0.0.1:5588/login";
 /// What LumiFi asks to do: play, read and change the library and playlists.
 const SCOPES: &[&str] = &[
     "streaming",
@@ -45,12 +43,6 @@ const SCOPES: &[&str] = &[
 ];
 /// Audio already heard stays on disk up to this size, so it plays again without the network.
 const AUDIO_CACHE: u64 = 2 << 30;
-
-/// The page the browser shows once the sign-in is done.
-const DONE_PAGE: &str = r#"<!doctype html><html lang="it"><head><meta charset="utf-8"><title>LumiFi</title>
-<style>body{font-family:system-ui,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
-div{text-align:center}h1{font-size:22px;margin:0 0 8px}p{color:#aaa;margin:0}</style></head>
-<body><div><h1>Fatto!</h1><p>Spotify è collegato. Puoi chiudere questa pagina e tornare su LumiFi.</p></div></body></html>"#;
 
 pub fn folder() -> PathBuf {
     Paths::data_dir().join("spotify")
@@ -140,45 +132,49 @@ pub fn has_saved_login() -> bool {
     auth_file().exists() && folder().join("credentials.json").exists()
 }
 
-fn oauth_client(browser: bool) -> anyhow::Result<librespot_oauth::OAuthClient> {
-    let mut builder =
-        librespot_oauth::OAuthClientBuilder::new(CLIENT_ID, REDIRECT, SCOPES.to_vec())
-            .with_custom_message(DONE_PAGE);
-    if browser {
-        builder = builder.open_in_browser();
-    }
-    Ok(builder.build()?)
-}
-
-fn from_token(token: librespot_oauth::OAuthToken, old_refresh: Option<&str>) -> Auth {
-    let left = token
-        .expires_at
-        .saturating_duration_since(std::time::Instant::now());
-    Auth {
-        access: token.access_token,
-        refresh: if token.refresh_token.is_empty() {
-            old_refresh.unwrap_or_default().to_owned()
-        } else {
-            token.refresh_token
-        },
-        expires: now() + left.as_secs(),
-    }
+fn store_token(token: super::oauth::Token) -> Auth {
+    let auth = Auth {
+        access: token.access,
+        refresh: token.refresh,
+        expires: now() + token.expires_in,
+    };
+    store_auth(&auth);
+    auth
 }
 
 /// The first time: the browser opens on Spotify, the person signs in, LumiFi gets a token and
 /// opens the session. Blocks until the browser comes back.
 pub fn sign_in() -> anyhow::Result<()> {
-    let token = oauth_client(true)?
-        .get_access_token()
-        .context("l'accesso a Spotify non è andato a buon fine")?;
-    let access = token.access_token.clone();
-    store_auth(&from_token(token, None));
+    set_phase("Accedi nella pagina di Spotify che si è aperta nel browser, poi torna qui.");
+    let token = super::oauth::sign_in(SCOPES)?;
+    log::info!("spotify: token received");
+    let access = store_token(token).access;
+    set_phase("Controllo dell'account…");
     check_premium()?;
-    connect(Credentials::with_access_token(access))
+    log::info!("spotify: account is Premium");
+    set_phase("Collegamento a Spotify…");
+    connect(Credentials::with_access_token(access))?;
+    log::info!("spotify: connected");
+    Ok(())
+}
+
+/// What the sign-in is doing, for the windows.
+static PHASE: Mutex<String> = Mutex::new(String::new());
+
+fn set_phase(text: &str) {
+    if let Ok(mut phase) = PHASE.lock() {
+        *phase = text.to_owned();
+    }
+    super::changed();
+}
+
+pub fn phase() -> String {
+    PHASE.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
 /// At launch, signed in before: the saved credentials open the session.
 pub fn reconnect() -> anyhow::Result<()> {
+    log::info!("spotify: reconnecting with the saved sign-in");
     check_premium()?;
     if current().is_some() {
         return Ok(());
@@ -236,8 +232,10 @@ fn connect_locked(credentials: Credentials) -> anyhow::Result<()> {
             ..SessionConfig::default()
         };
         let session = Session::new(config, Some(cache));
-        session.connect(credentials, true).await?;
-        Ok::<_, librespot_core::Error>(session)
+        tokio::time::timeout(Duration::from_secs(40), session.connect(credentials, true))
+            .await
+            .map_err(|_| anyhow!("Spotify non risponde (collegamento scaduto)"))??;
+        Ok::<_, anyhow::Error>(session)
     })?;
     if let Ok(mut slot) = CORE.session.lock()
         && let Some(old) = slot.replace(session)
@@ -298,12 +296,9 @@ pub fn refresh_now() -> anyhow::Result<String> {
 }
 
 fn refresh(auth: &Auth) -> anyhow::Result<String> {
-    let token = oauth_client(false)?
-        .refresh_token(&auth.refresh)
-        .context("non riesco a rinnovare l'accesso a Spotify (sei connesso a internet?)")?;
-    let fresh = from_token(token, Some(&auth.refresh));
-    store_auth(&fresh);
-    Ok(fresh.access)
+    let token = super::oauth::refresh(&auth.refresh)
+        .context("non riesco a rinnovare l'accesso a Spotify")?;
+    Ok(store_token(token).access)
 }
 
 /// Forgets the account: session, tokens, saved credentials and the audio on disk.

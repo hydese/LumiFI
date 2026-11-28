@@ -1370,10 +1370,7 @@ impl LibraryWindow {
                         .cursor_pointer()
                         .hover(|d| d.bg(theme.hover))
                         .child(match &sp_status {
-                            crate::spotify::Status::SigningIn => {
-                                "Accedi nella pagina di Spotify che si è aperta nel browser…"
-                                    .to_owned()
-                            }
+                            crate::spotify::Status::SigningIn => crate::spotify::core::phase(),
                             crate::spotify::Status::Failed(error) => {
                                 format!("Spotify non è collegato: {error}")
                             }
