@@ -194,7 +194,7 @@ fn build(name: &str) -> anyhow::Result<RemoteStream> {
             }
         }
         let key = Some(key.ok_or_else(|| {
-            anyhow!("Spotify non ha dato la chiave per questo brano (account non Premium o brano non disponibile nel tuo paese?)")
+            anyhow!("Spotify non dà a questo account la chiave per suonare fuori dalla sua app (capita agli account più recenti, con qualsiasi programma come LumiFi; non dipende dal PC)")
         })?);
         log::info!("spotify: {name} → {format:?}, {kbps} kbps");
         Ok::<_, anyhow::Error>((item, format, kbps, file, key))
