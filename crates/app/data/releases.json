@@ -2,6 +2,15 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.8.3-beta",
+      "date": "2026-11-28",
+      "title": "LumiFi Beta 0.8.3",
+      "items": [
+        { "tag": "fixed", "title": "Accesso a Spotify", "text": "L'accesso si fermava su «Controllo dell'account»: Spotify rifiutava le richieste perché le API pubbliche sono intasate da tutti i programmi che usano lo stesso accesso. Ora LumiFi parla con Spotify come fa l'app di Spotify: account, brani che ti piacciono, playlist, album, artisti, ricerca e cuore passano tutti di lì." },
+        { "tag": "better", "title": "Account gratuiti", "text": "Con un account senza Premium LumiFi non si chiude più: dice che serve Premium ed esce da Spotify." }
+      ]
+    },
+    {
       "version": "0.8.2-beta",
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8.2",

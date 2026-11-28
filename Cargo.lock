@@ -3651,8 +3651,6 @@ dependencies = [
 [[package]]
 name = "librespot-core"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "168bbe1c416980ddd9a969ebd6b50fb6c924eb1a3ded194285fa8ec0e2b1c68b"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3818,20 +3816,23 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumifi"
-version = "0.8.2-beta"
+version = "0.8.3-beta"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
  "env_logger",
  "gpui",
  "hound",
+ "http",
  "image",
  "librespot-audio",
  "librespot-core",
  "librespot-metadata",
+ "librespot-protocol",
  "log",
  "lumifi-engine",
  "objc",
+ "protobuf",
  "raw-window-handle",
  "resvg",
  "rusqlite",
@@ -3849,7 +3850,7 @@ dependencies = [
 
 [[package]]
 name = "lumifi-cli"
-version = "0.8.2-beta"
+version = "0.8.3-beta"
 dependencies = [
  "anyhow",
  "clap",
@@ -3859,7 +3860,7 @@ dependencies = [
 
 [[package]]
 name = "lumifi-engine"
-version = "0.8.2-beta"
+version = "0.8.3-beta"
 dependencies = [
  "cpal",
  "hound",

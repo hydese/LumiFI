@@ -35,18 +35,11 @@ pub fn cancel() {
 #[derive(Debug, Clone)]
 pub struct Token {
     pub access: String,
-    pub refresh: String,
-    /// Seconds from now.
-    pub expires_in: u64,
 }
 
 #[derive(Deserialize)]
 struct TokenAnswer {
     access_token: String,
-    #[serde(default)]
-    refresh_token: Option<String>,
-    #[serde(default)]
-    expires_in: Option<u64>,
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -85,7 +78,7 @@ fn challenge(verifier: &str) -> String {
 }
 
 fn encode(text: &str) -> String {
-    super::web::encode(text)
+    super::internal::encode(text)
 }
 
 /// The value of `key` in a query string (`a=1&b=2`).
@@ -270,19 +263,6 @@ pub fn sign_in(scopes: &[&str]) -> anyhow::Result<Token> {
     ])
 }
 
-/// A new token from the long-lived refresh token.
-pub fn refresh(refresh_token: &str) -> anyhow::Result<Token> {
-    let mut token = request_token(&[
-        ("grant_type", "refresh_token"),
-        ("refresh_token", refresh_token),
-        ("client_id", CLIENT_ID),
-    ])?;
-    if token.refresh.is_empty() {
-        token.refresh = refresh_token.to_owned();
-    }
-    Ok(token)
-}
-
 fn request_token(form: &[(&str, &str)]) -> anyhow::Result<Token> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
@@ -308,8 +288,6 @@ fn request_token(form: &[(&str, &str)]) -> anyhow::Result<Token> {
     let answer: TokenAnswer = serde_json::from_str(&text)?;
     Ok(Token {
         access: answer.access_token,
-        refresh: answer.refresh_token.unwrap_or_default(),
-        expires_in: answer.expires_in.unwrap_or(3600),
     })
 }
 

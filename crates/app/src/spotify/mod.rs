@@ -13,9 +13,9 @@
 pub mod catalog;
 pub mod core;
 pub mod covers;
+pub mod internal;
 pub mod oauth;
 pub mod stream;
-pub mod web;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -237,7 +237,7 @@ impl Spotify {
         }
         self.syncing = true;
         cx.notify();
-        let job = cx.background_spawn(async move { web::sync_library() });
+        let job = cx.background_spawn(async move { internal::sync_library() });
         self._sync = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -259,11 +259,7 @@ impl Spotify {
         if known != Some(true) && self.signed_in() {
             let id = id.to_owned();
             cx.background_spawn(async move {
-                let result = if known.is_some() {
-                    web::load_playlist(&id)
-                } else {
-                    web::load_other_playlist(&id)
-                };
+                let result = internal::load_playlist(&id);
                 if let Err(error) = result {
                     log::warn!("spotify playlist {id}: {error:#}");
                 }
@@ -281,7 +277,7 @@ impl Spotify {
         if needed && self.signed_in() {
             let id = id.to_owned();
             cx.background_spawn(async move {
-                if let Err(error) = web::load_album(&id) {
+                if let Err(error) = internal::load_album(&id) {
                     log::warn!("spotify album {id}: {error:#}");
                 }
             })
@@ -297,7 +293,7 @@ impl Spotify {
         if needed && self.signed_in() {
             let id = id.to_owned();
             cx.background_spawn(async move {
-                if let Err(error) = web::load_artist(&id) {
+                if let Err(error) = internal::load_artist(&id) {
                     log::warn!("spotify artist {id}: {error:#}");
                 }
             })
@@ -326,7 +322,9 @@ impl Spotify {
                 .timer(Duration::from_millis(350))
                 .await;
             let q = query.clone();
-            let result = cx.background_spawn(async move { web::search(&q) }).await;
+            let result = cx
+                .background_spawn(async move { internal::search(&q) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.searching.as_deref() != Some(&query) {
                     return;
@@ -352,7 +350,7 @@ impl Spotify {
         cx.notify();
         let id = id.to_owned();
         cx.background_spawn(async move {
-            if let Err(error) = web::set_liked(&id, like) {
+            if let Err(error) = internal::set_liked(&id, like) {
                 log::warn!("spotify like: {error:#}");
                 // Put it back as Spotify has it.
                 catalog::set_liked(&id, !like);
