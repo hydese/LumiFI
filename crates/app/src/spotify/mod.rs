@@ -409,7 +409,7 @@ impl Spotify {
         self.searching = Some(query.clone());
         self._search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(180))
+                .timer(Duration::from_millis(120))
                 .await;
             let q = query.clone();
             let result = cx

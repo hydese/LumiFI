@@ -294,6 +294,11 @@ impl Playback {
     /// Changes the playing track's description. The old cover leaves gpui's image cache, which
     /// otherwise keeps every cover ever shown decoded in memory.
     fn set_now(&mut self, now: Option<NowPlaying>, cx: &mut Context<Self>) {
+        if let Some(new) = &now
+            && self.now.as_ref().is_none_or(|old| old.path != new.path)
+        {
+            crate::history::record(&new.path);
+        }
         if let Some(old) = std::mem::replace(&mut self.now, now)
             && let Some(cover) = old.cover
         {

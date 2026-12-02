@@ -45,6 +45,11 @@ fn headers() -> http::HeaderMap {
     );
     // Search refuses requests that don't say which platform they come from.
     headers.insert("app-platform", http::HeaderValue::from_static("Linux"));
+    // The titles of the Home's rows in Italian.
+    headers.insert(
+        "Accept-Language",
+        http::HeaderValue::from_static("it-IT,it;q=0.9,en;q=0.5"),
+    );
     headers
 }
 
@@ -159,10 +164,12 @@ async fn learn_cards(session: &Session, uris: &[String]) -> anyhow::Result<()> {
                 .filter(|a| a.image.is_some())
                 .map(|a| a.id.clone())
                 .collect(),
+            // Playlists already known with a picture; those without one are asked again.
             c.playlists
                 .iter()
+                .chain(c.found_playlists.values())
+                .filter(|p| p.image.is_some())
                 .map(|p| p.id.clone())
-                .chain(c.found_playlists.keys().cloned())
                 .collect(),
         )
     };
@@ -316,8 +323,15 @@ async fn learn_cards(session: &Session, uris: &[String]) -> anyhow::Result<()> {
             c.add_artist(artist);
         }
         for list in lists {
-            if c.playlist(&list.id).is_none() {
-                c.found_playlists.insert(list.id.clone(), list);
+            match c.playlist_mut(&list.id) {
+                Some(known) => {
+                    if known.image.is_none() {
+                        known.image = list.image;
+                    }
+                }
+                None => {
+                    c.found_playlists.insert(list.id.clone(), list);
+                }
             }
         }
     });
@@ -352,6 +366,56 @@ async fn recently_played(session: &Session) -> anyhow::Result<Vec<(String, i64)>
         .unwrap_or_default())
 }
 
+/// The display names of the playlists' owners ("Leonardo" instead of "leonegrivalori"), from
+/// their public profiles. Each owner is asked once.
+async fn learn_owners(session: &Session) {
+    let wanted: Vec<String> = match catalog::catalog().read() {
+        Ok(c) => {
+            let mut wanted: Vec<String> = c
+                .playlists
+                .iter()
+                .chain(c.found_playlists.values())
+                .map(|p| p.owner.clone())
+                .filter(|o| {
+                    !o.is_empty() && !o.eq_ignore_ascii_case("spotify") && !c.owners.contains_key(o)
+                })
+                .collect();
+            wanted.sort();
+            wanted.dedup();
+            wanted.truncate(60);
+            wanted
+        }
+        Err(_) => return,
+    };
+    let mut names = Vec::new();
+    for owner in wanted {
+        let path = format!(
+            "/user-profile-view/v3/profile/{}?playlist_limit=0&artist_limit=0&episode_limit=0",
+            encode(&owner)
+        );
+        let mut headers = http::HeaderMap::new();
+        headers.insert("Accept", http::HeaderValue::from_static("application/json"));
+        let name = match session
+            .spclient()
+            .request(&http::Method::GET, &path, Some(headers), None)
+            .await
+        {
+            Ok(data) => serde_json::from_slice::<serde_json::Value>(&data)
+                .ok()
+                .and_then(|j| j["name"].as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            Err(error) => {
+                log::warn!("spotify profile {owner}: {error:#}");
+                String::new()
+            }
+        };
+        names.push((owner, name));
+    }
+    if !names.is_empty() {
+        catalog::update(|c| c.owners.extend(names));
+    }
+}
+
 /// Fetches the account's Home and what is in it.
 pub fn load() -> anyhow::Result<()> {
     let session = core::session()?;
@@ -368,7 +432,10 @@ pub fn load() -> anyhow::Result<()> {
     let shelves = run(async {
         let data = get(
             &session,
-            &format!("/casita/v1/home/default?timezone={}", encode(&zone)),
+            &format!(
+                "/casita/v1/home/default?timezone={}&locale=it",
+                encode(&zone)
+            ),
         )
         .await?;
         let shelves = parse_home(&data);
@@ -377,6 +444,7 @@ pub fn load() -> anyhow::Result<()> {
             .flat_map(|s| s.items.iter().cloned())
             .collect();
         learn_cards(&session, &uris).await?;
+        learn_owners(&session).await;
         Ok(shelves)
     })?;
     if shelves.is_empty() {
@@ -438,7 +506,7 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
     // other kinds are still on their way.
     let (tracks, albums, artists, lists) = run(async {
         let tracks = async {
-            let hits = search_kind(&session, query, "track", 30).await?;
+            let hits = search_kind(&session, query, "track", 10).await?;
             let ids: Vec<String> = hits
                 .iter()
                 .filter_map(|hit| id_of(&text(hit, 1), "track"))

@@ -6,6 +6,7 @@
 mod actions;
 mod assets;
 mod eq_panel;
+mod history;
 mod library;
 mod library_window;
 mod logfile;

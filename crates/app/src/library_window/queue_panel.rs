@@ -7,8 +7,8 @@ use gpui::{
     uniform_list,
 };
 
-use super::LibraryWindow;
 use super::parts::{cover, label};
+use super::{LibraryWindow, QueueTab};
 use crate::queue_drag::QueueDrag;
 use crate::theme::Theme;
 use crate::widgets::icon;
@@ -38,7 +38,10 @@ impl LibraryWindow {
             .mt(px(2.))
             .rounded(px(20.))
             .overflow_hidden()
-            .bg(theme.hover)
+            .bg(gpui::Rgba {
+                a: if theme.dark { 0.86 } else { 0.9 },
+                ..theme.raised
+            })
             // The left edge: drag it to make the queue wider or narrower.
             .child(
                 div()
@@ -61,17 +64,52 @@ impl LibraryWindow {
             )
             .child(
                 div()
-                    .h(px(52.))
+                    .h(px(56.))
                     .flex_none()
-                    .px(px(16.))
+                    .pl(px(12.))
+                    .pr(px(10.))
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("Coda"),
+                            .p(px(3.))
+                            .flex()
+                            .gap(px(2.))
+                            .rounded(px(12.))
+                            .bg(theme.hover)
+                            .children(
+                                [(QueueTab::Next, "Coda"), (QueueTab::History, "Cronologia")].map(
+                                    |(tab, text)| {
+                                        let on = self.queue_tab == tab;
+                                        div()
+                                            .id(text)
+                                            .h(px(28.))
+                                            .px(px(12.))
+                                            .flex()
+                                            .items_center()
+                                            .rounded(px(9.))
+                                            .cursor_pointer()
+                                            .text_size(px(12.5))
+                                            .when(on, |d| {
+                                                d.bg(theme.raised)
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(theme.text)
+                                            })
+                                            .when(!on, |d| {
+                                                d.text_color(theme.muted)
+                                                    .hover(|d| d.text_color(theme.text))
+                                            })
+                                            .child(text)
+                                            .on_click(cx.listener(
+                                                move |this, _: &ClickEvent, _, cx| {
+                                                    this.queue_tab = tab;
+                                                    cx.notify();
+                                                },
+                                            ))
+                                    },
+                                ),
+                            ),
                     )
                     .child(
                         div()
@@ -90,7 +128,10 @@ impl LibraryWindow {
                             })),
                     ),
             )
-            .when(count == 0, |d| {
+            .when(self.queue_tab == QueueTab::History, |d| {
+                d.child(self.render_history(&theme, cx))
+            })
+            .when(self.queue_tab == QueueTab::Next && count == 0, |d| {
                 d.child(
                     div()
                         .px(px(16.))
@@ -98,10 +139,11 @@ impl LibraryWindow {
                         .child("La coda è vuota. Fai partire un album o una playlist."),
                 )
             })
-            .when(count > 0, |d| {
+            .when(self.queue_tab == QueueTab::Next && count > 0, |d| {
                 d.child(
                     div()
                         .px(px(16.))
+                        .pt(px(4.))
                         .pb(px(6.))
                         .text_size(px(11.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -145,12 +187,12 @@ impl LibraryWindow {
                                     .group(group.clone())
                                     .relative()
                                     .w_full()
-                                    .h(px(52.))
+                                    .h(px(56.))
                                     .px(px(8.))
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.))
-                                    .rounded(px(6.))
+                                    .gap(px(12.))
+                                    .rounded(px(14.))
                                     .cursor_pointer()
                                     .when(current, |d| d.bg(theme.accent_soft))
                                     .when(!current, |d| d.hover(|d| d.bg(theme.hover)))
@@ -178,7 +220,7 @@ impl LibraryWindow {
                                             });
                                         }
                                     })
-                                    .child(cover(info.cover.as_deref(), Some(36.), 4., &theme))
+                                    .child(cover(info.cover.as_deref(), Some(40.), 10., &theme))
                                     .child(
                                         div()
                                             .flex_1()
@@ -293,9 +335,7 @@ impl LibraryWindow {
                         div()
                             .flex_none()
                             .px(px(16.))
-                            .py(px(10.))
-                            .border_t_1()
-                            .border_color(theme.hairline)
+                            .py(px(12.))
                             .text_size(px(12.))
                             .text_color(theme.muted)
                             .child(format!(
@@ -306,5 +346,78 @@ impl LibraryWindow {
                 })
             })
             .into_any_element()
+    }
+
+    /// "Cronologia": what played, newest first. A click plays it again, right now.
+    fn render_history(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let played = crate::history::list();
+        let data = self.library.read(cx).data();
+        let this = cx.entity().downgrade();
+        let theme = *theme;
+        if played.is_empty() {
+            return div()
+                .px(px(16.))
+                .text_color(theme.muted)
+                .child("Qui compaiono i brani che ascolti.")
+                .into_any_element();
+        }
+        uniform_list("history", played.len(), move |range, _, _| {
+            range
+                .map(|row| {
+                    let item = &played[row];
+                    let info = label(&data, &item.path);
+                    let path = item.path.clone();
+                    let replay = this.clone();
+                    div()
+                        .id(("history-row", row))
+                        .w_full()
+                        .h(px(56.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .rounded(px(14.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.hover))
+                        .child(cover(info.cover.as_deref(), Some(40.), 10., &theme))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(div().truncate().child(info.title))
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme.muted)
+                                        .truncate()
+                                        .child(info.artist),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(11.5))
+                                .text_color(theme.faint)
+                                .child(crate::history::ago(item.at)),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let path = path.clone();
+                            let _ = replay.update(cx, |this, cx| {
+                                this.playback.update(cx, |p, cx| {
+                                    p.play_next(vec![path], cx);
+                                    p.next(cx);
+                                })
+                            });
+                        })
+                })
+                .collect()
+        })
+        .flex_1()
+        .w_full()
+        .px(px(8.))
+        .into_any_element()
     }
 }

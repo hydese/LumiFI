@@ -76,6 +76,13 @@ pub enum Page {
     SpArtist(String),
 }
 
+/// The two tabs of the queue panel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum QueueTab {
+    Next,
+    History,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Drag {
     None,
@@ -122,6 +129,7 @@ pub struct LibraryWindow {
     search: Entity<TextInput>,
     settings_page: Entity<SettingsPage>,
     queue_open: bool,
+    queue_tab: QueueTab,
     /// The queue's left edge is being dragged.
     resizing_queue: bool,
     /// The queue's width as last drawn (the setting, kept within what the window allows).
@@ -239,6 +247,7 @@ impl LibraryWindow {
             search,
             settings_page,
             queue_open: false,
+            queue_tab: QueueTab::Next,
             resizing_queue: false,
             queue_width_now: 320.0,
             selection: Vec::new(),
@@ -925,12 +934,10 @@ impl LibraryWindow {
         Some(
             img(picture)
                 .absolute()
-                .top(px(-140.))
-                .left(px(-120.))
-                .w(px(1180.))
-                .h(px(780.))
+                .inset_0()
+                .size_full()
                 .object_fit(ObjectFit::Fill)
-                .opacity(if theme.dark { 0.55 } else { 0.35 })
+                .opacity(if theme.dark { 0.5 } else { 0.3 })
                 .into_any_element(),
         )
     }
@@ -1319,6 +1326,18 @@ impl LibraryWindow {
         let vol = cx.entity().downgrade();
         let lyrics_on = self.page == Page::NowPlaying;
         let queue_on = self.queue_open;
+        // The accent dot under shuffle and repeat while they are on, as in Spotify.
+        let accent_dot = theme.accent;
+        let on_dot = move || {
+            div()
+                .absolute()
+                .bottom(px(0.))
+                .left(px(14.))
+                .size(px(4.))
+                .rounded_full()
+                .bg(accent_dot)
+        };
+        let repeat_on = playback.repeat() != Repeat::Off;
         let control = |id: &'static str,
                        name: &'static str,
                        size: f32,
@@ -1512,13 +1531,17 @@ impl LibraryWindow {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(control(
-                                "bar-shuffle",
-                                "shuffle",
-                                15.,
-                                shuffle_color,
-                                Box::new(ToggleShuffle),
-                            ))
+                            .child(
+                                control(
+                                    "bar-shuffle",
+                                    "shuffle",
+                                    15.,
+                                    shuffle_color,
+                                    Box::new(ToggleShuffle),
+                                )
+                                .relative()
+                                .when(shuffle_on, |d| d.child(on_dot())),
+                            )
                             .child(control(
                                 "bar-previous",
                                 "previous",
@@ -1546,13 +1569,17 @@ impl LibraryWindow {
                                     }),
                             )
                             .child(control("bar-next", "next", 17., theme.text, Box::new(Next)))
-                            .child(control(
-                                "bar-repeat",
-                                repeat_icon,
-                                15.,
-                                repeat_color,
-                                Box::new(CycleRepeat),
-                            )),
+                            .child(
+                                control(
+                                    "bar-repeat",
+                                    repeat_icon,
+                                    15.,
+                                    repeat_color,
+                                    Box::new(CycleRepeat),
+                                )
+                                .relative()
+                                .when(repeat_on, |d| d.child(on_dot())),
+                            ),
                     )
                     .child(
                         div()

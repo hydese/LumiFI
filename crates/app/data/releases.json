@@ -2,6 +2,18 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.10.1-beta",
+      "date": "2026-12-02",
+      "title": "LumiFi Beta 0.10.1",
+      "items": [
+        { "tag": "fixed", "title": "Il colore dietro la libreria", "text": "Il colore della copertina ora copre tutta la finestra in alto e sfuma verso il basso: si vede di più, non sta più su un lato solo e non c'è più la riga che tagliava lo schermo." },
+        { "tag": "new", "title": "Cronologia", "text": "Nel pannello della coda c'è la Cronologia: i brani ascoltati, dal più recente, anche dopo aver chiuso LumiFi. Un clic e lo risenti." },
+        { "tag": "better", "title": "Coda nuova", "text": "La coda ha l'aspetto nuovo: pannello sospeso, righe più ariose." },
+        { "tag": "better", "title": "Nomi e copertine", "text": "Sotto le playlist c'è il nome della persona e non il codice dell'account; le playlist senza copertina la prendono; i titoli della Home arrivano in italiano." },
+        { "tag": "better", "title": "Dettagli", "text": "Pallino colorato per le cartelle del computer; pallino sotto Casuale e Ripeti quando sono accesi; ricerca su Spotify più rapida." }
+      ]
+    },
+    {
       "version": "0.10.0-beta",
       "date": "2026-12-02",
       "title": "LumiFi Beta 0.10",

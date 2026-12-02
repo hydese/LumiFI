@@ -105,6 +105,8 @@ pub struct Catalog {
     /// When each playlist was last played (ms since 1970), by Spotify's record of recent
     /// listening and by LumiFi's own.
     pub played: HashMap<String, i64>,
+    /// Display names of the playlists' owners, by username.
+    pub owners: HashMap<String, String>,
 }
 
 /// A row of Spotify's Home: a title and what is in it, as Spotify URIs (`spotify:album:…`).
@@ -118,6 +120,29 @@ pub struct HomeShelf {
 }
 
 impl Catalog {
+    /// The owner of a playlist as a person reads it: their name, "Spotify", or nothing when all
+    /// that is known is an account code.
+    pub fn owner_name(&self, username: &str) -> String {
+        if username.eq_ignore_ascii_case("spotify") {
+            return "Spotify".into();
+        }
+        if let Some(user) = &self.user
+            && user.id == username
+            && !user.name.is_empty()
+        {
+            return user.name.clone();
+        }
+        if let Some(name) = self.owners.get(username).filter(|n| !n.is_empty()) {
+            return name.clone();
+        }
+        let code = username.len() >= 20 && username.chars().all(|c| c.is_ascii_alphanumeric());
+        if code {
+            String::new()
+        } else {
+            username.to_owned()
+        }
+    }
+
     /// When the playlist was last played (0: not known).
     pub fn played_at(&self, id: &str) -> i64 {
         self.played.get(id).copied().unwrap_or(0)

@@ -420,7 +420,15 @@ impl LibraryWindow {
                             })
                             .when(compact, |d| d.child(icon("folder", 16., theme.muted)))
                             .when(!compact, |d| {
-                                d.child(div().min_w_0().truncate().child(name))
+                                d.child(
+                                    div()
+                                        .size(px(9.))
+                                        .mr(px(4.))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(folder_color(&folder)),
+                                )
+                                .child(div().min_w_0().truncate().child(name))
                             })
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.go_root(page.clone(), cx)
@@ -474,4 +482,14 @@ impl LibraryWindow {
                 )
             })
     }
+}
+
+/// A colour of the family palette for a folder, always the same for the same folder.
+fn folder_color(folder: &std::path::Path) -> gpui::Rgba {
+    let sum = folder
+        .to_string_lossy()
+        .bytes()
+        .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let colors = &crate::themes::FAMILY;
+    gpui::rgb(colors[sum as usize % colors.len()].fill)
 }

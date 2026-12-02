@@ -27,7 +27,7 @@ pub fn for_cover(id: u64, bytes: impl FnOnce() -> Vec<u8>) -> Option<PathBuf> {
     if let Some(found) = glows.get(&id) {
         return found.clone();
     }
-    let path = folder().join(format!("{id:016x}.png"));
+    let path = folder().join(format!("{id:016x}-2.png"));
     if path.is_file() {
         glows.insert(id, Some(path.clone()));
         return Some(path);
@@ -51,18 +51,25 @@ pub fn for_cover(id: u64, bytes: impl FnOnce() -> Vec<u8>) -> Option<PathBuf> {
     None
 }
 
-/// A soft cloud of the cover's colours, see-through towards the edges.
+/// A wash of the cover's colours over the whole window: strongest at the top, gone by the
+/// bottom, with no edge anywhere. Dark covers are brightened so the colour shows.
 fn make(bytes: &[u8]) -> anyhow::Result<RgbaImage> {
     let cover = image::load_from_memory(bytes)?;
-    let small = cover.thumbnail_exact(12, 8).to_rgba8();
+    let mut small = cover.thumbnail_exact(6, 4).to_rgba8();
+    for pixel in small.pixels_mut() {
+        let Rgba([r, g, b, _]) = *pixel;
+        let max = r.max(g).max(b).max(1) as f32;
+        // Bring the brightest channel up to at least 190, keeping the hue.
+        let lift = (190.0 / max).max(1.0);
+        let vivid = |c: u8| ((c as f32 * lift).min(255.0)) as u8;
+        *pixel = Rgba([vivid(r), vivid(g), vivid(b), 255]);
+    }
     let spread = imageops::resize(&small, WIDTH, HEIGHT, imageops::FilterType::Triangle);
-    let mut soft = imageops::blur(&spread, 18.0);
-    let (cx, cy) = (WIDTH as f32 * 0.42, HEIGHT as f32 * 0.38);
-    for (x, y, pixel) in soft.enumerate_pixels_mut() {
-        let dx = (x as f32 - cx) / (WIDTH as f32 * 0.58);
-        let dy = (y as f32 - cy) / (HEIGHT as f32 * 0.62);
-        let d = (dx * dx + dy * dy).sqrt().min(1.0);
-        let fade = (1.0 - d).powf(1.6);
+    let mut soft = imageops::blur(&spread, 22.0);
+    for (_, y, pixel) in soft.enumerate_pixels_mut() {
+        let t = (y as f32 / (HEIGHT as f32 * 0.85)).min(1.0);
+        // Smooth from full at the top to nothing at 85 % of the height.
+        let fade = 1.0 - t * t * (3.0 - 2.0 * t);
         let Rgba([r, g, b, _]) = *pixel;
         *pixel = Rgba([r, g, b, (fade * 255.0) as u8]);
     }
@@ -74,7 +81,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_glow_fades_out_at_the_edges() {
+    fn the_glow_covers_the_top_and_fades_down() {
         let mut png = Vec::new();
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
             64,
@@ -85,7 +92,9 @@ mod tests {
         .unwrap();
         let glow = make(&png).unwrap();
         assert_eq!(glow.dimensions(), (WIDTH, HEIGHT));
-        assert!(glow.get_pixel(WIDTH * 42 / 100, HEIGHT * 38 / 100)[3] > 200);
-        assert_eq!(glow.get_pixel(WIDTH - 1, HEIGHT - 1)[3], 0);
+        // Full across the top, edge to edge; nothing at the bottom.
+        assert!(glow.get_pixel(0, 0)[3] > 240);
+        assert!(glow.get_pixel(WIDTH - 1, 0)[3] > 240);
+        assert_eq!(glow.get_pixel(WIDTH / 2, HEIGHT - 1)[3], 0);
     }
 }

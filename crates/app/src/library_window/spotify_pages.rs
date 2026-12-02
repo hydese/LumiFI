@@ -507,16 +507,19 @@ impl LibraryWindow {
         } else {
             playlist.total.max(paths.len())
         };
-        let subtitle = if paths.is_empty() {
-            format!("{} · {}", playlist.owner, count_text(shown))
-        } else {
-            format!(
-                "{} · {} · {}",
-                playlist.owner,
-                count_text(shown),
-                total_time(&paths)
-            )
-        };
+        let owner = catalog()
+            .read()
+            .map(|c| c.owner_name(&playlist.owner))
+            .unwrap_or_default();
+        let mut parts = vec![owner, count_text(shown)];
+        if !paths.is_empty() {
+            parts.push(total_time(&paths));
+        }
+        let subtitle = parts
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
         self.sp_list_page(
             "sp-playlist",
             ListHeader {
@@ -1143,7 +1146,12 @@ impl LibraryWindow {
                     .text_size(px(12.))
                     .text_color(theme.muted)
                     .truncate()
-                    .child(playlist.owner.clone()),
+                    .child(
+                        catalog()
+                            .read()
+                            .map(|c| c.owner_name(&playlist.owner))
+                            .unwrap_or_default(),
+                    ),
             )
             .on_click({
                 let this = this.clone();
