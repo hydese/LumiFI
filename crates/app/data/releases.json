@@ -2,15 +2,77 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.11.0-beta",
+      "date": "2026-12-02",
+      "title": "LumiFi Beta 0.11",
+      "items": [
+        {
+          "tag": "new",
+          "title": "LumiFi in inglese",
+          "text": "In Impostazioni › Generale › Lingua scegli Italiano o English; Sistema segue la lingua del computer."
+        },
+        {
+          "tag": "new",
+          "title": "Dissolvenza tra i brani",
+          "text": "In Impostazioni › Audio: la fine di un brano sfuma nell'inizio del successivo, da 3 a 12 secondi."
+        },
+        {
+          "tag": "new",
+          "title": "Comandi nella barra delle applicazioni",
+          "text": "Su Windows, passando sopra l'icona di LumiFi nella barra trovi precedente, play/pausa e successivo."
+        },
+        {
+          "tag": "better",
+          "title": "Il colore della copertina",
+          "text": "Cambia canzone con una dissolvenza, resta leggibile anche con copertine grigie o chiare, c'è anche nel mini player e si regola in Impostazioni › Aspetto (spento, tenue, normale, forte)."
+        },
+        {
+          "tag": "better",
+          "title": "Carattere Helvetica",
+          "text": "L'interfaccia usa la famiglia Helvetica: più leggibile nelle liste dei brani, in grassetto per i titoli."
+        },
+        {
+          "tag": "better",
+          "title": "Pagina Cerca",
+          "text": "Cerca senza testo mostra una pagina vera con le sezioni da sfogliare; la barra di ricerca si legge su qualsiasi colore."
+        },
+        {
+          "tag": "fixed",
+          "title": "Testi con i tempi",
+          "text": "I testi con il tempo di ogni parola non mostrano più i numeri tra le parole."
+        }
+      ]
+    },
+    {
       "version": "0.10.1-beta",
       "date": "2026-12-02",
       "title": "LumiFi Beta 0.10.1",
       "items": [
-        { "tag": "fixed", "title": "Il colore dietro la libreria", "text": "Il colore della copertina ora copre tutta la finestra in alto e sfuma verso il basso: si vede di più, non sta più su un lato solo e non c'è più la riga che tagliava lo schermo." },
-        { "tag": "new", "title": "Cronologia", "text": "Nel pannello della coda c'è la Cronologia: i brani ascoltati, dal più recente, anche dopo aver chiuso LumiFi. Un clic e lo risenti." },
-        { "tag": "better", "title": "Coda nuova", "text": "La coda ha l'aspetto nuovo: pannello sospeso, righe più ariose." },
-        { "tag": "better", "title": "Nomi e copertine", "text": "Sotto le playlist c'è il nome della persona e non il codice dell'account; le playlist senza copertina la prendono; i titoli della Home arrivano in italiano." },
-        { "tag": "better", "title": "Dettagli", "text": "Pallino colorato per le cartelle del computer; pallino sotto Casuale e Ripeti quando sono accesi; ricerca su Spotify più rapida." }
+        {
+          "tag": "fixed",
+          "title": "Il colore dietro la libreria",
+          "text": "Il colore della copertina ora copre tutta la finestra in alto e sfuma verso il basso: si vede di più, non sta più su un lato solo e non c'è più la riga che tagliava lo schermo."
+        },
+        {
+          "tag": "new",
+          "title": "Cronologia",
+          "text": "Nel pannello della coda c'è la Cronologia: i brani ascoltati, dal più recente, anche dopo aver chiuso LumiFi. Un clic e lo risenti."
+        },
+        {
+          "tag": "better",
+          "title": "Coda nuova",
+          "text": "La coda ha l'aspetto nuovo: pannello sospeso, righe più ariose."
+        },
+        {
+          "tag": "better",
+          "title": "Nomi e copertine",
+          "text": "Sotto le playlist c'è il nome della persona e non il codice dell'account; le playlist senza copertina la prendono; i titoli della Home arrivano in italiano."
+        },
+        {
+          "tag": "better",
+          "title": "Dettagli",
+          "text": "Pallino colorato per le cartelle del computer; pallino sotto Casuale e Ripeti quando sono accesi; ricerca su Spotify più rapida."
+        }
       ]
     },
     {
@@ -18,13 +80,41 @@
       "date": "2026-12-02",
       "title": "LumiFi Beta 0.10",
       "items": [
-        { "tag": "new", "title": "LumiFi rifatto", "text": "Nuovo aspetto: dietro la libreria c'è il colore della copertina che suona, il player è una pillola che galleggia in basso, le liste non hanno più righe e colonne, le pagine delle playlist hanno la copertina grande. Segue i temi." },
-        { "tag": "new", "title": "Carattere Inter", "text": "LumiFi usa Inter, uguale su ogni computer, al posto del vecchio Segoe UI di Windows 10." },
-        { "tag": "new", "title": "Barra laterale più pulita", "text": "«Playlist Spotify» contiene tutte le playlist e le cartelle di Spotify; sotto ci sono solo quelle che fissi, con la copertina. Il computer è Brani e cartelle: niente più album, artisti e playlist LumiFi, i preferiti sono i brani che ti piacciono di Spotify." },
-        { "tag": "new", "title": "Playlist per ultimo ascolto", "text": "Le playlist sono in ordine di ultimo ascolto, e nella pagina Playlist Spotify c'è la ricerca tra le playlist." },
-        { "tag": "better", "title": "Ricerca", "text": "Più veloce, e trova anche le tue playlist." },
-        { "tag": "fixed", "title": "Casuale e coda", "text": "Il tasto Casuale si accende come in Spotify, Riproduci lo rispetta e cliccare un brano non lo spegne. A fine playlist la musica continua, e un brano che non si apre viene saltato invece di fermare tutto." },
-        { "tag": "fixed", "title": "Spotify Connect", "text": "Un telefono rimasto in pausa non prende più i tasti di LumiFi: LumiFi comanda un altro dispositivo solo se sta suonando o se ci hai mandato tu la musica." }
+        {
+          "tag": "new",
+          "title": "LumiFi rifatto",
+          "text": "Nuovo aspetto: dietro la libreria c'è il colore della copertina che suona, il player è una pillola che galleggia in basso, le liste non hanno più righe e colonne, le pagine delle playlist hanno la copertina grande. Segue i temi."
+        },
+        {
+          "tag": "new",
+          "title": "Carattere Inter",
+          "text": "LumiFi usa Inter, uguale su ogni computer, al posto del vecchio Segoe UI di Windows 10."
+        },
+        {
+          "tag": "new",
+          "title": "Barra laterale più pulita",
+          "text": "«Playlist Spotify» contiene tutte le playlist e le cartelle di Spotify; sotto ci sono solo quelle che fissi, con la copertina. Il computer è Brani e cartelle: niente più album, artisti e playlist LumiFi, i preferiti sono i brani che ti piacciono di Spotify."
+        },
+        {
+          "tag": "new",
+          "title": "Playlist per ultimo ascolto",
+          "text": "Le playlist sono in ordine di ultimo ascolto, e nella pagina Playlist Spotify c'è la ricerca tra le playlist."
+        },
+        {
+          "tag": "better",
+          "title": "Ricerca",
+          "text": "Più veloce, e trova anche le tue playlist."
+        },
+        {
+          "tag": "fixed",
+          "title": "Casuale e coda",
+          "text": "Il tasto Casuale si accende come in Spotify, Riproduci lo rispetta e cliccare un brano non lo spegne. A fine playlist la musica continua, e un brano che non si apre viene saltato invece di fermare tutto."
+        },
+        {
+          "tag": "fixed",
+          "title": "Spotify Connect",
+          "text": "Un telefono rimasto in pausa non prende più i tasti di LumiFi: LumiFi comanda un altro dispositivo solo se sta suonando o se ci hai mandato tu la musica."
+        }
       ]
     },
     {
@@ -32,15 +122,51 @@
       "date": "2026-12-02",
       "title": "LumiFi Beta 0.9",
       "items": [
-        { "tag": "new", "title": "Home come Spotify", "text": "La libreria si apre sulla Home: le righe che Spotify prepara per il tuo account, i riquadri di quello che hai ascoltato, le tue playlist, album e artisti. Sotto ci sono la musica del computer e le playlist LumiFi." },
-        { "tag": "new", "title": "Barra laterale nuova", "text": "In alto Home, Brani che ti piacciono e Cerca. Le playlist di Spotify stanno tutte in «Playlist Spotify», con le cartelle che hai su Spotify; nella barra restano solo quelle che fissi (tasto destro › Fissa nella barra laterale), da riordinare trascinandole. Sotto, le cartelle del computer (anche le sottocartelle) e le playlist LumiFi." },
-        { "tag": "new", "title": "Gestisci le playlist di Spotify", "text": "Crea, rinomina, cambia descrizione e copertina, rendi pubblica o privata, elimina. Aggiungi brani col tasto destro o trascinandoli su una playlist, toglili, spostali trascinando. I file del computer non possono andare nelle playlist di Spotify: LumiFi te lo dice." },
-        { "tag": "new", "title": "Spotify Connect", "text": "LumiFi compare tra i dispositivi nell'app di Spotify: dal telefono puoi farlo partire, mettere in pausa e mandargli la musica. Col tasto dei dispositivi nella barra in basso suoni su telefono, casse, TV o l'app Spotify, e LumiFi li comanda." },
-        { "tag": "new", "title": "Account bloccati da Spotify", "text": "Se Spotify non lascia suonare il tuo account dentro LumiFi, LumiFi ti avvisa e suona attraverso l'app Spotify aperta sul computer o sul telefono, comandandola da qui." },
-        { "tag": "new", "title": "Ricerca Spotify completa", "text": "La ricerca trova brani, album, artisti e playlist di Spotify, come nell'app." },
-        { "tag": "new", "title": "Temi della libreria", "text": "In Impostazioni › Aspetto: temi pronti (Mezzanotte, Grafite, Oceano, Foresta, Vino, Sabbia, Nebbia), il colore d'accento tra gli 11 della famiglia Lumi e i file .lumitheme per crearne di tuoi (si importano anche trascinandoli sulla libreria). LumiFi controlla che il testo si legga." },
-        { "tag": "new", "title": "Skin non rettangolari", "text": "Le skin possono avere una forma: ellisse, poligono o una maschera PNG. Fuori dalla forma si vede il desktop." },
-        { "tag": "fixed", "title": "Novità degli aggiornamenti", "text": "Il testo delle novità nella finestra dell'aggiornamento ora va a capo." }
+        {
+          "tag": "new",
+          "title": "Home come Spotify",
+          "text": "La libreria si apre sulla Home: le righe che Spotify prepara per il tuo account, i riquadri di quello che hai ascoltato, le tue playlist, album e artisti. Sotto ci sono la musica del computer e le playlist LumiFi."
+        },
+        {
+          "tag": "new",
+          "title": "Barra laterale nuova",
+          "text": "In alto Home, Brani che ti piacciono e Cerca. Le playlist di Spotify stanno tutte in «Playlist Spotify», con le cartelle che hai su Spotify; nella barra restano solo quelle che fissi (tasto destro › Fissa nella barra laterale), da riordinare trascinandole. Sotto, le cartelle del computer (anche le sottocartelle) e le playlist LumiFi."
+        },
+        {
+          "tag": "new",
+          "title": "Gestisci le playlist di Spotify",
+          "text": "Crea, rinomina, cambia descrizione e copertina, rendi pubblica o privata, elimina. Aggiungi brani col tasto destro o trascinandoli su una playlist, toglili, spostali trascinando. I file del computer non possono andare nelle playlist di Spotify: LumiFi te lo dice."
+        },
+        {
+          "tag": "new",
+          "title": "Spotify Connect",
+          "text": "LumiFi compare tra i dispositivi nell'app di Spotify: dal telefono puoi farlo partire, mettere in pausa e mandargli la musica. Col tasto dei dispositivi nella barra in basso suoni su telefono, casse, TV o l'app Spotify, e LumiFi li comanda."
+        },
+        {
+          "tag": "new",
+          "title": "Account bloccati da Spotify",
+          "text": "Se Spotify non lascia suonare il tuo account dentro LumiFi, LumiFi ti avvisa e suona attraverso l'app Spotify aperta sul computer o sul telefono, comandandola da qui."
+        },
+        {
+          "tag": "new",
+          "title": "Ricerca Spotify completa",
+          "text": "La ricerca trova brani, album, artisti e playlist di Spotify, come nell'app."
+        },
+        {
+          "tag": "new",
+          "title": "Temi della libreria",
+          "text": "In Impostazioni › Aspetto: temi pronti (Mezzanotte, Grafite, Oceano, Foresta, Vino, Sabbia, Nebbia), il colore d'accento tra gli 11 della famiglia Lumi e i file .lumitheme per crearne di tuoi (si importano anche trascinandoli sulla libreria). LumiFi controlla che il testo si legga."
+        },
+        {
+          "tag": "new",
+          "title": "Skin non rettangolari",
+          "text": "Le skin possono avere una forma: ellisse, poligono o una maschera PNG. Fuori dalla forma si vede il desktop."
+        },
+        {
+          "tag": "fixed",
+          "title": "Novità degli aggiornamenti",
+          "text": "Il testo delle novità nella finestra dell'aggiornamento ora va a capo."
+        }
       ]
     },
     {
@@ -48,8 +174,16 @@
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8.3",
       "items": [
-        { "tag": "fixed", "title": "Accesso a Spotify", "text": "L'accesso si fermava su «Controllo dell'account»: Spotify rifiutava le richieste perché le API pubbliche sono intasate da tutti i programmi che usano lo stesso accesso. Ora LumiFi parla con Spotify come fa l'app di Spotify: account, brani che ti piacciono, playlist, album, artisti, ricerca e cuore passano tutti di lì." },
-        { "tag": "better", "title": "Account gratuiti", "text": "Con un account senza Premium LumiFi non si chiude più: dice che serve Premium ed esce da Spotify." }
+        {
+          "tag": "fixed",
+          "title": "Accesso a Spotify",
+          "text": "L'accesso si fermava su «Controllo dell'account»: Spotify rifiutava le richieste perché le API pubbliche sono intasate da tutti i programmi che usano lo stesso accesso. Ora LumiFi parla con Spotify come fa l'app di Spotify: account, brani che ti piacciono, playlist, album, artisti, ricerca e cuore passano tutti di lì."
+        },
+        {
+          "tag": "better",
+          "title": "Account gratuiti",
+          "text": "Con un account senza Premium LumiFi non si chiude più: dice che serve Premium ed esce da Spotify."
+        }
       ]
     },
     {
@@ -57,8 +191,16 @@
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8.2",
       "items": [
-        { "tag": "fixed", "title": "Accesso a Spotify", "text": "Dopo aver fatto l'accesso nel browser LumiFi poteva restare fermo su «Accedi nel browser». Ora l'accesso lo gestisce LumiFi da solo: aspetta il browser anche se apre più collegamenti, dice a che punto è (account, collegamento) e se qualcosa va storto lo scrive invece di restare fermo." },
-        { "tag": "new", "title": "Registro", "text": "LumiFi scrive cosa succede (ed eventuali errori) nel file lumifi.log nella sua cartella dei dati; da Impostazioni › Servizi, se Spotify non si collega, il pulsante Registro lo apre." }
+        {
+          "tag": "fixed",
+          "title": "Accesso a Spotify",
+          "text": "Dopo aver fatto l'accesso nel browser LumiFi poteva restare fermo su «Accedi nel browser». Ora l'accesso lo gestisce LumiFi da solo: aspetta il browser anche se apre più collegamenti, dice a che punto è (account, collegamento) e se qualcosa va storto lo scrive invece di restare fermo."
+        },
+        {
+          "tag": "new",
+          "title": "Registro",
+          "text": "LumiFi scrive cosa succede (ed eventuali errori) nel file lumifi.log nella sua cartella dei dati; da Impostazioni › Servizi, se Spotify non si collega, il pulsante Registro lo apre."
+        }
       ]
     },
     {
@@ -66,9 +208,21 @@
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8.1",
       "items": [
-        { "tag": "new", "title": "Installer", "text": "LumiFi si installa come LumiPDF: un installer per il tuo utente (niente permessi da amministratore), con LumiFi nel menu Start e sul desktop e la voce in App installate per disinstallarlo. Impostazioni, playlist e accesso a Spotify restano." },
-        { "tag": "new", "title": "Aggiornamenti dall'installer", "text": "Da questa versione LumiFi installato si aggiorna da solo con il nuovo installer, in automatico quando chiudi LumiFi o quando lo dici tu." },
-        { "tag": "better", "title": "Icona", "text": "LumiFi.exe ha la sua icona in Esplora file e nella barra delle applicazioni." }
+        {
+          "tag": "new",
+          "title": "Installer",
+          "text": "LumiFi si installa come LumiPDF: un installer per il tuo utente (niente permessi da amministratore), con LumiFi nel menu Start e sul desktop e la voce in App installate per disinstallarlo. Impostazioni, playlist e accesso a Spotify restano."
+        },
+        {
+          "tag": "new",
+          "title": "Aggiornamenti dall'installer",
+          "text": "Da questa versione LumiFi installato si aggiorna da solo con il nuovo installer, in automatico quando chiudi LumiFi o quando lo dici tu."
+        },
+        {
+          "tag": "better",
+          "title": "Icona",
+          "text": "LumiFi.exe ha la sua icona in Esplora file e nella barra delle applicazioni."
+        }
       ]
     },
     {
@@ -76,11 +230,31 @@
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8",
       "items": [
-        { "tag": "new", "title": "Spotify", "text": "Accedi con il tuo account Spotify Premium (Impostazioni › Servizi, o dalla barra laterale): i brani che ti piacciono, le tue playlist, gli album salvati e gli artisti che segui sono in cima alla libreria. Suonano nel motore di LumiFi, a 320 kbps, con equalizzatore, spettro e gapless; il cuore li aggiunge a Brani che ti piacciono anche su Spotify." },
-        { "tag": "new", "title": "Una coda sola", "text": "Brani di Spotify e del computer nella stessa coda, con lo shuffle di LumiFi. Quando la coda finisce in casuale, continua con i brani che ti piacciono." },
-        { "tag": "new", "title": "Ricerca unica", "text": "La barra di ricerca cerca su Spotify e sul computer insieme. Invio suona il primo brano trovato." },
-        { "tag": "new", "title": "Aggiornamenti automatici", "text": "Le nuove beta si scaricano e si installano da sole: in Impostazioni › Generale scegli se in automatico quando chiudi LumiFi, o quando lo dici tu." },
-        { "tag": "better", "title": "Sul computer", "text": "Album, artisti, brani e cartelle del computer restano tutti lì, sotto Spotify nella barra laterale." }
+        {
+          "tag": "new",
+          "title": "Spotify",
+          "text": "Accedi con il tuo account Spotify Premium (Impostazioni › Servizi, o dalla barra laterale): i brani che ti piacciono, le tue playlist, gli album salvati e gli artisti che segui sono in cima alla libreria. Suonano nel motore di LumiFi, a 320 kbps, con equalizzatore, spettro e gapless; il cuore li aggiunge a Brani che ti piacciono anche su Spotify."
+        },
+        {
+          "tag": "new",
+          "title": "Una coda sola",
+          "text": "Brani di Spotify e del computer nella stessa coda, con lo shuffle di LumiFi. Quando la coda finisce in casuale, continua con i brani che ti piacciono."
+        },
+        {
+          "tag": "new",
+          "title": "Ricerca unica",
+          "text": "La barra di ricerca cerca su Spotify e sul computer insieme. Invio suona il primo brano trovato."
+        },
+        {
+          "tag": "new",
+          "title": "Aggiornamenti automatici",
+          "text": "Le nuove beta si scaricano e si installano da sole: in Impostazioni › Generale scegli se in automatico quando chiudi LumiFi, o quando lo dici tu."
+        },
+        {
+          "tag": "better",
+          "title": "Sul computer",
+          "text": "Album, artisti, brani e cartelle del computer restano tutti lì, sotto Spotify nella barra laterale."
+        }
       ]
     },
     {
@@ -88,10 +262,26 @@
       "date": "2026-11-28",
       "title": "LumiFi 0.7.1",
       "items": [
-        { "tag": "new", "title": "Editor delle skin", "text": "Le skin si fanno col mouse: Impostazioni › Aspetto › Crea nuova skin. Elementi da spostare e ridimensionare con guide che si agganciano, impostazioni a destra con la tavolozza dei colori, immagini e font da trascinare dentro, annulla e ripeti. Il mini player mostra la skin mentre la fai." },
-        { "tag": "new", "title": "Usa ed esporta", "text": "Dall'editor la skin si mette sul mini player con un clic o si esporta in un .lumiskin da condividere, con l'anteprima disegnata da sola." },
-        { "tag": "fixed", "title": "Coda della striscia", "text": "Adesso è larga esattamente come la striscia e allineata ai suoi bordi anche su Windows." },
-        { "tag": "fixed", "title": "Dal mini player alla libreria", "text": "Con la coda della striscia aperta, tornare alla libreria chiudeva LumiFi." }
+        {
+          "tag": "new",
+          "title": "Editor delle skin",
+          "text": "Le skin si fanno col mouse: Impostazioni › Aspetto › Crea nuova skin. Elementi da spostare e ridimensionare con guide che si agganciano, impostazioni a destra con la tavolozza dei colori, immagini e font da trascinare dentro, annulla e ripeti. Il mini player mostra la skin mentre la fai."
+        },
+        {
+          "tag": "new",
+          "title": "Usa ed esporta",
+          "text": "Dall'editor la skin si mette sul mini player con un clic o si esporta in un .lumiskin da condividere, con l'anteprima disegnata da sola."
+        },
+        {
+          "tag": "fixed",
+          "title": "Coda della striscia",
+          "text": "Adesso è larga esattamente come la striscia e allineata ai suoi bordi anche su Windows."
+        },
+        {
+          "tag": "fixed",
+          "title": "Dal mini player alla libreria",
+          "text": "Con la coda della striscia aperta, tornare alla libreria chiudeva LumiFi."
+        }
       ]
     },
     {
@@ -99,13 +289,41 @@
       "date": "2026-11-28",
       "title": "LumiFi 0.7",
       "items": [
-        { "tag": "new", "title": "Skin del mini player", "text": "Il mini player può prendere un aspetto tutto nuovo: le skin sono file .lumiskin che si installano trascinandoli su LumiFi o da Impostazioni › Aspetto. La striscia e il quadrato di LumiFi restano lì: se una skin non va, tornano loro." },
-        { "tag": "new", "title": "Fai la tua skin", "text": "C'è una skin d'esempio da copiare e una modalità creatore: LumiFi ricarica la skin a ogni salvataggio e dice in che riga c'è un errore. Tutto il formato è spiegato in docs/SKINS.md." },
-        { "tag": "new", "title": "Chiudi LumiFi dal mini player", "text": "Una piccola × in alto a destra: sempre visibile nella striscia, col mouse sopra nel quadrato." },
-        { "tag": "fixed", "title": "Impostazioni dal mini player", "text": "Chiudendole si torna al mini player invece di chiudere LumiFi." },
-        { "tag": "better", "title": "Striscia", "text": "Il tempo è più vicino alla barra e il titolo lungo scorre in modo continuo, senza scatti, e finisce dove era partito." },
-        { "tag": "better", "title": "Equalizzatore", "text": "Lo spettro si muove più fluido. Un doppio clic seguito subito da un trascinamento sposta il filtro appena creato invece di toglierlo." },
-        { "tag": "fixed", "title": "Coda della libreria", "text": "Titoli e artisti arrivano fino al bordo; i pulsanti compaiono sopra la riga solo col mouse. L'icona del brano che suona è più grande." }
+        {
+          "tag": "new",
+          "title": "Skin del mini player",
+          "text": "Il mini player può prendere un aspetto tutto nuovo: le skin sono file .lumiskin che si installano trascinandoli su LumiFi o da Impostazioni › Aspetto. La striscia e il quadrato di LumiFi restano lì: se una skin non va, tornano loro."
+        },
+        {
+          "tag": "new",
+          "title": "Fai la tua skin",
+          "text": "C'è una skin d'esempio da copiare e una modalità creatore: LumiFi ricarica la skin a ogni salvataggio e dice in che riga c'è un errore. Tutto il formato è spiegato in docs/SKINS.md."
+        },
+        {
+          "tag": "new",
+          "title": "Chiudi LumiFi dal mini player",
+          "text": "Una piccola × in alto a destra: sempre visibile nella striscia, col mouse sopra nel quadrato."
+        },
+        {
+          "tag": "fixed",
+          "title": "Impostazioni dal mini player",
+          "text": "Chiudendole si torna al mini player invece di chiudere LumiFi."
+        },
+        {
+          "tag": "better",
+          "title": "Striscia",
+          "text": "Il tempo è più vicino alla barra e il titolo lungo scorre in modo continuo, senza scatti, e finisce dove era partito."
+        },
+        {
+          "tag": "better",
+          "title": "Equalizzatore",
+          "text": "Lo spettro si muove più fluido. Un doppio clic seguito subito da un trascinamento sposta il filtro appena creato invece di toglierlo."
+        },
+        {
+          "tag": "fixed",
+          "title": "Coda della libreria",
+          "text": "Titoli e artisti arrivano fino al bordo; i pulsanti compaiono sopra la riga solo col mouse. L'icona del brano che suona è più grande."
+        }
       ]
     },
     {
@@ -113,13 +331,41 @@
       "date": "2026-11-27",
       "title": "LumiFi 0.6.1",
       "items": [
-        { "tag": "fixed", "title": "Molto più leggero", "text": "Mentre suona, LumiFi ridisegna le finestre una volta al secondo invece di quattro, le playlist e le cartelle disegnano solo i brani che si vedono, e le copertine grandi non restano tutte in memoria. Meno CPU, meno RAM, niente scatti." },
-        { "tag": "new", "title": "Equalizzatore come FL Studio", "text": "I punti si trascinano anche nella vista Semplice. Nella vista Avanzata la rotella su un punto lo stringe o lo allarga, e il doppio clic aggiunge o toglie un filtro. Dietro la curva si vede lo spettro di quello che suona. Il preset piatto si chiama Default." },
-        { "tag": "better", "title": "Finestra dell'equalizzatore", "text": "Si apre già della misura giusta, senza niente da scorrere, sullo schermo dove stai lavorando." },
-        { "tag": "new", "title": "Tempo nella striscia", "text": "Accanto alla barra c'è il tempo del brano; un clic passa al tempo che manca." },
-        { "tag": "better", "title": "Coda della striscia", "text": "Si apre e si chiude con le frecce triangolari, resta attaccata e centrata sotto la striscia, e Svuota è accanto al numero di brani." },
-        { "tag": "fixed", "title": "Mini player", "text": "Il quadrato mostra di nuovo tutta la riga del volume. Il menu del tasto destro si apre accanto al mouse anche su un secondo schermo. Il titolo lungo scorre all'inizio del brano e quando ci passi sopra, poi sta fermo." },
-        { "tag": "fixed", "title": "Coda", "text": "Trascinando un brano verso il basso finisce esattamente dove indica la riga." }
+        {
+          "tag": "fixed",
+          "title": "Molto più leggero",
+          "text": "Mentre suona, LumiFi ridisegna le finestre una volta al secondo invece di quattro, le playlist e le cartelle disegnano solo i brani che si vedono, e le copertine grandi non restano tutte in memoria. Meno CPU, meno RAM, niente scatti."
+        },
+        {
+          "tag": "new",
+          "title": "Equalizzatore come FL Studio",
+          "text": "I punti si trascinano anche nella vista Semplice. Nella vista Avanzata la rotella su un punto lo stringe o lo allarga, e il doppio clic aggiunge o toglie un filtro. Dietro la curva si vede lo spettro di quello che suona. Il preset piatto si chiama Default."
+        },
+        {
+          "tag": "better",
+          "title": "Finestra dell'equalizzatore",
+          "text": "Si apre già della misura giusta, senza niente da scorrere, sullo schermo dove stai lavorando."
+        },
+        {
+          "tag": "new",
+          "title": "Tempo nella striscia",
+          "text": "Accanto alla barra c'è il tempo del brano; un clic passa al tempo che manca."
+        },
+        {
+          "tag": "better",
+          "title": "Coda della striscia",
+          "text": "Si apre e si chiude con le frecce triangolari, resta attaccata e centrata sotto la striscia, e Svuota è accanto al numero di brani."
+        },
+        {
+          "tag": "fixed",
+          "title": "Mini player",
+          "text": "Il quadrato mostra di nuovo tutta la riga del volume. Il menu del tasto destro si apre accanto al mouse anche su un secondo schermo. Il titolo lungo scorre all'inizio del brano e quando ci passi sopra, poi sta fermo."
+        },
+        {
+          "tag": "fixed",
+          "title": "Coda",
+          "text": "Trascinando un brano verso il basso finisce esattamente dove indica la riga."
+        }
       ]
     },
     {
@@ -127,15 +373,51 @@
       "date": "2026-11-26",
       "title": "LumiFi 0.6",
       "items": [
-        { "tag": "new", "title": "La coda attaccata alla striscia", "text": "Il pulsante coda sopra il titolo apre la coda sotto il mini player, come nel disegno. Si chiude con lo stesso pulsante. Nella striscia ci sono anche shuffle e repeat." },
-        { "tag": "new", "title": "Sposta i brani della coda", "text": "Trascina un brano della coda su o giù per cambiarne il posto. Il bordo della coda nella libreria si trascina per allargarla o stringerla." },
-        { "tag": "new", "title": "Equalizzatore avanzato e AutoEq", "text": "La vista Avanzata ha filtri parametrici (picco, scaffale basso e alto) con frequenza, guadagno e Q. Importa un profilo AutoEq delle tue cuffie da un file ParametricEQ.txt." },
-        { "tag": "new", "title": "Una playlist per ogni cartella", "text": "Ogni cartella che aggiungi alla libreria ha la sua playlist, che si aggiorna da sola." },
-        { "tag": "new", "title": "Novità", "text": "Dopo ogni aggiornamento LumiFi mostra una volta cosa è cambiato, come LumiPDF. Si rivede da Impostazioni › Informazioni." },
-        { "tag": "better", "title": "Come LumiPDF", "text": "Stessi colori, stesse misure e stessi font di LumiPDF, così i programmi della famiglia si somigliano davvero. Il controllo degli aggiornamenti si può spegnere, come in LumiPDF." },
-        { "tag": "better", "title": "Equalizzatore più morbido", "text": "Muovendo i cursori mentre suona, il suono cambia gradualmente, senza click. La finestra dell'equalizzatore ha la barra di LumiFi e il pulsante EQ la apre e la chiude." },
-        { "tag": "better", "title": "Mini player", "text": "Il quadrato a riposo è più compatto e la barra ha la pallina. I comandi scendono anche in pausa. Trascinando la copertina sposti il mini player; con un clic torni alla libreria. La rotella cambia il volume del 2% per scatto." },
-        { "tag": "better", "title": "Testi più larghi", "text": "La colonna dei testi occupa più spazio verso destra." }
+        {
+          "tag": "new",
+          "title": "La coda attaccata alla striscia",
+          "text": "Il pulsante coda sopra il titolo apre la coda sotto il mini player, come nel disegno. Si chiude con lo stesso pulsante. Nella striscia ci sono anche shuffle e repeat."
+        },
+        {
+          "tag": "new",
+          "title": "Sposta i brani della coda",
+          "text": "Trascina un brano della coda su o giù per cambiarne il posto. Il bordo della coda nella libreria si trascina per allargarla o stringerla."
+        },
+        {
+          "tag": "new",
+          "title": "Equalizzatore avanzato e AutoEq",
+          "text": "La vista Avanzata ha filtri parametrici (picco, scaffale basso e alto) con frequenza, guadagno e Q. Importa un profilo AutoEq delle tue cuffie da un file ParametricEQ.txt."
+        },
+        {
+          "tag": "new",
+          "title": "Una playlist per ogni cartella",
+          "text": "Ogni cartella che aggiungi alla libreria ha la sua playlist, che si aggiorna da sola."
+        },
+        {
+          "tag": "new",
+          "title": "Novità",
+          "text": "Dopo ogni aggiornamento LumiFi mostra una volta cosa è cambiato, come LumiPDF. Si rivede da Impostazioni › Informazioni."
+        },
+        {
+          "tag": "better",
+          "title": "Come LumiPDF",
+          "text": "Stessi colori, stesse misure e stessi font di LumiPDF, così i programmi della famiglia si somigliano davvero. Il controllo degli aggiornamenti si può spegnere, come in LumiPDF."
+        },
+        {
+          "tag": "better",
+          "title": "Equalizzatore più morbido",
+          "text": "Muovendo i cursori mentre suona, il suono cambia gradualmente, senza click. La finestra dell'equalizzatore ha la barra di LumiFi e il pulsante EQ la apre e la chiude."
+        },
+        {
+          "tag": "better",
+          "title": "Mini player",
+          "text": "Il quadrato a riposo è più compatto e la barra ha la pallina. I comandi scendono anche in pausa. Trascinando la copertina sposti il mini player; con un clic torni alla libreria. La rotella cambia il volume del 2% per scatto."
+        },
+        {
+          "tag": "better",
+          "title": "Testi più larghi",
+          "text": "La colonna dei testi occupa più spazio verso destra."
+        }
       ]
     },
     {
@@ -143,9 +425,21 @@
       "date": "2026-11-20",
       "title": "LumiFi 0.5",
       "items": [
-        { "tag": "new", "title": "Striscia nuova", "text": "Titolo e comandi su una riga, barra e volume sotto; il titolo lungo scorre." },
-        { "tag": "new", "title": "Shuffle vero", "text": "Ogni ordine ha la stessa probabilità, e alla fine dell'album la musica continua con brani a caso." },
-        { "tag": "new", "title": "Selezione multipla", "text": "Ctrl+clic, Maiusc+clic e Ctrl+A; il tasto destro agisce su tutti i brani scelti." }
+        {
+          "tag": "new",
+          "title": "Striscia nuova",
+          "text": "Titolo e comandi su una riga, barra e volume sotto; il titolo lungo scorre."
+        },
+        {
+          "tag": "new",
+          "title": "Shuffle vero",
+          "text": "Ogni ordine ha la stessa probabilità, e alla fine dell'album la musica continua con brani a caso."
+        },
+        {
+          "tag": "new",
+          "title": "Selezione multipla",
+          "text": "Ctrl+clic, Maiusc+clic e Ctrl+A; il tasto destro agisce su tutti i brani scelti."
+        }
       ]
     }
   ]

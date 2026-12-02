@@ -615,7 +615,19 @@ impl LibraryWindow {
     }
 
     /// Right-click on one or more tracks. `in_playlist`: the playlist page they are shown on.
-    fn track_menu(
+    /// The track heard and whether it plays: on another device when Spotify Connect is in
+    /// charge, otherwise here.
+    pub(super) fn heard(&self, cx: &App) -> (Option<PathBuf>, bool) {
+        if let Some((_, now)) = crate::spotify::connect::in_charge()
+            && let Some(id) = now.track.as_deref()
+        {
+            return (Some(crate::spotify::track_path(id)), !now.paused);
+        }
+        let p = self.playback.read(cx);
+        (p.current_path().map(|p| p.to_path_buf()), !p.is_paused())
+    }
+
+    pub(super) fn track_menu(
         &mut self,
         paths: Vec<PathBuf>,
         position: Point<Pixels>,
@@ -1353,6 +1365,9 @@ impl LibraryWindow {
                     ),
                 }
             };
+        // The album the title opens: of the track heard, here or on another device.
+        let title_path = path.clone();
+        let menu_path = path.clone();
         let favorite = path
             .as_ref()
             .is_some_and(|p| self.playlists.read(cx).is_favorite(p));
@@ -1502,12 +1517,10 @@ impl LibraryWindow {
                                         .child(q),
                                 )
                             })
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 // Spotify: the album of the track playing.
-                                let album = this
-                                    .playback
-                                    .read(cx)
-                                    .current_path()
+                                let album = title_path
+                                    .as_deref()
                                     .and_then(crate::spotify::track_id)
                                     .and_then(|id| {
                                         crate::spotify::catalog()
@@ -1521,7 +1534,16 @@ impl LibraryWindow {
                                 if let Some(album) = album {
                                     this.go(Page::SpAlbum(album), cx);
                                 }
-                            })),
+                            }))
+                            // Right click: the same menu as on a track in a list.
+                            .on_mouse_up(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &gpui::MouseUpEvent, _, cx| {
+                                    if let Some(path) = menu_path.clone() {
+                                        this.track_menu(vec![path], event.position, None, cx);
+                                    }
+                                }),
+                            ),
                     )
                     .when_some(path, |d, path| {
                         d.child(

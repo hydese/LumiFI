@@ -1,7 +1,7 @@
 //! The pages of the library: albums, an album, artists, an artist, all tracks, a playlist,
 //! search results and "In riproduzione" with the lyrics.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
@@ -293,10 +293,7 @@ impl LibraryWindow {
         let data = self.library.read(cx).data();
         let this = cx.entity().downgrade();
         let theme = *theme;
-        let (current_path, playing) = {
-            let p = self.playback.read(cx);
-            (p.current_path().map(Path::to_path_buf), !p.is_paused())
-        };
+        let (current_path, playing) = self.heard(cx);
         let mut favorites: std::collections::HashSet<PathBuf> = self
             .playlists
             .read(cx)
@@ -470,10 +467,7 @@ impl LibraryWindow {
                 .child(self.empty_state(theme, cx))
                 .into_any_element();
         }
-        let (current_path, playing) = {
-            let p = self.playback.read(cx);
-            (p.current_path().map(Path::to_path_buf), !p.is_paused())
-        };
+        let (current_path, playing) = self.heard(cx);
         let this = cx.entity().downgrade();
         let theme = *theme;
         let mut favorites: std::collections::HashSet<std::path::PathBuf> = self

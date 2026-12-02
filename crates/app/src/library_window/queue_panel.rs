@@ -168,6 +168,8 @@ impl LibraryWindow {
                                 let past = position < at;
                                 let group = SharedString::from(format!("queue-{position}"));
                                 let jump = this.clone();
+                                let menu = this.clone();
+                                let menu_path = queue[position].clone();
                                 let up = this.clone();
                                 let down = this.clone();
                                 let remove = this.clone();
@@ -315,6 +317,16 @@ impl LibraryWindow {
                                             theme.accent,
                                         ))
                                     })
+                                    .on_mouse_up(
+                                        MouseButton::Right,
+                                        move |event: &gpui::MouseUpEvent, _, cx| {
+                                            let position = event.position;
+                                            let path = menu_path.clone();
+                                            let _ = menu.update(cx, |this, cx| {
+                                                this.track_menu(vec![path], position, None, cx)
+                                            });
+                                        },
+                                    )
                                     .on_click(move |_, _, cx| {
                                         let _ = jump.update(cx, |this, cx| {
                                             if position == at {
@@ -371,7 +383,9 @@ impl LibraryWindow {
                     let item = &played[row];
                     let info = label(&data, &item.path);
                     let path = item.path.clone();
+                    let menu_path = item.path.clone();
                     let replay = this.clone();
+                    let menu = this.clone();
                     div()
                         .id(("history-row", row))
                         .w_full()
@@ -406,6 +420,16 @@ impl LibraryWindow {
                                 .text_size(px(11.5))
                                 .text_color(theme.faint)
                                 .child(crate::history::ago(item.at)),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Right,
+                            move |event: &gpui::MouseUpEvent, _, cx| {
+                                let position = event.position;
+                                let path = menu_path.clone();
+                                let _ = menu.update(cx, |this, cx| {
+                                    this.track_menu(vec![path], position, None, cx)
+                                });
+                            },
                         )
                         .on_click(move |_, _, cx| {
                             let path = path.clone();

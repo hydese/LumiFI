@@ -1037,10 +1037,7 @@ impl LibraryWindow {
                 .pb(px(4.))
         };
         let data = self.library.read(cx).data();
-        let (current, playing) = {
-            let p = self.playback.read(cx);
-            (p.current_path().map(|p| p.to_path_buf()), !p.is_paused())
-        };
+        let (current, playing) = self.heard(cx);
         let list = Rc::new(tracks.clone());
         Some(
             div()
@@ -1064,6 +1061,8 @@ impl LibraryWindow {
                     let info = super::parts::label(&data, path);
                     let list = list.clone();
                     let open = this.clone();
+                    let menu = this.clone();
+                    let menu_path = path.clone();
                     let is_current = current.as_deref() == Some(path.as_path());
                     super::parts::track_row(
                         super::parts::TrackRow {
@@ -1086,6 +1085,16 @@ impl LibraryWindow {
                         let list = list.clone();
                         let _ = open.update(cx, |this, cx| this.play_from(list.to_vec(), i, cx));
                     })
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        move |event: &gpui::MouseUpEvent, _, cx| {
+                            let position = event.position;
+                            let path = menu_path.clone();
+                            let _ = menu.update(cx, |this, cx| {
+                                this.track_menu(vec![path], position, None, cx)
+                            });
+                        },
+                    )
                     .into_any_element()
                 }))
                 .when(!found.albums.is_empty(), |d| {

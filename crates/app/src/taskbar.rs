@@ -55,7 +55,6 @@ mod win {
     use std::sync::{Mutex, OnceLock};
 
     use gpui::Window;
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -111,13 +110,6 @@ mod win {
     static CREATED_MESSAGE: AtomicU32 = AtomicU32::new(0);
     static PLAYING: AtomicBool = AtomicBool::new(false);
 
-    fn hwnd(window: &Window) -> Option<HWND> {
-        match window.window_handle().ok()?.as_raw() {
-            RawWindowHandle::Win32(win) => Some(win.hwnd.get() as HWND),
-            _ => None,
-        }
-    }
-
     unsafe fn function<T>(object: *mut c_void, index: usize) -> T {
         // SAFETY (caller): `object` is a live COM object whose table has an entry at `index`
         // of type `T`.
@@ -128,7 +120,7 @@ mod win {
     }
 
     pub fn install(window: &Window) -> Option<UnboundedReceiver<Button>> {
-        let hwnd = hwnd(window)?;
+        let hwnd = crate::platform::hwnd(window)?;
         let mut first = None;
         let mut taskbar = TASKBAR.lock().ok()?;
         if taskbar.is_none() {

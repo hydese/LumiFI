@@ -257,7 +257,11 @@ impl Playback {
                 if let Err(error) = crate::spotify::connect::remote_play(&device.id, &ids, start, 0)
                 {
                     log::warn!("spotify connect: {error:#}");
+                    return;
                 }
+                // The queue here follows, ready and paused: it shows what the other device
+                // plays, and taking the music back starts from there.
+                self.play_list_from(tracks, start, Duration::ZERO, false, cx);
                 return;
             }
         }
