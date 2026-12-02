@@ -299,6 +299,10 @@ pub struct Settings {
     pub skin: String,
     /// Creator mode: a skin loaded straight from this folder and reloaded when it changes.
     pub skin_folder: Option<PathBuf>,
+    /// Spotify playlists pinned in the sidebar, in their order (playlist ids).
+    pub spotify_pins: Vec<String>,
+    /// Library folders open in the sidebar's folder tree.
+    pub open_folders: Vec<PathBuf>,
 }
 
 impl Default for Settings {
@@ -329,6 +333,8 @@ impl Default for Settings {
             exclusive: false,
             skin: String::new(),
             skin_folder: None,
+            spotify_pins: Vec::new(),
+            open_folders: Vec::new(),
         }
     }
 }

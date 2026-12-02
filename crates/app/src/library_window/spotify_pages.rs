@@ -14,6 +14,7 @@ use gpui::{
 use super::pages::{CARD_GAP, back_button, page_header, random_start};
 use super::parts::{cover, play_dot, table_header, thousands};
 use super::{CONTENT_PAD, LibraryWindow, Page};
+use crate::queue_drag::TracksDrag;
 use crate::spotify::{self, Status, catalog, covers};
 use crate::theme::Theme;
 use crate::widgets::icon;
@@ -27,6 +28,8 @@ struct ListHeader {
     /// Liked songs: the heart instead of a picture.
     liked: bool,
     round: bool,
+    /// A Spotify playlist: its id, and whether the account can change it.
+    playlist: Option<(String, bool)>,
 }
 
 fn total_time(paths: &[PathBuf]) -> String {
@@ -57,12 +60,12 @@ fn count_text(n: usize) -> String {
     )
 }
 
-fn cover_of(url: Option<&str>) -> Option<PathBuf> {
+pub(super) fn cover_of(url: Option<&str>) -> Option<PathBuf> {
     url.and_then(covers::cover_path)
 }
 
 /// "Riproduci" and "Casuale", the pill buttons of the design.
-fn pill(
+pub(super) fn pill(
     id: &'static str,
     label: &'static str,
     icon_name: &'static str,
@@ -211,9 +214,29 @@ impl LibraryWindow {
         let can_go_back = !self.history.is_empty();
         let play = paths.clone();
         let shuffle = paths.clone();
+        let in_playlist = header
+            .playlist
+            .as_ref()
+            .filter(|(_, editable)| *editable)
+            .map(|(id, _)| format!("spotify:playlist:{id}"));
         let rows = self
-            .track_list(key, Rc::new(paths), None, compact, theme, cx)
+            .track_list(key, Rc::new(paths), in_playlist, compact, theme, cx)
             .flex_1();
+        let saved = header.playlist.as_ref().is_some_and(|(id, _)| {
+            catalog()
+                .read()
+                .is_ok_and(|c| c.playlists.iter().any(|p| &p.id == id))
+        });
+        let edit_id = header
+            .playlist
+            .as_ref()
+            .filter(|(_, editable)| *editable)
+            .map(|(id, _)| id.clone());
+        let follow_id = header
+            .playlist
+            .as_ref()
+            .filter(|_| !saved)
+            .map(|(id, _)| id.clone());
         let picture = match (&header.cover, header.liked) {
             (_, true) => div()
                 .size(px(152.))
@@ -292,22 +315,36 @@ impl LibraryWindow {
                                     .text_color(theme.muted)
                                     .child(header.subtitle),
                             )
-                            .when(count > 0, |d| {
+                            .when(count > 0 || edit_id.is_some() || follow_id.is_some(), |d| {
                                 d.child(
                                     div()
                                         .pt(px(4.))
                                         .flex()
                                         .gap(px(8.))
-                                        .child(
-                                            pill("sp-play", "Riproduci", "play", true, theme)
-                                                .on_click(cx.listener(
-                                                    move |this, _: &ClickEvent, _, cx| {
-                                                        this.play_paths(play.clone(), 0, false, cx)
-                                                    },
-                                                )),
-                                        )
-                                        .child(
-                                            pill("sp-shuffle", "Casuale", "shuffle", false, theme)
+                                        .when(count > 0, |d| {
+                                            d.child(
+                                                pill("sp-play", "Riproduci", "play", true, theme)
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, cx| {
+                                                            this.play_paths(
+                                                                play.clone(),
+                                                                0,
+                                                                false,
+                                                                cx,
+                                                            )
+                                                        },
+                                                    )),
+                                            )
+                                        })
+                                        .when(count > 0, |d| {
+                                            d.child(
+                                                pill(
+                                                    "sp-shuffle",
+                                                    "Casuale",
+                                                    "shuffle",
+                                                    false,
+                                                    theme,
+                                                )
                                                 .on_click(cx.listener(
                                                     move |this, _: &ClickEvent, _, cx| {
                                                         let start = random_start(shuffle.len());
@@ -319,7 +356,38 @@ impl LibraryWindow {
                                                         )
                                                     },
                                                 )),
-                                        ),
+                                            )
+                                        })
+                                        .when_some(edit_id.clone(), |d, id| {
+                                            d.child(
+                                                pill("sp-edit", "Modifica", "edit", false, theme)
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, window, cx| {
+                                                            this.open_sp_editor(
+                                                                Some(id.clone()),
+                                                                window,
+                                                                cx,
+                                                            )
+                                                        },
+                                                    )),
+                                            )
+                                        })
+                                        .when_some(follow_id.clone(), |d, id| {
+                                            d.child(
+                                                pill(
+                                                    "sp-follow",
+                                                    "Salva nella libreria",
+                                                    "plus",
+                                                    false,
+                                                    theme,
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, _: &ClickEvent, _, cx| {
+                                                        this.follow_sp_playlist(&id, cx)
+                                                    },
+                                                )),
+                                            )
+                                        }),
                                 )
                             }),
                     ),
@@ -379,6 +447,7 @@ impl LibraryWindow {
                 cover: None,
                 liked: true,
                 round: false,
+                playlist: None,
             },
             paths,
             syncing,
@@ -429,6 +498,7 @@ impl LibraryWindow {
                 cover: cover_of(playlist.image.as_deref()),
                 liked: false,
                 round: false,
+                playlist: Some((playlist.id.clone(), playlist.editable)),
             },
             paths,
             !playlist.loaded,
@@ -475,6 +545,7 @@ impl LibraryWindow {
                 cover: cover_of(album.image.as_deref()),
                 liked: false,
                 round: false,
+                playlist: None,
             },
             paths,
             album.tracks.is_empty(),
@@ -517,6 +588,7 @@ impl LibraryWindow {
                 cover: cover_of(artist.image.as_deref()),
                 liked: false,
                 round: true,
+                playlist: None,
             },
             paths,
             page.top.is_empty() && page.albums.is_empty(),
@@ -587,7 +659,12 @@ impl LibraryWindow {
             .into_any_element()
     }
 
-    fn sp_album_card(id: &str, card: f32, theme: &Theme, this: WeakEntity<Self>) -> AnyElement {
+    pub(super) fn sp_album_card(
+        id: &str,
+        card: f32,
+        theme: &Theme,
+        this: WeakEntity<Self>,
+    ) -> AnyElement {
         let album = catalog().read().ok().and_then(|c| c.album(id).cloned());
         let Some(album) = album else {
             return div().into_any_element();
@@ -740,7 +817,12 @@ impl LibraryWindow {
             .into_any_element()
     }
 
-    fn sp_artist_card(id: &str, card: f32, theme: &Theme, this: WeakEntity<Self>) -> AnyElement {
+    pub(super) fn sp_artist_card(
+        id: &str,
+        card: f32,
+        theme: &Theme,
+        this: WeakEntity<Self>,
+    ) -> AnyElement {
         let artist = catalog().read().ok().and_then(|c| c.artist(id).cloned());
         let Some(artist) = artist else {
             return div().into_any_element();
@@ -950,7 +1032,12 @@ impl LibraryWindow {
         )
     }
 
-    fn sp_playlist_card(id: &str, card: f32, theme: &Theme, this: WeakEntity<Self>) -> AnyElement {
+    pub(super) fn sp_playlist_card(
+        id: &str,
+        card: f32,
+        theme: &Theme,
+        this: WeakEntity<Self>,
+    ) -> AnyElement {
         let playlist = catalog().read().ok().and_then(|c| c.playlist(id).cloned());
         let Some(playlist) = playlist else {
             return div().into_any_element();
@@ -983,9 +1070,34 @@ impl LibraryWindow {
                     .truncate()
                     .child(playlist.owner.clone()),
             )
-            .on_click(move |_, _, cx| {
-                let id = open_id.clone();
-                let _ = this.update(cx, |this, cx| this.go(Page::SpPlaylist(id), cx));
+            .on_click({
+                let this = this.clone();
+                move |_, _, cx| {
+                    let id = open_id.clone();
+                    let _ = this.update(cx, |this, cx| this.go(Page::SpPlaylist(id), cx));
+                }
+            })
+            .on_mouse_up(MouseButton::Right, {
+                let this = this.clone();
+                let id = id.to_owned();
+                move |event: &gpui::MouseUpEvent, _, cx| {
+                    let position = event.position;
+                    let id = id.clone();
+                    let _ = this.update(cx, |this, cx| this.sp_playlist_menu(id, position, cx));
+                }
+            })
+            .when(playlist.editable, |d| {
+                let id = id.to_owned();
+                d.drag_over::<TracksDrag>({
+                    let accent = theme.accent_soft;
+                    move |style, _, _, _| style.bg(accent).rounded(px(10.))
+                })
+                .on_drop(move |drag: &TracksDrag, _, cx| {
+                    let paths = drag.paths.clone();
+                    let id = id.clone();
+                    let _ =
+                        this.update(cx, |this, cx| this.add_to_spotify_playlist(&id, paths, cx));
+                })
             })
             .into_any_element()
     }

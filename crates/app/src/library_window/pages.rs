@@ -17,6 +17,7 @@ use super::{CONTENT_PAD, LibraryWindow, Page, SIDEBAR_COMPACT, SIDEBAR_WIDTH, Se
 use crate::library::LibraryData;
 use crate::lyrics::{Lyrics, LyricsState, current_line};
 use crate::playlists::FAVORITES;
+use crate::queue_drag::TracksDrag;
 use crate::settings_page::Section;
 use crate::theme::Theme;
 use crate::widgets::{icon, logo};
@@ -191,7 +192,7 @@ impl LibraryWindow {
             .into_any_element()
     }
 
-    fn album_card(
+    pub(super) fn album_card(
         data: &LibraryData,
         index: usize,
         card: f32,
@@ -365,6 +366,15 @@ impl LibraryWindow {
                 let menu_path = path.clone();
                 let in_playlist = in_playlist.clone();
                 let play = play.clone();
+                let drag = TracksDrag {
+                    paths: if self.is_selected(path) && self.selection.len() > 1 {
+                        self.selection.clone()
+                    } else {
+                        vec![path.clone()]
+                    },
+                    title: info.title.clone(),
+                    from: None,
+                };
                 track_row(
                     TrackRow {
                         key: row_key,
@@ -403,6 +413,7 @@ impl LibraryWindow {
                         )
                     }),
                 )
+                .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                 .into_any_element()
             })
             .collect()
@@ -650,6 +661,8 @@ impl LibraryWindow {
             .unwrap_or_default();
         favorites.extend(crate::spotify::liked_paths());
         let selected: std::collections::HashSet<PathBuf> = self.selection.iter().cloned().collect();
+        let selection = std::rc::Rc::new(self.selection.clone());
+        let accent = theme.accent;
         uniform_list(key, paths.len(), move |range, _, _| {
             range
                 .map(|i| {
@@ -671,40 +684,73 @@ impl LibraryWindow {
                     let click_path = path.clone();
                     let menu_path = path.clone();
                     let in_playlist = in_playlist.clone();
-                    div().px(px(CONTENT_PAD - 10.)).child(
-                        track_row(
-                            TrackRow {
-                                key: row_key,
-                                number: (i + 1).to_string(),
-                                title: info.title,
-                                artist: info.artist,
-                                album: Some(info.album),
-                                cover: Some(info.cover),
-                                duration: info.duration,
-                                current,
-                                playing: current && playing,
-                                actions: Some(actions),
-                                selected: selected.contains(path),
-                            },
-                            compact,
-                            &theme,
-                        )
-                        .on_click(move |event, _, cx| {
-                            let modifiers = event.modifiers();
-                            let list = list.clone();
-                            let path = click_path.clone();
-                            let _ = click.update(cx, |this, cx| {
-                                if this.select_click(&list, i, modifiers, cx) {
-                                    return;
-                                }
-                                this.click_track(&path, cx, move |this, cx| {
-                                    this.play_paths(list.to_vec(), i, false, cx)
-                                });
-                            });
+                    let sp_list = in_playlist
+                        .as_deref()
+                        .and_then(|l| l.strip_prefix("spotify:playlist:"))
+                        .map(str::to_owned);
+                    let drag = TracksDrag {
+                        paths: if selected.contains(path) && selection.len() > 1 {
+                            selection.to_vec()
+                        } else {
+                            vec![path.clone()]
+                        },
+                        title: info.title.clone(),
+                        from: sp_list.clone().map(|id| (id, i)),
+                    };
+                    let drop_this = this.clone();
+                    div()
+                        .px(px(CONTENT_PAD - 10.))
+                        .when_some(sp_list, |d, list| {
+                            d.drag_over::<TracksDrag>(move |style, _, _, _| {
+                                style.border_t_2().border_color(accent)
+                            })
+                            .on_drop(
+                                move |drag: &TracksDrag, _, cx| {
+                                    let list = list.clone();
+                                    let drag = drag.clone();
+                                    let _ = drop_this.update(cx, |this, cx| match &drag.from {
+                                        Some((from_list, from)) if *from_list == list => {
+                                            // Dropped on a row: it goes before that row.
+                                            let to = if *from < i { i - 1 } else { i };
+                                            this.move_in_spotify_playlist(&list, *from, to, cx)
+                                        }
+                                        _ => this.add_to_spotify_playlist(&list, drag.paths, cx),
+                                    });
+                                },
+                            )
                         })
-                        .on_mouse_up(
-                            MouseButton::Right,
-                            move |event: &MouseUpEvent, _, cx| {
+                        .child(
+                            track_row(
+                                TrackRow {
+                                    key: row_key,
+                                    number: (i + 1).to_string(),
+                                    title: info.title,
+                                    artist: info.artist,
+                                    album: Some(info.album),
+                                    cover: Some(info.cover),
+                                    duration: info.duration,
+                                    current,
+                                    playing: current && playing,
+                                    actions: Some(actions),
+                                    selected: selected.contains(path),
+                                },
+                                compact,
+                                &theme,
+                            )
+                            .on_click(move |event, _, cx| {
+                                let modifiers = event.modifiers();
+                                let list = list.clone();
+                                let path = click_path.clone();
+                                let _ = click.update(cx, |this, cx| {
+                                    if this.select_click(&list, i, modifiers, cx) {
+                                        return;
+                                    }
+                                    this.click_track(&path, cx, move |this, cx| {
+                                        this.play_paths(list.to_vec(), i, false, cx)
+                                    });
+                                });
+                            })
+                            .on_mouse_up(MouseButton::Right, move |event: &MouseUpEvent, _, cx| {
                                 let position = event.position;
                                 let p = menu_path.clone();
                                 let in_playlist = in_playlist.clone();
@@ -712,9 +758,9 @@ impl LibraryWindow {
                                     let paths = this.menu_paths(&p);
                                     this.track_menu(paths, position, in_playlist, cx)
                                 });
-                            },
-                        ),
-                    )
+                            })
+                            .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+                        )
                 })
                 .collect()
         })

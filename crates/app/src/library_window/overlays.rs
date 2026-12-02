@@ -31,6 +31,12 @@ impl LibraryWindow {
         if self.updates.read(cx).dialog_open {
             layers.push(self.render_update_dialog(theme, cx));
         }
+        if let Some(notice) = self.render_sp_notice(theme, cx) {
+            layers.push(notice);
+        }
+        if let Some(editor) = self.render_sp_editor(theme, cx) {
+            layers.push(editor);
+        }
         if let Some(step) = self.welcome {
             layers.push(self.render_welcome(step, theme, cx));
         }
@@ -228,7 +234,8 @@ impl LibraryWindow {
                                     .gap(px(8.))
                                     .line_height(px(19.))
                                     .child("•")
-                                    .child(div().flex_1().child(note.clone()))
+                                    // min_w_0: lets a long note wrap inside the box.
+                                    .child(div().flex_1().min_w_0().child(note.clone()))
                             }))
                             .child(
                                 div()
@@ -808,7 +815,7 @@ impl LibraryWindow {
 }
 
 /// A dark veil over the window with its content centred.
-fn modal_backdrop(theme: &Theme) -> gpui::Stateful<gpui::Div> {
+pub(super) fn modal_backdrop(theme: &Theme) -> gpui::Stateful<gpui::Div> {
     let _ = theme;
     div()
         .id("modal-backdrop")
@@ -821,7 +828,7 @@ fn modal_backdrop(theme: &Theme) -> gpui::Stateful<gpui::Div> {
         .justify_center()
 }
 
-fn button(
+pub(super) fn button(
     id: &'static str,
     label: impl Into<SharedString>,
     accent: bool,

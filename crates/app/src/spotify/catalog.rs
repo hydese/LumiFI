@@ -38,6 +38,12 @@ pub struct SpPlaylist {
     pub tracks: Vec<String>,
     /// `tracks` holds the whole playlist for `snapshot`.
     pub loaded: bool,
+    /// The Spotify folder it sits in ("Studio / Lofi" when nested), empty at the top.
+    pub folder: String,
+    /// The account can change it (its own or collaborative).
+    pub editable: bool,
+    pub description: String,
+    pub public: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -94,6 +100,18 @@ pub struct Catalog {
     pub artist_pages: HashMap<String, ArtistPage>,
     /// Playlists met in search, not among the user's.
     pub found_playlists: HashMap<String, SpPlaylist>,
+    /// Spotify's Home for the account, as it was last fetched.
+    pub home: Vec<HomeShelf>,
+}
+
+/// A row of Spotify's Home: a title and what is in it, as Spotify URIs (`spotify:album:…`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeShelf {
+    pub title: String,
+    pub items: Vec<String>,
+    /// The tiles at the top (recently played), not a row.
+    pub shortcuts: bool,
 }
 
 impl Catalog {

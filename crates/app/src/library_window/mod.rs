@@ -2,10 +2,13 @@
 //! title bar (logo, search, mini player, settings, window buttons), the sidebar, the pages, an
 //! optional queue on the right, and a Spotify-style player bar along the bottom.
 
+mod home_page;
 mod overlays;
 mod pages;
 pub(crate) mod parts;
 mod queue_panel;
+mod sp_editor;
+mod spotify_nav;
 mod spotify_pages;
 
 use std::path::{Path, PathBuf};
@@ -25,6 +28,7 @@ use crate::platform;
 use crate::playback::{Playback, playback};
 use crate::playlists::{FAVORITES, Playlists, playlists};
 use crate::queue::Repeat;
+use crate::queue_drag::{PinDrag, TracksDrag};
 use crate::settings::{SettingsModel, settings};
 use crate::settings_page::{BackToLibrary, Section, SettingsPage};
 use crate::text_input::{InputEvent, TextInput};
@@ -62,8 +66,12 @@ pub enum Page {
     Search,
     NowPlaying,
     Settings,
+    /// The start page: Spotify's shelves, the playlists, then the computer.
+    Home,
     /// Spotify: "Brani che ti piacciono".
     SpLiked,
+    /// All the Spotify playlists, by folder.
+    SpPlaylists,
     SpPlaylist(String),
     SpAlbums,
     SpAlbum(String),
@@ -79,6 +87,10 @@ enum Drag {
 }
 
 pub struct LibraryWindow {
+    /// The library's folders as a tree, for the sidebar (rebuilt when the library changes).
+    folder_tree: spotify_nav::FolderTree,
+    /// The Spotify playlist details window, while it is open.
+    sp_editor: Option<sp_editor::SpEditor>,
     /// Holds the keyboard for the player keys (space, arrows…) whenever the search field does
     /// not.
     body_focus: FocusHandle,
@@ -104,6 +116,7 @@ pub struct LibraryWindow {
     /// A playlist's or folder's tracks.
     list_scroll: UniformListScrollHandle,
     lyrics_scroll: ScrollHandle,
+    home_scroll: ScrollHandle,
     last_lyric_line: Option<usize>,
     /// The title last given to the window (the playing track, for the taskbar).
     window_title: String,
@@ -145,11 +158,7 @@ impl LibraryWindow {
         let updates = updates(cx);
         let spotify = crate::spotify::spotify(cx);
         // Spotify comes first when it is in use.
-        let start_page = if crate::spotify::core::has_saved_login() {
-            Page::SpLiked
-        } else {
-            Page::Albums
-        };
+        let start_page = Page::Home;
         let search = cx.new(|cx| TextInput::new("Cerca brani, album, artisti", cx));
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
@@ -188,7 +197,7 @@ impl LibraryWindow {
                     && this.page == Page::Albums
                     && this.history.is_empty()
                 {
-                    this.page = Page::SpLiked;
+                    this.page = Page::Home;
                 }
                 if spotify.read(cx).signed_in() {
                     this.spotify_home_done = true;
@@ -202,6 +211,8 @@ impl LibraryWindow {
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
+            folder_tree: spotify_nav::FolderTree::default(),
+            sp_editor: None,
             body_focus,
             playback,
             library,
@@ -215,6 +226,7 @@ impl LibraryWindow {
             page: start_page,
             history: Vec::new(),
             drag: Drag::None,
+            home_scroll: ScrollHandle::new(),
             albums_scroll: UniformListScrollHandle::new(),
             artists_scroll: UniformListScrollHandle::new(),
             tracks_scroll: UniformListScrollHandle::new(),
@@ -663,6 +675,56 @@ impl LibraryWindow {
                 this.start_rename(name, window, cx);
             },
         ));
+        // Spotify playlists the account can change: the pinned ones first.
+        if all_spotify {
+            let pins = self.settings.read(cx).value.spotify_pins.clone();
+            let mut own: Vec<(String, String)> = crate::spotify::catalog()
+                .read()
+                .map(|c| {
+                    c.playlists
+                        .iter()
+                        .filter(|p| p.editable)
+                        .map(|p| (p.id.clone(), p.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            own.sort_by_key(|(id, _)| pins.iter().position(|p| p == id).unwrap_or(usize::MAX));
+            let current = in_playlist
+                .as_deref()
+                .and_then(|l| l.strip_prefix("spotify:playlist:"))
+                .map(str::to_owned);
+            let mut first = true;
+            for (id, name) in own
+                .into_iter()
+                .filter(|(id, _)| Some(id) != current.as_ref())
+                .take(12)
+            {
+                let p = paths.clone();
+                let mut item = MenuItem::new(
+                    format!("Aggiungi a «{name}» su Spotify"),
+                    Some("playlist"),
+                    move |this, _, cx| this.add_to_spotify_playlist(&id, p.clone(), cx),
+                );
+                if first {
+                    item = item.separated();
+                    first = false;
+                }
+                items.push(item);
+            }
+            let tracks: Vec<String> = paths
+                .iter()
+                .filter_map(|p| crate::spotify::track_id(p).map(str::to_owned))
+                .collect();
+            let mut item = MenuItem::new(
+                "Nuova playlist Spotify con questi brani",
+                Some("plus"),
+                move |this, window, cx| this.open_sp_editor_with(None, tracks.clone(), window, cx),
+            );
+            if first {
+                item = item.separated();
+            }
+            items.push(item);
+        }
         if let Some(list) = in_playlist {
             let p = paths.clone();
             items.push(
@@ -671,6 +733,10 @@ impl LibraryWindow {
                     Some("trash"),
                     move |this, _, cx| {
                         let p = p.clone();
+                        if let Some(id) = list.strip_prefix("spotify:playlist:") {
+                            this.remove_from_spotify_playlist(id, p, cx);
+                            return;
+                        }
                         let list = list.clone();
                         this.playlists.update(cx, |l, cx| {
                             for path in &p {
@@ -837,6 +903,7 @@ impl Render for LibraryWindow {
                 .child(page)
                 .into_any_element()
         } else {
+            let folder_rows = self.folder_rows(cx);
             let content = match self.page.clone() {
                 Page::Albums => self.render_albums(&theme, compact, window, cx),
                 Page::Album(index) => self.render_album(index, &theme, compact, cx),
@@ -848,6 +915,8 @@ impl Render for LibraryWindow {
                 Page::Search => self.render_search(&theme, compact, window, cx),
                 Page::NowPlaying => self.render_now_playing(&theme, cx),
                 Page::Settings => div().into_any_element(),
+                Page::Home => self.render_home(&theme, compact, window, cx),
+                Page::SpPlaylists => self.render_sp_playlists(&theme, compact, window, cx),
                 Page::SpLiked => self.render_sp_liked(&theme, compact, cx),
                 Page::SpPlaylist(id) => self.render_sp_playlist(&id, &theme, compact, cx),
                 Page::SpAlbums => self.render_sp_albums(&theme, compact, window, cx),
@@ -860,7 +929,7 @@ impl Render for LibraryWindow {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(self.render_sidebar(&theme, compact, window, cx))
+                .child(self.render_sidebar(&theme, compact, folder_rows, window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -1210,6 +1279,7 @@ impl LibraryWindow {
         &self,
         theme: &Theme,
         compact: bool,
+        folder_rows: Vec<(PathBuf, usize, bool, bool)>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1226,8 +1296,10 @@ impl LibraryWindow {
         let current = match &self.page {
             Page::Album(_) => Page::Albums,
             Page::Artist(_) => Page::Artists,
-            Page::SpAlbum(_) => Page::SpAlbums,
-            Page::SpArtist(_) => Page::SpArtists,
+            Page::SpAlbum(_) | Page::SpAlbums | Page::SpArtist(_) | Page::SpArtists => Page::Home,
+            Page::SpPlaylist(id) if !self.settings.read(cx).value.spotify_pins.contains(id) => {
+                Page::SpPlaylists
+            }
             page => page.clone(),
         };
         let item = |id: SharedString, icon_name: &'static str, label: SharedString, page: Page| {
@@ -1275,7 +1347,6 @@ impl LibraryWindow {
             .map(|p| (p.name.clone(), p.is_favorites()))
             .collect();
         let renaming = self.renaming.clone();
-        let folders = self.settings.read(cx).value.folders.clone();
         // Spotify, first: liked songs, albums, artists and the playlists with their covers.
         let sp_status = self.spotify.read(cx).status.clone();
         let sp_lists: Vec<(String, String, Option<PathBuf>)> = crate::spotify::catalog()
@@ -1325,11 +1396,36 @@ impl LibraryWindow {
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.go_root(page.clone(), cx)),
                 )
         };
-        let sp_section = div()
+        // Pinned Spotify playlists, in the order chosen; dragged to reorder.
+        let pins: Vec<(String, String, Option<PathBuf>)> = {
+            let order = self.settings.read(cx).value.spotify_pins.clone();
+            crate::spotify::catalog()
+                .read()
+                .map(|c| {
+                    order
+                        .iter()
+                        .filter_map(|id| c.playlist(id))
+                        .map(|p| {
+                            (
+                                p.id.clone(),
+                                p.name.clone(),
+                                p.image
+                                    .as_deref()
+                                    .and_then(crate::spotify::covers::cover_path),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let accent = theme.accent;
+        let accent_soft = theme.accent_soft;
+        let this_weak = cx.entity().downgrade();
+        let top = div()
             .flex()
             .flex_col()
             .gap(px(2.))
-            .when(!compact, |d| d.child(section("SPOTIFY")))
+            .child(item("nav-home".into(), "home", "Home".into(), Page::Home))
             .when(sp_known, |d| {
                 d.child(item(
                     "nav-sp-liked".into(),
@@ -1337,28 +1433,18 @@ impl LibraryWindow {
                     "Brani che ti piacciono".into(),
                     Page::SpLiked,
                 ))
-                .child(item(
-                    "nav-sp-albums".into(),
-                    "grid",
-                    "Album".into(),
-                    Page::SpAlbums,
-                ))
-                .child(item(
-                    "nav-sp-artists".into(),
-                    "artist",
-                    "Artisti".into(),
-                    Page::SpArtists,
-                ))
-                .children(
-                    sp_lists
-                        .into_iter()
-                        .map(|(id, name, picture)| sp_playlist_item(id, name, picture)),
-                )
             })
+            .child(item(
+                "nav-search".into(),
+                "search",
+                "Cerca".into(),
+                Page::Search,
+            ))
             .when(!sp_known && !compact, |d| {
                 d.child(
                     div()
                         .id("sp-connect")
+                        .mt(px(8.))
                         .mx(px(4.))
                         .p(px(10.))
                         .rounded(px(8.))
@@ -1382,6 +1468,51 @@ impl LibraryWindow {
                         })),
                 )
             });
+        let sp_section = div().flex().flex_col().gap(px(2.)).when(sp_known, |d| {
+            d.when(!compact, |d| d.child(section("SPOTIFY")))
+                .child(item(
+                    "nav-sp-playlists".into(),
+                    "folder",
+                    "Playlist Spotify".into(),
+                    Page::SpPlaylists,
+                ))
+                .children(pins.into_iter().map(|(id, name, picture)| {
+                    let menu_id = id.clone();
+                    let drop_id = id.clone();
+                    let this = this_weak.clone();
+                    let drop_tracks = this_weak.clone();
+                    let tracks_target = id.clone();
+                    sp_playlist_item(id.clone(), name.clone(), picture)
+                        .on_drag(
+                            PinDrag {
+                                id: id.clone(),
+                                title: name.clone().into(),
+                            },
+                            |drag, _, _, cx| cx.new(|_| drag.clone()),
+                        )
+                        .drag_over::<PinDrag>(move |style, _, _, _| {
+                            style.border_t_2().border_color(accent)
+                        })
+                        .on_drop(move |drag: &PinDrag, _, cx| {
+                            let (from, to) = (drag.id.clone(), drop_id.clone());
+                            let _ = this.update(cx, |this, cx| this.move_pin(&from, &to, cx));
+                        })
+                        .drag_over::<TracksDrag>(move |style, _, _, _| style.bg(accent_soft))
+                        .on_drop(move |drag: &TracksDrag, _, cx| {
+                            let paths = drag.paths.clone();
+                            let target = tracks_target.clone();
+                            let _ = drop_tracks.update(cx, |this, cx| {
+                                this.add_to_spotify_playlist(&target, paths, cx)
+                            });
+                        })
+                        .on_mouse_up(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                                this.sp_playlist_menu(menu_id.clone(), event.position, cx)
+                            }),
+                        )
+                }))
+        });
         div()
             .id("sidebar")
             .w(px(if compact {
@@ -1400,6 +1531,7 @@ impl LibraryWindow {
             .flex_col()
             .gap(px(18.))
             .overflow_y_scroll()
+            .child(top)
             .child(sp_section)
             .child(
                 div()
@@ -1424,6 +1556,84 @@ impl LibraryWindow {
                         "note",
                         "Brani".into(),
                         Page::Tracks,
+                    ))
+                    // One automatic playlist per library folder, and per subfolder.
+                    .children(folder_rows.into_iter().map(
+                        |(folder, depth, has_children, open)| {
+                            let name = pages::folder_name(&folder);
+                            let toggle = folder.clone();
+                            let page = Page::Folder(folder.clone());
+                            let active = current == page;
+                            div()
+                                .id(gpui::ElementId::Name(
+                                    format!("nav-folder-{}", folder.display()).into(),
+                                ))
+                                .h(px(30.))
+                                .pl(px(if compact {
+                                    10.
+                                } else {
+                                    4. + 14. * depth as f32
+                                }))
+                                .pr(px(10.))
+                                .flex()
+                                .items_center()
+                                .when(compact, |d| d.justify_center())
+                                .gap(px(6.))
+                                .rounded(px(7.))
+                                .cursor_pointer()
+                                .when(active, |d| {
+                                    d.bg(theme.accent_soft)
+                                        .text_color(theme.accent_text)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                })
+                                .when(!active, |d| d.hover(|d| d.bg(theme.hover)))
+                                .when(!compact, |d| {
+                                    d.child(
+                                        div()
+                                            .id(gpui::ElementId::Name(
+                                                format!("fold-{}", folder.display()).into(),
+                                            ))
+                                            .size(px(16.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(4.))
+                                            .when(has_children, |d| {
+                                                d.hover(|d| d.bg(theme.hover))
+                                                    .child(icon(
+                                                        if open {
+                                                            "chevron-down"
+                                                        } else {
+                                                            "chevron-right"
+                                                        },
+                                                        12.,
+                                                        theme.muted,
+                                                    ))
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, cx| {
+                                                            cx.stop_propagation();
+                                                            this.toggle_folder(&toggle, cx)
+                                                        },
+                                                    ))
+                                            }),
+                                    )
+                                })
+                                .child(icon(
+                                    "folder",
+                                    15.,
+                                    if active {
+                                        theme.accent_text
+                                    } else {
+                                        theme.text
+                                    },
+                                ))
+                                .when(!compact, |d| {
+                                    d.child(div().min_w_0().truncate().child(name))
+                                })
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.go_root(page.clone(), cx)
+                                }))
+                        },
                     )),
             )
             .child(
@@ -1431,7 +1641,7 @@ impl LibraryWindow {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .when(!compact, |d| d.child(section("PLAYLIST")))
+                    .when(!compact, |d| d.child(section("PLAYLIST LUMIFI")))
                     .children(lists.into_iter().map(|(name, favorites)| {
                         let editing = renaming
                             .as_ref()
@@ -1489,25 +1699,6 @@ impl LibraryWindow {
                             })),
                     ),
             )
-            // One automatic playlist per library folder.
-            .when(!folders.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .when(!compact, |d| d.child(section("CARTELLE")))
-                        .children(folders.into_iter().map(|folder| {
-                            let name = pages::folder_name(&folder);
-                            item(
-                                format!("nav-folder-{}", folder.display()).into(),
-                                "folder",
-                                name.into(),
-                                Page::Folder(folder),
-                            )
-                        })),
-                )
-            })
             .child(div().flex_1())
             .when(!compact, |d| {
                 d.child(

@@ -13,8 +13,10 @@
 pub mod catalog;
 pub mod core;
 pub mod covers;
+pub mod home;
 pub mod internal;
 pub mod oauth;
+pub mod playlists;
 pub mod stream;
 
 use std::path::{Path, PathBuf};
@@ -86,6 +88,9 @@ pub struct Spotify {
     /// The library is being fetched.
     pub syncing: bool,
     pub found: Option<Found>,
+    /// What went wrong with the last change to a playlist (shown for a few seconds).
+    pub notice: Option<String>,
+    notice_count: u64,
     searching: Option<String>,
     seen_changes: u64,
     _poll: Task<()>,
@@ -147,6 +152,8 @@ impl Spotify {
                 status: Status::SignedOut,
                 syncing: false,
                 found: None,
+                notice: None,
+                notice_count: 0,
                 searching: None,
                 seen_changes: 0,
                 _poll: poll,
@@ -237,7 +244,14 @@ impl Spotify {
         }
         self.syncing = true;
         cx.notify();
-        let job = cx.background_spawn(async move { internal::sync_library() });
+        let job = cx.background_spawn(async move {
+            let library = internal::sync_library();
+            // Home after the library, so its cards find the playlists already there.
+            if let Err(error) = home::load() {
+                log::warn!("spotify home: {error:#}");
+            }
+            library
+        });
         self._sync = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -323,7 +337,12 @@ impl Spotify {
                 .await;
             let q = query.clone();
             let result = cx
-                .background_spawn(async move { internal::search(&q) })
+                .background_spawn(async move {
+                    home::search(&q).or_else(|error| {
+                        log::warn!("spotify searchview: {error:#}; provo la ricerca semplice");
+                        internal::search(&q)
+                    })
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.searching.as_deref() != Some(&query) {
@@ -341,6 +360,49 @@ impl Spotify {
 
     pub fn is_liked(id: &str) -> bool {
         catalog().read().is_ok_and(|c| c.liked_set.contains(id))
+    }
+
+    /// A change to the Spotify playlists, done in the background; if it fails it says so.
+    pub fn change(
+        &mut self,
+        what: &'static str,
+        job: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("errore interno")))
+                })
+                .await;
+            if let Err(error) = result {
+                log::warn!("spotify {what}: {error:#}");
+                let _ = this.update(cx, |this, cx| {
+                    this.notify_user(format!("{what}: {error}"), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Shows a short message for a few seconds.
+    pub fn notify_user(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notice = Some(text);
+        self.notice_count += 1;
+        let count = self.notice_count;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(7)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice_count == count {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The heart: adds the track to (or takes it out of) "Brani che ti piacciono" on Spotify.

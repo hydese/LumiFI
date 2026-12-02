@@ -9,6 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+iana-time-zone = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 gpui = "=0.2.2"
 lumifi-engine.workspace = true
 log.workspace = true
@@ -29,6 +31,7 @@ librespot-audio = { version = "0.8", default-features = false, features = ["rust
 librespot-protocol = "0.8"
 protobuf = "3.7"
 http = "1"
+bytes = "1"
 librespot-metadata = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

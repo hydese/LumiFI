@@ -3819,11 +3819,14 @@ name = "lumifi"
 version = "0.8.3-beta"
 dependencies = [
  "anyhow",
+ "bytes",
+ "chrono",
  "dirs 5.0.1",
  "env_logger",
  "gpui",
  "hound",
  "http",
+ "iana-time-zone",
  "image",
  "librespot-audio",
  "librespot-core",

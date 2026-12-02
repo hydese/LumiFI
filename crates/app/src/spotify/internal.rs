@@ -23,7 +23,7 @@ use super::catalog::{self, ArtistPage, SpAlbum, SpArtist, SpPlaylist, SpTrack, U
 use super::{Found, core};
 
 /// Runs a request on the Spotify runtime, giving up after a while.
-fn run<T>(future: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+pub(super) fn run<T>(future: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     core::runtime().block_on(async {
         tokio::time::timeout(Duration::from_secs(60), future)
             .await
@@ -31,7 +31,7 @@ fn run<T>(future: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> 
     })
 }
 
-fn base62(gid: &[u8]) -> Option<String> {
+pub(super) fn base62(gid: &[u8]) -> Option<String> {
     SpotifyId::from_raw(gid).ok()?.to_base62().ok()
 }
 
@@ -44,7 +44,7 @@ fn proto_image_url(file_id: &[u8]) -> Option<String> {
 }
 
 /// From a list of images: the one near 300 px and the biggest.
-fn pick(images: &[proto::Image]) -> (Option<String>, Option<String>) {
+pub(super) fn pick(images: &[proto::Image]) -> (Option<String>, Option<String>) {
     use proto::image::Size;
     let by = |wanted: Size| {
         images
@@ -139,7 +139,7 @@ async fn tracks(session: &Session, ids: &[String]) -> anyhow::Result<Vec<SpTrack
 }
 
 /// Fetches the tracks not known yet and adds them to the catalog.
-async fn learn_tracks(session: &Session, ids: &[String]) -> anyhow::Result<()> {
+pub(super) async fn learn_tracks(session: &Session, ids: &[String]) -> anyhow::Result<()> {
     let missing: Vec<String> = {
         let catalog = catalog::catalog().read().map_err(|_| anyhow!("catalogo"))?;
         ids.iter()
@@ -160,7 +160,7 @@ async fn learn_tracks(session: &Session, ids: &[String]) -> anyhow::Result<()> {
 // collection2v2 isn't among librespot's compiled protocol files: its few messages are written
 // and read here by hand.
 
-mod wire {
+pub(super) mod wire {
     pub fn varint(out: &mut Vec<u8>, mut value: u64) {
         loop {
             let byte = (value & 0x7f) as u8;
@@ -436,13 +436,22 @@ pub fn sync_library() -> anyhow::Result<()> {
         Ok(SelectedListContent::parse_from_bytes(&bytes)?)
     })?;
     let mut playlists = Vec::new();
+    let me = session.username();
+    // Spotify's folders come as markers around their playlists.
+    let mut folders: Vec<String> = Vec::new();
     if let Some(contents) = lists.contents.as_ref() {
         for (i, item) in contents.items.iter().enumerate() {
-            let Some(id) = item
-                .uri
-                .as_deref()
-                .and_then(|u| u.strip_prefix("spotify:playlist:"))
-            else {
+            let uri = item.uri.as_deref().unwrap_or_default();
+            if let Some(rest) = uri.strip_prefix("spotify:start-group:") {
+                let name = rest.split_once(':').map(|(_, n)| n).unwrap_or(rest);
+                folders.push(decode_name(name));
+                continue;
+            }
+            if uri.starts_with("spotify:end-group:") {
+                folders.pop();
+                continue;
+            }
+            let Some(id) = uri.strip_prefix("spotify:playlist:") else {
                 continue;
             };
             let meta = contents.meta_items.get(i);
@@ -464,6 +473,15 @@ pub fn sync_library() -> anyhow::Result<()> {
                     .unwrap_or_default(),
                 tracks: Vec::new(),
                 loaded: false,
+                folder: folders.join(" / "),
+                editable: meta
+                    .and_then(|m| m.owner_username.as_deref())
+                    .is_none_or(|owner| owner == me)
+                    || attributes.and_then(|a| a.collaborative) == Some(true),
+                description: attributes
+                    .and_then(|a| a.description.clone())
+                    .unwrap_or_default(),
+                public: false,
             });
         }
     }
@@ -769,8 +787,35 @@ pub fn set_liked(id: &str, liked: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A folder name as the rootlist writes it ("Studio+e+lavoro", "%C3%A8").
+fn decode_name(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                match u8::from_str_radix(
+                    std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
+                    16,
+                ) {
+                    Ok(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Percent-encoding for addresses and forms.
-pub fn encode(text: &str) -> String {
+pub(super) fn encode(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         match byte {
