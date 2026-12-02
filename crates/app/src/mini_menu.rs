@@ -8,7 +8,6 @@ use gpui::{
     prelude::*, px, size,
 };
 
-use crate::actions::{OpenSettings, Quit, ToggleLibrary};
 use crate::settings::{Dock, MiniStyle, Settings, fit_scale, mini_scales, settings};
 use crate::theme::Theme;
 use crate::widgets::icon;
@@ -195,9 +194,11 @@ impl MiniMenu {
                     v.skin_folder = None;
                 })
             }),
-            Choice::Settings => cx.dispatch_action(&OpenSettings),
-            Choice::Library => cx.dispatch_action(&ToggleLibrary),
-            Choice::Quit => cx.dispatch_action(&Quit),
+            // Called directly: an action sent from here would go to this menu, which is
+            // already closed, and get lost.
+            Choice::Settings => cx.defer(|cx| crate::windows::open_settings(None, cx)),
+            Choice::Library => cx.defer(crate::windows::toggle_library),
+            Choice::Quit => cx.defer(crate::actions::quit),
         }
     }
 }

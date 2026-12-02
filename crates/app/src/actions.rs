@@ -60,11 +60,7 @@ pub fn bind_keys(cx: &mut App) {
 
 /// Playback and settings actions that do not depend on a window.
 pub fn register_global(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| {
-        playback(cx).update(cx, |p, _| p.save_session());
-        crate::updates::before_quit(cx);
-        cx.quit();
-    });
+    cx.on_action(|_: &Quit, cx| quit(cx));
     cx.on_action(|_: &ToggleOnTop, cx| {
         settings(cx).update(cx, |s, cx| {
             s.update(cx, |v| v.always_on_top = !v.always_on_top)
@@ -110,4 +106,11 @@ pub fn save_volume(cx: &mut App) {
             s.update(cx, |v| v.volume = volume);
         }
     });
+}
+
+/// Saves where the music was and closes LumiFi.
+pub fn quit(cx: &mut App) {
+    playback(cx).update(cx, |p, _| p.save_session());
+    crate::updates::before_quit(cx);
+    cx.quit();
 }
