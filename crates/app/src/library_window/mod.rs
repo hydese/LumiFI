@@ -158,6 +158,7 @@ impl LibraryWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body_focus = cx.focus_handle();
         window.focus(&body_focus);
+        crate::taskbar::install(window, cx);
         let playback = playback(cx);
         let library = library(cx);
         let settings = settings(cx);
@@ -167,8 +168,9 @@ impl LibraryWindow {
         let spotify = crate::spotify::spotify(cx);
         // Spotify comes first when it is in use.
         let start_page = Page::Home;
-        let search = cx.new(|cx| TextInput::new("Cerca brani, playlist, artisti", cx));
-        let sp_filter = cx.new(|cx| TextInput::new("Cerca tra le playlist", cx));
+        let search =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Cerca brani, playlist, artisti"), cx));
+        let sp_filter = cx.new(|cx| TextInput::new(crate::i18n::t("Cerca tra le playlist"), cx));
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
         // After an update, once: what changed (not on the very first launch).
@@ -271,7 +273,7 @@ impl LibraryWindow {
                 Some(artist) => format!("{} – {}", now.title, artist),
                 None => now.title.to_string(),
             },
-            None => "LumiFi".to_owned(),
+            None => crate::i18n::t("LumiFi").to_owned(),
         };
         if title != self.window_title {
             window.set_window_title(&title);
@@ -623,9 +625,14 @@ impl LibraryWindow {
         let mut items = Vec::new();
         let p = paths.clone();
         let first_label: SharedString = if paths.len() > 1 {
-            format!("Riproduci dopo · {} brani", paths.len()).into()
+            crate::tr!(
+                "Riproduci dopo · {} brani",
+                "Play next · {} songs",
+                paths.len()
+            )
+            .into()
         } else {
-            "Riproduci dopo".into()
+            crate::i18n::t("Riproduci dopo").into()
         };
         items.push(MenuItem::new(
             first_label,
@@ -637,7 +644,7 @@ impl LibraryWindow {
         ));
         let p = paths.clone();
         items.push(MenuItem::new(
-            "Aggiungi alla coda",
+            crate::i18n::t("Aggiungi alla coda"),
             Some("queue"),
             move |this, _, cx| {
                 let p = p.clone();
@@ -654,9 +661,9 @@ impl LibraryWindow {
             items.push(
                 MenuItem::new(
                     if favorite {
-                        "Togli da Brani che ti piacciono"
+                        crate::i18n::t("Togli da Brani che ti piacciono")
                     } else {
-                        "Aggiungi a Brani che ti piacciono"
+                        crate::i18n::t("Aggiungi a Brani che ti piacciono")
                     },
                     Some("heart"),
                     move |this, _, cx| {
@@ -699,7 +706,10 @@ impl LibraryWindow {
             {
                 let p = paths.clone();
                 let mut item = MenuItem::new(
-                    format!("Aggiungi a «{name}» su Spotify"),
+                    crate::tr!(
+                        "Aggiungi a «{name}» su Spotify",
+                        "Add to “{name}” on Spotify"
+                    ),
                     Some("playlist"),
                     move |this, _, cx| this.add_to_spotify_playlist(&id, p.clone(), cx),
                 );
@@ -714,7 +724,7 @@ impl LibraryWindow {
                 .filter_map(|p| crate::spotify::track_id(p).map(str::to_owned))
                 .collect();
             let mut item = MenuItem::new(
-                "Nuova playlist Spotify con questi brani",
+                crate::i18n::t("Nuova playlist Spotify con questi brani"),
                 Some("plus"),
                 move |this, window, cx| this.open_sp_editor_with(None, tracks.clone(), window, cx),
             );
@@ -727,7 +737,7 @@ impl LibraryWindow {
             let p = paths.clone();
             items.push(
                 MenuItem::new(
-                    "Togli da questa playlist",
+                    crate::i18n::t("Togli da questa playlist"),
                     Some("trash"),
                     move |this, _, cx| {
                         let p = p.clone();
@@ -757,19 +767,22 @@ impl LibraryWindow {
                 if !track.album_id.is_empty() {
                     let album = track.album_id.clone();
                     items.push(
-                        MenuItem::new("Vai all'album", Some("album"), move |this, _, cx| {
-                            this.go(Page::SpAlbum(album.clone()), cx)
-                        })
+                        MenuItem::new(
+                            crate::i18n::t("Vai all'album"),
+                            Some("album"),
+                            move |this, _, cx| this.go(Page::SpAlbum(album.clone()), cx),
+                        )
                         .separated(),
                     );
                     first = false;
                 }
                 if let Some(artist) = track.artist_ids.first().filter(|a| !a.is_empty()) {
                     let artist = artist.clone();
-                    let item =
-                        MenuItem::new("Vai all'artista", Some("artist"), move |this, _, cx| {
-                            this.go(Page::SpArtist(artist.clone()), cx)
-                        });
+                    let item = MenuItem::new(
+                        crate::i18n::t("Vai all'artista"),
+                        Some("artist"),
+                        move |this, _, cx| this.go(Page::SpArtist(artist.clone()), cx),
+                    );
                     items.push(if first { item.separated() } else { item });
                 }
             }
@@ -869,7 +882,13 @@ impl Render for LibraryWindow {
                             s.update(cx, |v| v.library_theme = format!("file:{id}"))
                         }),
                         Err(error) => this.spotify.update(cx, |s, cx| {
-                            s.notify_user(format!("Tema non installato: {error:#}"), cx)
+                            s.notify_user(
+                                crate::tr!(
+                                    "Tema non installato: {error:#}",
+                                    "Theme not installed: {error:#}"
+                                ),
+                                cx,
+                            )
                         }),
                     }
                     return;
@@ -997,7 +1016,7 @@ impl LibraryWindow {
                 .text_size(px(13.))
                 .hover(|d| d.bg(theme.hover))
                 .child(icon("back", 15., theme.text))
-                .child("Libreria")
+                .child(crate::i18n::t("Libreria"))
                 .on_mouse_down(MouseButton::Left, stop)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx)))
                 .into_any_element()
@@ -1018,7 +1037,7 @@ impl LibraryWindow {
                     div()
                         .text_size(px(13.5))
                         .font_weight(FontWeight::BOLD)
-                        .child("LumiFi"),
+                        .child(crate::i18n::t("LumiFi")),
                 )
                 .on_mouse_down(MouseButton::Left, stop)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_settings(None, cx)))
@@ -1068,7 +1087,7 @@ impl LibraryWindow {
                             .justify_center()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(14.))
-                            .child("Impostazioni")
+                            .child(crate::i18n::t("Impostazioni"))
                     })
                     .when(!in_settings, |d| {
                         d.child(
@@ -1125,7 +1144,7 @@ impl LibraryWindow {
                                 .font_weight(FontWeight::BOLD)
                                 .cursor_pointer()
                                 .child(icon("download", 13., theme.on_accent))
-                                .child("Aggiorna")
+                                .child(crate::i18n::t("Aggiorna"))
                                 .child(
                                     div()
                                         .absolute()
@@ -1279,10 +1298,10 @@ impl LibraryWindow {
                 (
                     info.as_ref()
                         .map(|i| i.title.clone())
-                        .unwrap_or_else(|| "Spotify".into()),
+                        .unwrap_or_else(|| crate::i18n::t("Spotify").into()),
                     SharedString::from(match info.as_ref() {
-                        Some(i) => format!("{} · su {device}", i.artist),
-                        None => format!("In riproduzione su {device}"),
+                        Some(i) => crate::tr!("{} · su {device}", "{} · on {device}", i.artist),
+                        None => crate::tr!("In riproduzione su {device}", "Playing on {device}"),
                     }),
                     None,
                     None,
@@ -1290,8 +1309,12 @@ impl LibraryWindow {
                 )
             } else if let Some((device, _)) = remote.as_ref() {
                 (
-                    "Spotify".into(),
-                    SharedString::from(format!("In riproduzione su {}", device.name)),
+                    crate::i18n::t("Spotify").into(),
+                    SharedString::from(crate::tr!(
+                        "In riproduzione su {}",
+                        "Playing on {}",
+                        device.name
+                    )),
                     None,
                     None,
                     None,
@@ -1304,9 +1327,15 @@ impl LibraryWindow {
                             let artist = n.artist.clone().unwrap_or_else(|| n.subtitle.clone());
                             // As in the design: "Artista · da Spotify".
                             if playback.is_loading() {
-                                SharedString::from(format!("{artist} · caricamento…"))
+                                SharedString::from(crate::tr!(
+                                    "{artist} · caricamento…",
+                                    "{artist} · loading…"
+                                ))
                             } else if crate::spotify::is_spotify(&n.path) {
-                                SharedString::from(format!("{artist} · da Spotify"))
+                                SharedString::from(crate::tr!(
+                                    "{artist} · da Spotify",
+                                    "{artist} · from Spotify"
+                                ))
                             } else {
                                 artist
                             }
@@ -1315,7 +1344,13 @@ impl LibraryWindow {
                         Some(n.quality.clone()),
                         Some(n.path.clone()),
                     ),
-                    None => ("Nessun brano".into(), "".into(), None, None, None),
+                    None => (
+                        crate::i18n::t("Nessun brano").into(),
+                        "".into(),
+                        None,
+                        None,
+                        None,
+                    ),
                 }
             };
         let favorite = path

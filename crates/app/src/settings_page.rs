@@ -47,13 +47,13 @@ impl Section {
 
     fn label(self) -> &'static str {
         match self {
-            Section::General => "Generale",
-            Section::Audio => "Audio",
-            Section::Library => "Libreria",
-            Section::Equalizer => "Equalizzatore",
-            Section::Services => "Servizi",
-            Section::Appearance => "Aspetto",
-            Section::About => "Informazioni",
+            Section::General => crate::i18n::t("Generale"),
+            Section::Audio => crate::i18n::t("Audio"),
+            Section::Library => crate::i18n::t("Libreria"),
+            Section::Equalizer => crate::i18n::t("Equalizzatore"),
+            Section::Services => crate::i18n::t("Servizi"),
+            Section::Appearance => crate::i18n::t("Aspetto"),
+            Section::About => crate::i18n::t("Informazioni"),
         }
     }
 }
@@ -141,7 +141,7 @@ impl SettingsPage {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Installa".into()),
+            prompt: Some(crate::i18n::t("Installa").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
@@ -170,7 +170,7 @@ impl SettingsPage {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Usa questa cartella".into()),
+            prompt: Some(crate::i18n::t("Usa questa cartella").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
@@ -196,7 +196,7 @@ impl SettingsPage {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some("Aggiungi".into()),
+            prompt: Some(crate::i18n::t("Aggiungi").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = answer.await {
@@ -474,49 +474,66 @@ impl SettingsPage {
             (u.install.clone(), u.can_install())
         };
         let update_status: SharedString = match &update_state {
-            UpdateState::Idle => "Non ancora controllato".into(),
-            UpdateState::Checking => "Controllo in corso…".into(),
-            UpdateState::UpToDate { checked_at } => {
-                format!("Hai l'ultima versione · controllato {checked_at}").into()
-            }
+            UpdateState::Idle => crate::i18n::t("Non ancora controllato").into(),
+            UpdateState::Checking => crate::i18n::t("Controllo in corso…").into(),
+            UpdateState::UpToDate { checked_at } => crate::tr!(
+                "Hai l'ultima versione · controllato {checked_at}",
+                "You have the latest version · checked {checked_at}"
+            )
+            .into(),
             UpdateState::Available(release) => match &install {
-                Install::Downloading(Some(f)) => {
-                    format!("Download in corso… {}%", (f * 100.0).round() as u32).into()
+                Install::Downloading(Some(f)) => crate::tr!(
+                    "Download in corso… {}%",
+                    "Downloading… {}%",
+                    (f * 100.0).round() as u32
+                )
+                .into(),
+                Install::Downloading(None) => crate::i18n::t("Download in corso…").into(),
+                Install::Ready(_) if auto_update => crate::i18n::t(
+                    "Scaricato. Si installa quando chiudi LumiFi, oppure riavvia ora.",
+                )
+                .into(),
+                Install::Ready(_) => {
+                    crate::i18n::t("Scaricato. Riavvia LumiFi per completare.").into()
                 }
-                Install::Downloading(None) => "Download in corso…".into(),
-                Install::Ready(_) if auto_update => {
-                    "Scaricato. Si installa quando chiudi LumiFi, oppure riavvia ora.".into()
-                }
-                Install::Ready(_) => "Scaricato. Riavvia LumiFi per completare.".into(),
-                Install::Installing => "Installazione in corso…".into(),
-                Install::Failed(reason) => {
-                    format!("L'aggiornamento non è stato installato: {reason}").into()
-                }
-                Install::None => format!(
+                Install::Installing => crate::i18n::t("Installazione in corso…").into(),
+                Install::Failed(reason) => crate::tr!(
+                    "L'aggiornamento non è stato installato: {reason}",
+                    "The update wasn't installed: {reason}"
+                )
+                .into(),
+                Install::None => crate::tr!(
                     "È disponibile LumiFi {}",
+                    "LumiFi {} is available",
                     crate::updates::label(&release.version)
                 )
                 .into(),
             },
-            UpdateState::Failed => "Non riesco a raggiungere GitHub. Riprova più tardi.".into(),
+            UpdateState::Failed => {
+                crate::i18n::t("Non riesco a raggiungere GitHub. Riprova più tardi.").into()
+            }
         };
         let update_button = if matches!(update_state, UpdateState::Available(_))
             && can_install
             && matches!(install, Install::Ready(_))
         {
-            outline_button("update-restart", "Riavvia per aggiornare", theme)
-                .bg(theme.accent)
-                .text_color(theme.on_accent)
-                .font_weight(FontWeight::SEMIBOLD)
-                .on_click(|_, _, cx| cx.defer(crate::updates::restart_now))
+            outline_button(
+                "update-restart",
+                crate::i18n::t("Riavvia per aggiornare"),
+                theme,
+            )
+            .bg(theme.accent)
+            .text_color(theme.on_accent)
+            .font_weight(FontWeight::SEMIBOLD)
+            .on_click(|_, _, cx| cx.defer(crate::updates::restart_now))
         } else if matches!(update_state, UpdateState::Available(_)) {
-            outline_button("update-now", "Aggiorna", theme)
+            outline_button("update-now", crate::i18n::t("Aggiorna"), theme)
                 .bg(theme.accent)
                 .text_color(theme.on_accent)
                 .font_weight(FontWeight::SEMIBOLD)
                 .on_click(|_, _, cx| updates(cx).update(cx, |u, cx| u.set_dialog(true, cx)))
         } else {
-            outline_button("check-now", "Cerca ora", theme).on_click(cx.listener(
+            outline_button("check-now", crate::i18n::t("Cerca ora"), theme).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     let beta = this.settings.read(cx).value.beta;
                     updates(cx).update(cx, |u, cx| u.check(beta, cx));
@@ -552,9 +569,39 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(title("Generale"))
+            .child(title(crate::i18n::t("Generale")))
             .child(group(
-                "Aggiornamenti",
+                "",
+                theme,
+                vec![
+                    row(
+                        crate::i18n::t("Lingua"),
+                        Some(crate::i18n::t("L'interfaccia di LumiFi. Sistema segue la lingua del computer.")),
+                        {
+                            let current = value.language.clone();
+                            let mut choices = segments(theme);
+                            for (id, label, code) in [
+                                ("lang-system", crate::i18n::t("Sistema"), ""),
+                                ("lang-it", "Italiano", "it"),
+                                ("lang-en", "English", "en"),
+                            ] {
+                                choices = choices.child(
+                                    segment(id, label, current == code, theme).on_click(
+                                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                            this.change(cx, |v| v.language = code.to_owned())
+                                        }),
+                                    ),
+                                );
+                            }
+                            choices
+                        },
+                        theme,
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(group(
+                crate::i18n::t("Aggiornamenti"),
                 theme,
                 vec![
                     div()
@@ -581,8 +628,8 @@ impl SettingsPage {
                         .child(update_button)
                         .into_any_element(),
                     row(
-                        "Cerca aggiornamenti all'avvio",
-                        Some("LumiFi controlla su GitHub se c'è una versione nuova, all'avvio e ogni qualche ora."),
+                        crate::i18n::t("Cerca aggiornamenti all'avvio"),
+                        Some(crate::i18n::t("LumiFi controlla su GitHub se c'è una versione nuova, all'avvio e ogni qualche ora.")),
                         switch(check_updates, theme).id("check-updates").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| this.change(cx, |v| v.check_updates = !v.check_updates),
                         )),
@@ -592,16 +639,16 @@ impl SettingsPage {
                     // On a beta build every beta comes anyway, until the 1.0.
                     if crate::updates::is_beta() {
                         row(
-                            "Versioni beta",
-                            Some("Stai usando una beta: ricevi tutte le nuove beta finché non esce la 1.0."),
+                            crate::i18n::t("Versioni beta"),
+                            Some(crate::i18n::t("Stai usando una beta: ricevi tutte le nuove beta finché non esce la 1.0.")),
                             switch(true, theme).opacity(0.5),
                             theme,
                         )
                         .into_any_element()
                     } else {
                     row(
-                        "Versioni beta",
-                        Some("Ricevi le novità prima degli altri. Possono avere qualche difetto; torni alla versione stabile quando vuoi."),
+                        crate::i18n::t("Versioni beta"),
+                        Some(crate::i18n::t("Ricevi le novità prima degli altri. Possono avere qualche difetto; torni alla versione stabile quando vuoi.")),
                         switch(beta, theme).id("beta").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
                                 this.change(cx, |v| v.beta = !v.beta);
@@ -621,12 +668,12 @@ impl SettingsPage {
                         .gap(px(8.))
                         .child(
                             div()
-                                .child("Come installare le nuove versioni")
+                                .child(crate::i18n::t("Come installare le nuove versioni"))
                                 .child(
                                     div()
                                         .text_size(px(12.))
                                         .text_color(theme.muted)
-                                        .child("Quando c'è una versione nuova."),
+                                        .child(crate::i18n::t("Quando c'è una versione nuova.")),
                                 ),
                         )
                         .child(
@@ -635,8 +682,8 @@ impl SettingsPage {
                                 .gap(px(8.))
                                 .child(
                                     install_card(
-                                        "Automaticamente",
-                                        "Scaricati in background e installati quando chiudi LumiFi.",
+                                        crate::i18n::t("Automaticamente"),
+                                        crate::i18n::t("Scaricati in background e installati quando chiudi LumiFi."),
                                         auto_update,
                                     )
                                     .id("update-auto")
@@ -652,8 +699,8 @@ impl SettingsPage {
                                 )
                                 .child(
                                     install_card(
-                                        "Chiedimi prima",
-                                        "LumiFi ti avvisa e scegli tu quando.",
+                                        crate::i18n::t("Chiedimi prima"),
+                                        crate::i18n::t("LumiFi ti avvisa e scegli tu quando."),
                                         !auto_update,
                                     )
                                     .id("update-ask")
@@ -667,17 +714,17 @@ impl SettingsPage {
                 ],
             ))
             .child(group(
-                "Avvio",
+                crate::i18n::t("Avvio"),
                 theme,
                 vec![
                     row(
-                        "All'apertura mostra",
+                        crate::i18n::t("All'apertura mostra"),
                         None,
                         segments(theme)
                             .child(
                                 segment(
                                     "start-library",
-                                    "Libreria",
+                                    crate::i18n::t("Libreria"),
                                     start == StartWith::Library,
                                     theme,
                                 )
@@ -690,7 +737,7 @@ impl SettingsPage {
                             .child(
                                 segment(
                                     "start-mini",
-                                    "Mini player",
+                                    crate::i18n::t("Mini player"),
                                     start == StartWith::Mini,
                                     theme,
                                 )
@@ -704,8 +751,8 @@ impl SettingsPage {
                     )
                     .into_any_element(),
                     row(
-                        "Riprendi da dove eri",
-                        Some("All'avvio ritrovi l'ultimo brano e la coda, in pausa."),
+                        crate::i18n::t("Riprendi da dove eri"),
+                        Some(crate::i18n::t("All'avvio ritrovi l'ultimo brano e la coda, in pausa.")),
                         switch(resume, theme).id("resume").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| this.change(cx, |v| v.resume = !v.resume),
                         )),
@@ -725,7 +772,7 @@ impl SettingsPage {
         let default_name = devices
             .iter()
             .find(|d| d.is_default)
-            .map(|d| format!("ora: {}", d.name))
+            .map(|d| crate::tr!("ora: {}", "now: {}", d.name))
             .unwrap_or_default();
         let device_row = |id: SharedString,
                           name: SharedString,
@@ -758,7 +805,7 @@ impl SettingsPage {
         };
         let mut outputs = vec![device_row(
             "out-system".into(),
-            "Segui il sistema".into(),
+            crate::i18n::t("Segui il sistema").into(),
             default_name,
             chosen.is_none(),
             None,
@@ -776,7 +823,9 @@ impl SettingsPage {
             ));
         }
         if self.devices.is_none() {
-            outputs.push(row("Cerco i dispositivi…", None, div(), theme).into_any_element());
+            outputs.push(
+                row(crate::i18n::t("Cerco i dispositivi…"), None, div(), theme).into_any_element(),
+            );
         }
         let show_quality = value.show_quality;
         let gain = value.replaygain;
@@ -797,7 +846,7 @@ impl SettingsPage {
                     } else {
                         format!("{khz:.1}").replace('.', ",")
                     };
-                    format!("Ora: {device} a {khz} kHz.").into()
+                    crate::tr!("Ora: {device} a {khz} kHz.", "Now: {device} at {khz} kHz.").into()
                 });
 
         div()
@@ -810,14 +859,14 @@ impl SettingsPage {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(title("Audio"))
+                    .child(title(crate::i18n::t("Audio")))
                     .child(
-                        outline_button("refresh-devices", "Aggiorna dispositivi", theme).on_click(
+                        outline_button("refresh-devices", crate::i18n::t("Aggiorna dispositivi"), theme).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_devices(cx)),
                         ),
                     ),
             )
-            .child(group("Uscita", theme, outputs))
+            .child(group(crate::i18n::t("Uscita"), theme, outputs))
             .children(stream_note.map(|note| {
                 div()
                     .mt(px(-10.))
@@ -826,48 +875,48 @@ impl SettingsPage {
                     .child(note)
             }))
             .child(group(
-                "Riproduzione",
+                crate::i18n::t("Riproduzione"),
                 theme,
                 vec![
                     row(
-                        "Adatta la frequenza al brano",
-                        Some("Il dispositivo passa alla frequenza di ogni file, che arriva così com'è. Se non può, LumiFi converte con un ricampionatore di alta qualità."),
-                        badge("Sempre attivo", theme),
+                        crate::i18n::t("Adatta la frequenza al brano"),
+                        Some(crate::i18n::t("Il dispositivo passa alla frequenza di ogni file, che arriva così com'è. Se non può, LumiFi converte con un ricampionatore di alta qualità.")),
+                        badge(crate::i18n::t("Sempre attivo"), theme),
                         theme,
                     )
                     .into_any_element(),
                     row(
-                        "Modalità esclusiva",
-                        Some("Mentre LumiFi suona, le altre app non usano l'uscita. Utile con un DAC. La libreria audio di LumiFi non la permette ancora: arriva appena la aggiunge."),
+                        crate::i18n::t("Modalità esclusiva"),
+                        Some(crate::i18n::t("Mentre LumiFi suona, le altre app non usano l'uscita. Utile con un DAC. La libreria audio di LumiFi non la permette ancora: arriva appena la aggiunge.")),
                         // Off and not yet switchable: cpal has no exclusive mode yet.
                         div()
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(badge("In arrivo", theme))
+                            .child(badge(crate::i18n::t("In arrivo"), theme))
                             .child(div().opacity(0.4).child(switch(false, theme).id("exclusive"))),
                         theme,
                     )
                     .into_any_element(),
                     row(
-                        "Riproduzione senza pause",
-                        Some("Niente silenzio tra i brani di un album dal vivo o di un concept."),
-                        badge("Sempre attivo", theme),
+                        crate::i18n::t("Riproduzione senza pause"),
+                        Some(crate::i18n::t("Niente silenzio tra i brani di un album dal vivo o di un concept.")),
+                        badge(crate::i18n::t("Sempre attivo"), theme),
                         theme,
                     )
                     .into_any_element(),
                     row(
-                        "Dissolvenza tra i brani",
-                        Some("La fine di un brano sfuma nell'inizio del successivo. Vale dal prossimo cambio di brano."),
+                        crate::i18n::t("Dissolvenza tra i brani"),
+                        Some(crate::i18n::t("La fine di un brano sfuma nell'inizio del successivo. Vale dal prossimo cambio di brano.")),
                         {
                             let current = value.crossfade;
                             let mut choices = segments(theme);
                             for (id, label, secs) in [
-                                ("xf-0", "No", 0u8),
-                                ("xf-3", "3 s", 3),
-                                ("xf-6", "6 s", 6),
-                                ("xf-9", "9 s", 9),
-                                ("xf-12", "12 s", 12),
+                                ("xf-0", crate::i18n::t("No"), 0u8),
+                                ("xf-3", crate::i18n::t("3 s"), 3),
+                                ("xf-6", crate::i18n::t("6 s"), 6),
+                                ("xf-9", crate::i18n::t("9 s"), 9),
+                                ("xf-12", crate::i18n::t("12 s"), 12),
                             ] {
                                 choices = choices.child(
                                     segment(id, label, current == secs, theme).on_click(
@@ -883,8 +932,8 @@ impl SettingsPage {
                     )
                     .into_any_element(),
                     row(
-                        "Mostra formato e qualità",
-                        Some("Indica nel player il formato del file, ad esempio FLAC 24/96."),
+                        crate::i18n::t("Mostra formato e qualità"),
+                        Some(crate::i18n::t("Indica nel player il formato del file, ad esempio FLAC 24/96.")),
                         switch(show_quality, theme).id("quality").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
                                 this.change(cx, |v| v.show_quality = !v.show_quality)
@@ -894,12 +943,12 @@ impl SettingsPage {
                     )
                     .into_any_element(),
                     row(
-                        "Normalizzazione del volume (ReplayGain)",
-                        Some("Brani e album suonano allo stesso volume, senza schiacciare la dinamica. Usa i valori scritti nei file; vale dal brano successivo."),
+                        crate::i18n::t("Normalizzazione del volume (ReplayGain)"),
+                        Some(crate::i18n::t("Brani e album suonano allo stesso volume, senza schiacciare la dinamica. Usa i valori scritti nei file; vale dal brano successivo.")),
                         segments(theme)
-                            .child(gain_segment("rg-off", "Spenta", GainMode::Off, cx))
-                            .child(gain_segment("rg-track", "Brano", GainMode::Track, cx))
-                            .child(gain_segment("rg-album", "Album", GainMode::Album, cx)),
+                            .child(gain_segment("rg-off", crate::i18n::t("Spenta"), GainMode::Off, cx))
+                            .child(gain_segment("rg-track", crate::i18n::t("Brano"), GainMode::Track, cx))
+                            .child(gain_segment("rg-album", crate::i18n::t("Album"), GainMode::Album, cx)),
                         theme,
                     )
                     .into_any_element(),
@@ -959,8 +1008,8 @@ impl SettingsPage {
         if rows.is_empty() {
             rows.push(
                 row(
-                    "Nessuna cartella",
-                    Some("Aggiungi la cartella dove tieni la musica."),
+                    crate::i18n::t("Nessuna cartella"),
+                    Some(crate::i18n::t("Aggiungi la cartella dove tieni la musica.")),
                     div(),
                     theme,
                 )
@@ -969,11 +1018,15 @@ impl SettingsPage {
         }
         let status = match scan {
             Some((read, found)) if found > 0 => {
-                format!("Sto leggendo la libreria: {read} di {found}")
+                crate::tr!(
+                    "Sto leggendo la libreria: {read} di {found}",
+                    "Reading the library: {read} of {found}"
+                )
             }
-            Some(_) => "Cerco la musica…".to_owned(),
-            None => format!(
+            Some(_) => crate::i18n::t("Cerco la musica…").to_owned(),
+            None => crate::tr!(
                 "{} brani · {} album · {} artisti",
+                "{} songs · {} albums · {} artists",
                 data.tracks.len(),
                 data.albums.len(),
                 data.artists.len()
@@ -984,20 +1037,20 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(title("Libreria"))
-            .child(group("Cartelle della musica", theme, rows))
+            .child(title(crate::i18n::t("Libreria")))
+            .child(group(crate::i18n::t("Cartelle della musica"), theme, rows))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        outline_button("add-folder", "Aggiungi cartella…", theme)
+                        outline_button("add-folder", crate::i18n::t("Aggiungi cartella…"), theme)
                             .child(icon("plus", 13., theme.text))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_folder(cx))),
                     )
                     .child(
-                        outline_button("rescan", "Aggiorna la libreria", theme)
+                        outline_button("rescan", crate::i18n::t("Aggiorna la libreria"), theme)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan(cx))),
                     )
                     .child(div().flex_1())
@@ -1007,7 +1060,7 @@ impl SettingsPage {
                 div()
                     .text_size(px(12.))
                     .text_color(theme.muted)
-                    .child("Le cartelle possono stare sul disco interno, su un disco esterno o su un NAS. I brani doppi (stesso titolo, artista e durata) compaiono una volta sola."),
+                    .child(crate::i18n::t("Le cartelle possono stare sul disco interno, su un disco esterno o su un NAS. I brani doppi (stesso titolo, artista e durata) compaiono una volta sola.")),
             )
             .into_any_element()
     }
@@ -1079,32 +1132,32 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(title("Aspetto"))
+            .child(title(crate::i18n::t("Aspetto")))
             .child(group(
                 "",
                 theme,
                 vec![
                     row(
-                        "Tema",
+                        crate::i18n::t("Tema"),
                         None,
                         segments(theme)
-                            .child(theme_segment("theme-system", "Sistema", ThemeMode::System, cx))
-                            .child(theme_segment("theme-light", "Chiaro", ThemeMode::Light, cx))
-                            .child(theme_segment("theme-dark", "Scuro", ThemeMode::Dark, cx)),
+                            .child(theme_segment("theme-system", crate::i18n::t("Sistema"), ThemeMode::System, cx))
+                            .child(theme_segment("theme-light", crate::i18n::t("Chiaro"), ThemeMode::Light, cx))
+                            .child(theme_segment("theme-dark", crate::i18n::t("Scuro"), ThemeMode::Dark, cx)),
                         theme,
                     )
                     .into_any_element(),
                     row(
-                        "Colore della copertina dietro la libreria",
-                        Some("Il colore della canzone in ascolto, anche nel mini player. Spento lascia i colori del tema."),
+                        crate::i18n::t("Colore della copertina dietro la libreria"),
+                        Some(crate::i18n::t("Il colore della canzone in ascolto, anche nel mini player. Spento lascia i colori del tema.")),
                         {
                             let level = value.cover_glow;
                             let mut choices = segments(theme);
                             for (id, label, l) in [
-                                ("glow-off", "Spento", 0u8),
-                                ("glow-soft", "Tenue", 1),
-                                ("glow-normal", "Normale", 2),
-                                ("glow-strong", "Forte", 3),
+                                ("glow-off", crate::i18n::t("Spento"), 0u8),
+                                ("glow-soft", crate::i18n::t("Tenue"), 1),
+                                ("glow-normal", crate::i18n::t("Normale"), 2),
+                                ("glow-strong", crate::i18n::t("Forte"), 3),
                             ] {
                                 choices = choices.child(segment(id, label, level == l, theme).on_click(
                                     cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1130,14 +1183,14 @@ impl SettingsPage {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.muted)
-                            .child("Mini player"),
+                            .child(crate::i18n::t("Mini player")),
                     )
                     .child(
                         div()
                             .flex()
                             .gap(px(12.))
-                            .child(mini_card("mini-strip", "Striscia", MiniStyle::Strip, cx))
-                            .child(mini_card("mini-square", "Quadrato", MiniStyle::Square, cx)),
+                            .child(mini_card("mini-strip", crate::i18n::t("Striscia"), MiniStyle::Strip, cx))
+                            .child(mini_card("mini-square", crate::i18n::t("Quadrato"), MiniStyle::Square, cx)),
                     ),
             )
             .child(self.skins_block(value, theme, cx))
@@ -1146,8 +1199,8 @@ impl SettingsPage {
                 theme,
                 vec![
                     row(
-                        "Sempre in primo piano",
-                        Some("Il mini player resta sopra le altre finestre. Anche con la puntina sul player o il tasto T. La dimensione si sceglie col tasto destro sul mini player."),
+                        crate::i18n::t("Sempre in primo piano"),
+                        Some(crate::i18n::t("Il mini player resta sopra le altre finestre. Anche con la puntina sul player o il tasto T. La dimensione si sceglie col tasto destro sul mini player.")),
                         switch(on_top, theme).id("on-top").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
                                 this.change(cx, |v| v.always_on_top = !v.always_on_top)
@@ -1177,8 +1230,10 @@ impl SettingsPage {
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.push(
             row(
-                "Nessuna skin",
-                Some("Il mini player di LumiFi: la striscia o il quadrato scelti qui sopra."),
+                crate::i18n::t("Nessuna skin"),
+                Some(crate::i18n::t(
+                    "Il mini player di LumiFi: la striscia o il quadrato scelti qui sopra.",
+                )),
                 div()
                     .id("skin-none")
                     .cursor_pointer()
@@ -1205,7 +1260,8 @@ impl SettingsPage {
                     skin.name.clone().into(),
                     [
                         (!skin.author.is_empty()).then(|| format!("di {}", skin.author)),
-                        (!skin.version.is_empty()).then(|| format!("versione {}", skin.version)),
+                        (!skin.version.is_empty())
+                            .then(|| crate::tr!("versione {}", "version {}", skin.version)),
                         Some(format!("{}×{}", skin.width, skin.height)),
                     ]
                     .into_iter()
@@ -1216,7 +1272,7 @@ impl SettingsPage {
                 ),
                 Err(e) => (
                     folder.clone().into(),
-                    format!("Non si può usare: {e}").into(),
+                    crate::tr!("Non si può usare: {e}", "Can't be used: {e}").into(),
                 ),
             };
             let usable = read.is_ok();
@@ -1275,7 +1331,7 @@ impl SettingsPage {
                                 .text_color(theme.muted)
                                 .cursor_pointer()
                                 .hover(|d| d.text_color(theme.accent_text))
-                                .child("Modifica")
+                                .child(crate::i18n::t("Modifica"))
                                 .on_click(move |_, _, cx| {
                                     let edit = edit.clone();
                                     cx.defer(move |cx| crate::windows::open_skin_editor(edit, cx))
@@ -1289,7 +1345,7 @@ impl SettingsPage {
                             .text_color(theme.muted)
                             .cursor_pointer()
                             .hover(|d| d.text_color(theme.accent_text))
-                            .child("Rimuovi")
+                            .child(crate::i18n::t("Rimuovi"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 crate::skin::remove(&drop);
                                 this.skins = crate::skin::installed();
@@ -1322,13 +1378,13 @@ impl SettingsPage {
                 .flex_wrap()
                 .gap(px(8.))
                 .child(
-                    outline_button("skin-new", "Crea nuova skin", theme)
+                    outline_button("skin-new", crate::i18n::t("Crea nuova skin"), theme)
                         .bg(theme.accent)
                         .border_color(theme.accent)
                         .text_color(theme.on_accent)
                         .font_weight(FontWeight::SEMIBOLD)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            match crate::skin_doc::create_skin("Nuova skin") {
+                            match crate::skin_doc::create_skin(crate::i18n::t("Nuova skin")) {
                                 Ok(folder) => {
                                     this.skin_problem = None;
                                     cx.defer(move |cx| {
@@ -1336,74 +1392,92 @@ impl SettingsPage {
                                     });
                                 }
                                 Err(e) => {
-                                    this.skin_problem =
-                                        Some(format!("Non riesco a creare la skin: {e}").into());
+                                    this.skin_problem = Some(
+                                        crate::tr!(
+                                            "Non riesco a creare la skin: {e}",
+                                            "Can't create the skin: {e}"
+                                        )
+                                        .into(),
+                                    );
                                 }
                             }
                             cx.notify();
                         })),
                 )
                 .child(
-                    outline_button("skin-install", "Installa skin…", theme)
+                    outline_button("skin-install", crate::i18n::t("Installa skin…"), theme)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_skin(cx))),
                 )
                 .child(
-                    outline_button("skin-example", "Aggiungi la skin d'esempio", theme).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            match crate::skin::install_example() {
-                                Ok(_) => this.skin_problem = None,
-                                Err(e) => this.skin_problem = Some(e.0.into()),
-                            }
-                            this.skins = crate::skin::installed();
-                            cx.notify();
-                        }),
-                    ),
+                    outline_button(
+                        "skin-example",
+                        crate::i18n::t("Aggiungi la skin d'esempio"),
+                        theme,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        match crate::skin::install_example() {
+                            Ok(_) => this.skin_problem = None,
+                            Err(e) => this.skin_problem = Some(e.0.into()),
+                        }
+                        this.skins = crate::skin::installed();
+                        cx.notify();
+                    })),
                 )
                 .child(
-                    outline_button("skin-folder", "Apri la cartella delle skin", theme).on_click(
-                        |_, _, cx| {
-                            let dir = crate::skin::skins_dir();
-                            let _ = std::fs::create_dir_all(&dir);
-                            cx.open_with_system(&dir);
-                        },
-                    ),
+                    outline_button(
+                        "skin-folder",
+                        crate::i18n::t("Apri la cartella delle skin"),
+                        theme,
+                    )
+                    .on_click(|_, _, cx| {
+                        let dir = crate::skin::skins_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        cx.open_with_system(&dir);
+                    }),
                 )
                 .into_any_element(),
         );
         let creator_row = match &creator {
             None => row(
-                "Modalità creatore",
-                Some(
+                crate::i18n::t("Modalità creatore"),
+                Some(crate::i18n::t(
                     "Per chi scrive la skin a mano: LumiFi la legge da una cartella e la ricarica a ogni salvataggio. Per farla col mouse c'è \"Crea nuova skin\" (l'editor).",
-                ),
-                outline_button("skin-creator", "Scegli cartella…", theme)
+                )),
+                outline_button("skin-creator", crate::i18n::t("Scegli cartella…"), theme)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.creator_folder(cx))),
                 theme,
             ),
             Some(folder) => {
                 let edit = folder.clone();
                 row(
-                    SharedString::from(format!("Modalità creatore: {}", folder.display())),
-                    Some("La skin si ricarica da sola quando salvi."),
+                    SharedString::from(crate::tr!(
+                        "Modalità creatore: {}",
+                        "Creator mode: {}",
+                        folder.display()
+                    )),
+                    Some(crate::i18n::t("La skin si ricarica da sola quando salvi.")),
                     div()
                         .flex()
                         .gap(px(8.))
                         .when(folder.join("skin.json").is_file(), |d| {
                             d.child(
-                                outline_button("skin-creator-edit", "Apri nell'editor", theme)
-                                    .on_click(move |_, _, cx| {
-                                        let edit = edit.clone();
-                                        cx.defer(move |cx| {
-                                            crate::windows::open_skin_editor(edit, cx)
-                                        })
-                                    }),
+                                outline_button(
+                                    "skin-creator-edit",
+                                    crate::i18n::t("Apri nell'editor"),
+                                    theme,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let edit = edit.clone();
+                                    cx.defer(move |cx| crate::windows::open_skin_editor(edit, cx))
+                                }),
                             )
                         })
-                        .child(outline_button("skin-creator-off", "Esci", theme).on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.change(cx, |v| v.skin_folder = None)
-                            }),
-                        )),
+                        .child(
+                            outline_button("skin-creator-off", crate::i18n::t("Esci"), theme)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.change(cx, |v| v.skin_folder = None)
+                                })),
+                        ),
                     theme,
                 )
             }
@@ -1417,7 +1491,7 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(group("Skin del mini player", theme, rows))
+            .child(group(crate::i18n::t("Skin del mini player"), theme, rows))
             .children(problem.map(|p| {
                 div()
                     .px(px(14.))
@@ -1433,7 +1507,7 @@ impl SettingsPage {
                     .px(px(4.))
                     .text_size(px(12.))
                     .text_color(theme.faint)
-                    .child("Una skin si installa anche trascinando il file .lumiskin su LumiFi. Se una skin non si carica, torna il mini player di LumiFi."),
+                    .child(crate::i18n::t("Una skin si installa anche trascinando il file .lumiskin su LumiFi. Se una skin non si carica, torna il mini player di LumiFi.")),
             )
             .into_any_element()
     }
@@ -1544,61 +1618,72 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
         .map(|c| (c.liked.len(), c.playlists.len()))
         .unwrap_or((0, 0));
     let line: SharedString = match &status {
-        Status::SignedOut => {
-            "Le tue playlist e i brani che ti piacciono, suonati da LumiFi. Serve Spotify Premium."
-                .into()
-        }
+        Status::SignedOut => crate::i18n::t(
+            "Le tue playlist e i brani che ti piacciono, suonati da LumiFi. Serve Spotify Premium.",
+        )
+        .into(),
         Status::SigningIn => crate::spotify::core::phase().into(),
-        Status::Connecting => "Collegamento a Spotify…".into(),
-        Status::SignedIn => format!(
+        Status::Connecting => crate::i18n::t("Collegamento a Spotify…").into(),
+        Status::SignedIn => crate::tr!(
             "Collegato come {} · {} brani che ti piacciono · {} playlist{}",
+            "Signed in as {} · {} liked songs · {} playlists{}",
             user.unwrap_or_else(|| "te".into()),
             crate::library_window::parts::thousands(counts.0),
             counts.1,
-            if syncing { " · aggiornamento…" } else { "" }
+            if syncing {
+                crate::i18n::t(" · aggiornamento…")
+            } else {
+                ""
+            }
         )
         .into(),
-        Status::Failed(error) => format!("Non collegato: {error}").into(),
+        Status::Failed(error) => {
+            crate::tr!("Non collegato: {error}", "Not connected: {error}").into()
+        }
     };
     let buttons = div().flex().gap(px(8.)).flex_none();
     let buttons = match status {
         Status::SignedIn => buttons
-            .child(outline_button("sp-sync", "Aggiorna", theme).on_click(
-                cx.listener(|_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.sync(cx))),
-            ))
             .child(
-                outline_button("sp-out", "Esci", theme).on_click(cx.listener(
+                outline_button("sp-sync", crate::i18n::t("Aggiorna"), theme).on_click(cx.listener(
+                    |_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.sync(cx)),
+                )),
+            )
+            .child(
+                outline_button("sp-out", crate::i18n::t("Esci"), theme).on_click(cx.listener(
                     |_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.sign_out(cx)),
                 )),
             ),
         Status::SigningIn => buttons
             .child(
-                outline_button("sp-log2", "Registro", theme)
+                outline_button("sp-log2", crate::i18n::t("Registro"), theme)
                     .on_click(|_, _, cx: &mut App| cx.open_with_system(&crate::logfile::path())),
             )
             .child(
-                outline_button("sp-cancel", "Annulla", theme).on_click(cx.listener(
-                    |_, _: &ClickEvent, _, cx| spotify(cx).update(cx, |s, cx| s.cancel_sign_in(cx)),
-                )),
+                outline_button("sp-cancel", crate::i18n::t("Annulla"), theme).on_click(
+                    cx.listener(|_, _: &ClickEvent, _, cx| {
+                        spotify(cx).update(cx, |s, cx| s.cancel_sign_in(cx))
+                    }),
+                ),
             ),
         Status::Connecting => buttons,
-        Status::SignedOut | Status::Failed(_) => {
-            buttons
-                .map(|d| {
-                    d.child(outline_button("sp-log", "Registro", theme).on_click(
+        Status::SignedOut | Status::Failed(_) => buttons
+            .map(|d| {
+                d.child(
+                    outline_button("sp-log", crate::i18n::t("Registro"), theme).on_click(
                         |_, _, cx: &mut App| cx.open_with_system(&crate::logfile::path()),
-                    ))
-                })
-                .child(
-                    outline_button("sp-in", "Accedi con Spotify", theme)
-                        .bg(theme.accent)
-                        .text_color(theme.on_accent)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                            spotify(cx).update(cx, |s, cx| s.sign_in(cx))
-                        })),
+                    ),
                 )
-        }
+            })
+            .child(
+                outline_button("sp-in", crate::i18n::t("Accedi con Spotify"), theme)
+                    .bg(theme.accent)
+                    .text_color(theme.on_accent)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        spotify(cx).update(cx, |s, cx| s.sign_in(cx))
+                    })),
+            ),
     };
     div()
         .px(px(18.))
@@ -1624,7 +1709,11 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Spotify"))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(crate::i18n::t("Spotify")),
+                )
                 .child(
                     div()
                         .text_size(px(12.))
@@ -1641,14 +1730,17 @@ fn services(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
     let spotify = spotify_card(theme, cx);
     let list = [
         (
-            "Apple Music",
-            "Comanda Music.app: playlist, play, pausa e salto. Solo su Mac.",
+            crate::i18n::t("Apple Music"),
+            crate::i18n::t("Comanda Music.app: playlist, play, pausa e salto. Solo su Mac."),
         ),
         (
-            "Last.fm",
-            "Registra ogni brano che ascolti sul tuo profilo.",
+            crate::i18n::t("Last.fm"),
+            crate::i18n::t("Registra ogni brano che ascolti sul tuo profilo."),
         ),
-        ("YouTube Music", "Allo studio."),
+        (
+            crate::i18n::t("YouTube Music"),
+            crate::i18n::t("Allo studio."),
+        ),
     ];
     div()
         .w_full()
@@ -1660,9 +1752,9 @@ fn services(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(title("Servizi"))
+                .child(title(crate::i18n::t("Servizi")))
                 .child(div().text_color(theme.muted).child(
-                "Spotify è la parte principale di LumiFi; gli altri servizi arrivano più avanti.",
+                crate::i18n::t("Spotify è la parte principale di LumiFi; gli altri servizi arrivano più avanti."),
             )),
         )
         .child(group("", theme, vec![spotify]))
@@ -1702,7 +1794,7 @@ fn services(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                                         .child(*hint),
                                 ),
                         )
-                        .child(badge("In arrivo", theme))
+                        .child(badge(crate::i18n::t("In arrivo"), theme))
                         .into_any_element()
                 })
                 .collect(),
@@ -1727,7 +1819,7 @@ fn about(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(18.))
-        .child(title("Informazioni"))
+        .child(title(crate::i18n::t("Informazioni")))
         .child(
             div()
                 .rounded(px(12.))
@@ -1759,7 +1851,7 @@ fn about(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                         .gap(px(4.))
                         .text_size(px(12.5))
                         .text_color(theme.muted)
-                        .child("Fatto da")
+                        .child(crate::i18n::t("Fatto da"))
                         .child(link("author", "hydese", AUTHOR))
                         .child("·")
                         .child(link("handle", "@hydesee", "https://x.com/hydesee")),
@@ -1770,10 +1862,10 @@ fn about(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                         .text_color(theme.muted)
                         .text_center()
                         .line_height(px(20.))
-                        .child("Un music player piccolo e leggero, con audio lossless in alta qualità."),
+                        .child(crate::i18n::t("Un music player piccolo e leggero, con audio lossless in alta qualità.")),
                 )
                 .child(
-                    outline_button("whats-new", "Mostra le novità di questa versione", theme)
+                    outline_button("whats-new", crate::i18n::t("Mostra le novità di questa versione"), theme)
                         .mt(px(6.))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(crate::whatsnew::ShowWhatsNew), cx)
@@ -1789,10 +1881,10 @@ fn about(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                 .text_color(theme.muted)
                 .child(version)
                 .child("·")
-                .child(link("github", "GitHub", REPOSITORY))
+                .child(link("github", crate::i18n::t("GitHub"), REPOSITORY))
                 .child("·")
-                .child(link("notes", "Note di rilascio", RELEASES))
-                .child("· GNU GPL v3 o successiva"),
+                .child(link("notes", crate::i18n::t("Note di rilascio"), RELEASES))
+                .child(crate::i18n::t("· GNU GPL v3 o successiva")),
         )
         .into_any_element()
 }

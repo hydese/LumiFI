@@ -338,7 +338,7 @@ impl EqPanel {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Importa".into()),
+            prompt: Some(crate::i18n::t("Importa").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
@@ -360,8 +360,12 @@ impl EqPanel {
                 .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 if filters.is_empty() {
-                    this.import_error =
-                        Some("Questo file non sembra un profilo AutoEq (ParametricEQ.txt).".into());
+                    this.import_error = Some(
+                        crate::i18n::t(
+                            "Questo file non sembra un profilo AutoEq (ParametricEQ.txt).",
+                        )
+                        .into(),
+                    );
                     cx.notify();
                     return;
                 }
@@ -382,8 +386,11 @@ impl EqPanel {
         self.menu_open = false;
         let count = self.settings.read(cx).value.eq_presets.len();
         let input = cx.new(|cx| {
-            let mut input = TextInput::new("Nome del preset", cx);
-            input.set_text(format!("Il mio preset {}", count + 1), cx);
+            let mut input = TextInput::new(crate::i18n::t("Nome del preset"), cx);
+            input.set_text(
+                crate::tr!("Il mio preset {}", "My preset {}", count + 1),
+                cx,
+            );
             input.select_all_text(cx);
             input
         });
@@ -428,7 +435,7 @@ impl EqPanel {
         let device: SharedString = value
             .output_device
             .clone()
-            .unwrap_or_else(|| "uscita di sistema".into())
+            .unwrap_or_else(|| crate::i18n::t("uscita di sistema").into())
             .into();
         let curve_settings = EqSettings {
             enabled: true,
@@ -448,7 +455,7 @@ impl EqPanel {
                     .find(|p| same(&p.gains))
                     .map(|p| p.name.clone().into())
             })
-            .unwrap_or_else(|| "Personalizzato".into());
+            .unwrap_or_else(|| crate::i18n::t("Personalizzato").into());
         let line = if enabled { theme.accent } else { theme.muted };
         let grid = theme.hairline;
         let zero = theme.hairline_strong;
@@ -770,7 +777,11 @@ impl EqPanel {
                         .child(div().text_size(px(12.)).text_color(theme.muted).child(hint)),
                 )
         };
-        let bass_card = extra_card("Bass boost", "Bassi più pieni sotto i 100 Hz.").child(
+        let bass_card = extra_card(
+            crate::i18n::t("Bass boost"),
+            crate::i18n::t("Bassi più pieni sotto i 100 Hz."),
+        )
+        .child(
             div()
                 .flex()
                 .items_center()
@@ -813,35 +824,38 @@ impl EqPanel {
                         .child(format_db(profile.bass_boost)),
                 ),
         );
-        let gain_card = extra_card("Gain", "Alza o abbassa tutto, dopo il preamp automatico.")
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(div().flex_1().min_w_0().child(hslider(
-                        "gain",
-                        gain_fraction,
-                        Drag::Gain,
-                        enabled,
-                    )))
-                    .child(
-                        div()
-                            .w(px(56.))
-                            .flex()
-                            .justify_end()
-                            .text_size(px(12.))
-                            .child(format_db(profile.gain_db)),
-                    ),
-            )
-            .when(may_clip, |d| {
-                d.child(
+        let gain_card = extra_card(
+            crate::i18n::t("Gain"),
+            crate::i18n::t("Alza o abbassa tutto, dopo il preamp automatico."),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(div().flex_1().min_w_0().child(hslider(
+                    "gain",
+                    gain_fraction,
+                    Drag::Gain,
+                    enabled,
+                )))
+                .child(
                     div()
-                        .text_size(px(11.5))
-                        .text_color(theme.accent_text)
-                        .child("Sopra 0 dB può distorcere."),
-                )
-            });
+                        .w(px(56.))
+                        .flex()
+                        .justify_end()
+                        .text_size(px(12.))
+                        .child(format_db(profile.gain_db)),
+                ),
+        )
+        .when(may_clip, |d| {
+            d.child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(theme.accent_text)
+                    .child(crate::i18n::t("Sopra 0 dB può distorcere.")),
+            )
+        });
 
         // The preset selector and its list.
         let mut menu_items: Vec<AnyElement> = Vec::new();
@@ -873,7 +887,7 @@ impl EqPanel {
                     .text_color(theme.faint)
                     .child(text)
             };
-            menu_items.push(heading("Pronti").into_any_element());
+            menu_items.push(heading(crate::i18n::t("Pronti")).into_any_element());
             for (name, curve) in EQ_PRESETS {
                 menu_items.push(
                     item(
@@ -893,7 +907,7 @@ impl EqPanel {
                 );
             }
             if !value.eq_presets.is_empty() {
-                menu_items.push(heading("I tuoi").into_any_element());
+                menu_items.push(heading(crate::i18n::t("I tuoi")).into_any_element());
                 for (index, preset) in value.eq_presets.iter().enumerate() {
                     let gains = preset.gains;
                     let checked = preset_name.as_ref() == preset.name.as_str();
@@ -942,13 +956,15 @@ impl EqPanel {
                     .into_any_element(),
             );
             menu_items.push(
-                item("eq-save".into(), "Salva come preset…".into(), false)
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.start_naming(window, cx)
-                        }),
-                    )
-                    .into_any_element(),
+                item(
+                    "eq-save".into(),
+                    crate::i18n::t("Salva come preset…").into(),
+                    false,
+                )
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.start_naming(window, cx)),
+                )
+                .into_any_element(),
             );
         }
         let selector = div()
@@ -968,7 +984,11 @@ impl EqPanel {
                     .text_size(px(12.5))
                     .cursor_pointer()
                     .hover(|d| d.bg(theme.hover))
-                    .child(div().text_color(theme.muted).child("Preset"))
+                    .child(
+                        div()
+                            .text_color(theme.muted)
+                            .child(crate::i18n::t("Preset")),
+                    )
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1035,18 +1055,18 @@ impl EqPanel {
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
-                        .child("Salva")
+                        .child(crate::i18n::t("Salva"))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.save_preset(&input, cx)
                         })),
                 )
                 .child(
-                    outline_button("eq-save-cancel", "Annulla", &theme).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
+                    outline_button("eq-save-cancel", crate::i18n::t("Annulla"), &theme).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.naming = None;
                             cx.notify();
-                        },
-                    )),
+                        }),
+                    ),
                 )
         });
 
@@ -1071,7 +1091,7 @@ impl EqPanel {
                                     .font_family(crate::theme::display_font(cx))
                                     .text_size(px(22.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Equalizzatore"),
+                                    .child(crate::i18n::t("Equalizzatore")),
                             )
                             .child(switch(enabled, &theme).id("eq-on").on_click(cx.listener(
                                 |this, _: &ClickEvent, _, cx| {
@@ -1090,44 +1110,60 @@ impl EqPanel {
                             .child(
                                 segments(&theme)
                                     .child(
-                                        segment("eq-simple", "Semplice", !advanced, &theme)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _, cx| {
-                                                    this.change(cx, false, |v| {
-                                                        v.eq_profile_mut().advanced = false
-                                                    })
-                                                },
-                                            )),
+                                        segment(
+                                            "eq-simple",
+                                            crate::i18n::t("Semplice"),
+                                            !advanced,
+                                            &theme,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.change(cx, false, |v| {
+                                                    v.eq_profile_mut().advanced = false
+                                                })
+                                            }),
+                                        ),
                                     )
                                     .child(
-                                        segment("eq-advanced", "Avanzata", advanced, &theme)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _, cx| {
-                                                    this.change(cx, false, |v| {
-                                                        v.eq_profile_mut().advanced = true
-                                                    })
-                                                },
-                                            )),
+                                        segment(
+                                            "eq-advanced",
+                                            crate::i18n::t("Avanzata"),
+                                            advanced,
+                                            &theme,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.change(cx, false, |v| {
+                                                    v.eq_profile_mut().advanced = true
+                                                })
+                                            }),
+                                        ),
                                     ),
                             )
                             .when(!self.in_window, |d| {
                                 d.child(
-                                    outline_button("eq-window", "Apri in una finestra", &theme)
-                                        .on_click(|_, _, cx| {
-                                            cx.defer(crate::windows::open_equalizer)
-                                        }),
+                                    outline_button(
+                                        "eq-window",
+                                        crate::i18n::t("Apri in una finestra"),
+                                        &theme,
+                                    )
+                                    .on_click(|_, _, cx| cx.defer(crate::windows::open_equalizer)),
                                 )
                             })
                             .child(
-                                outline_button("eq-ab", "Ascolta senza (A/B)", &theme)
-                                    .when(bypass, |d| {
-                                        d.bg(theme.accent_soft)
-                                            .border_color(theme.accent)
-                                            .text_color(theme.accent_text)
-                                    })
-                                    .on_click(|_, _, cx| {
-                                        playback(cx).update(cx, |p, cx| p.toggle_eq_bypass(cx))
-                                    }),
+                                outline_button(
+                                    "eq-ab",
+                                    crate::i18n::t("Ascolta senza (A/B)"),
+                                    &theme,
+                                )
+                                .when(bypass, |d| {
+                                    d.bg(theme.accent_soft)
+                                        .border_color(theme.accent)
+                                        .text_color(theme.accent_text)
+                                })
+                                .on_click(|_, _, cx| {
+                                    playback(cx).update(cx, |p, cx| p.toggle_eq_bypass(cx))
+                                }),
                             ),
                     ),
             )
@@ -1150,10 +1186,14 @@ impl EqPanel {
                                 .border_color(theme.hairline)
                                 .bg(theme.field)
                                 .text_size(px(12.5))
-                                .child(div().text_color(theme.muted).child("Profilo"))
+                                .child(
+                                    div()
+                                        .text_color(theme.muted)
+                                        .child(crate::i18n::t("Profilo")),
+                                )
                                 .child(div().font_weight(FontWeight::SEMIBOLD).child(
                                     if profile.filters_name.is_empty() {
-                                        SharedString::from("Personalizzato")
+                                        SharedString::from(crate::i18n::t("Personalizzato"))
                                     } else {
                                         SharedString::from(format!(
                                             "{} · AutoEq",
@@ -1175,7 +1215,7 @@ impl EqPanel {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
-                                .child("Importa profilo AutoEq")
+                                .child(crate::i18n::t("Importa profilo AutoEq"))
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.import_autoeq(cx)
                                 })),
@@ -1187,7 +1227,10 @@ impl EqPanel {
                             .flex_none()
                             .text_size(px(12.))
                             .text_color(theme.muted)
-                            .child(SharedString::from(format!("Salvato per: {device}"))),
+                            .child(SharedString::from(crate::tr!(
+                                "Salvato per: {device}",
+                                "Saved for: {device}"
+                            ))),
                     ),
             )
             .children(naming_row)
@@ -1298,14 +1341,14 @@ impl EqPanel {
                             .gap(px(4.))
                             .text_size(px(12.))
                             .text_color(theme.muted)
-                            .child("Preamp automatico")
+                            .child(crate::i18n::t("Preamp automatico"))
                             .child(
                                 div()
                                     .text_color(theme.text)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(format_db(preamp)),
                             )
-                            .child("· niente clipping"),
+                            .child(crate::i18n::t("· niente clipping")),
                     )
                     .child(
                         div()
@@ -1316,41 +1359,47 @@ impl EqPanel {
                                 advanced && profile.filters.len() < lumifi_engine::dsp::MAX_FILTERS,
                                 |d| {
                                     d.child(
-                                        outline_button("eq-add", "Aggiungi filtro", &theme)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _, cx| {
-                                                    this.change(cx, false, |v| {
-                                                        let p = v.eq_profile_mut();
-                                                        p.filters
-                                                            .push(crate::settings::FilterSetting {
+                                        outline_button(
+                                            "eq-add",
+                                            crate::i18n::t("Aggiungi filtro"),
+                                            &theme,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.change(cx, false, |v| {
+                                                    let p = v.eq_profile_mut();
+                                                    p.filters.push(
+                                                        crate::settings::FilterSetting {
                                                             kind: crate::settings::FilterType::Peak,
                                                             frequency: 1_000.0,
                                                             gain: 0.0,
                                                             q: 1.0,
-                                                        });
-                                                        p.filters_name.clear();
-                                                        p.enabled = true;
-                                                    })
-                                                },
-                                            )),
+                                                        },
+                                                    );
+                                                    p.filters_name.clear();
+                                                    p.enabled = true;
+                                                })
+                                            }),
+                                        ),
                                     )
                                 },
                             )
-                            .child(outline_button("eq-reset", "Azzera", &theme).on_click(
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.change(cx, false, move |v| {
-                                        let p = v.eq_profile_mut();
-                                        if advanced {
-                                            p.filters.clear();
-                                            p.filters_name.clear();
-                                        } else {
-                                            p.gains = [0.0; 10];
-                                        }
-                                        p.bass_boost = 0.0;
-                                        p.gain_db = 0.0;
-                                    })
-                                }),
-                            )),
+                            .child(
+                                outline_button("eq-reset", crate::i18n::t("Azzera"), &theme)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.change(cx, false, move |v| {
+                                            let p = v.eq_profile_mut();
+                                            if advanced {
+                                                p.filters.clear();
+                                                p.filters_name.clear();
+                                            } else {
+                                                p.gains = [0.0; 10];
+                                            }
+                                            p.bass_boost = 0.0;
+                                            p.gain_db = 0.0;
+                                        })
+                                    })),
+                            ),
                     ),
             )
             .into_any_element()
@@ -1378,9 +1427,9 @@ impl EqPanel {
                 .border_1()
                 .border_color(theme.hairline)
                 .text_color(theme.muted)
-                .child(
+                .child(crate::i18n::t(
                     "Nessun filtro. Aggiungine uno, o importa il profilo AutoEq delle tue cuffie.",
-                )
+                ))
                 .into_any_element();
         }
         let fmt_f = |f: f32| {
@@ -1520,7 +1569,7 @@ impl EqPanel {
                     .w_full()
                     .text_size(px(11.5))
                     .text_color(theme.faint)
-                    .child("Trascina i punti per cambiare frequenza e guadagno. Rotella sul punto: più stretto o più largo. Doppio clic: aggiungi o togli un filtro."),
+                    .child(crate::i18n::t("Trascina i punti per cambiare frequenza e guadagno. Rotella sul punto: più stretto o più largo. Doppio clic: aggiungi o togli un filtro.")),
             )
             .into_any_element()
     }
@@ -1630,7 +1679,7 @@ impl Render for EqWindow {
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.muted)
-                    .child("Equalizzatore"),
+                    .child(crate::i18n::t("Equalizzatore")),
             )
             .child(div().flex_1())
             .when(!cfg!(target_os = "macos"), |d| {

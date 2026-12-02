@@ -22,9 +22,9 @@ fn greeting() -> &'static str {
     use chrono::Timelike;
     let hour = chrono::Local::now().hour();
     match hour {
-        5..=12 => "Buongiorno",
-        13..=17 => "Buon pomeriggio",
-        _ => "Buonasera",
+        5..=12 => crate::i18n::t("Buongiorno"),
+        13..=17 => crate::i18n::t("Buon pomeriggio"),
+        _ => crate::i18n::t("Buonasera"),
     }
 }
 
@@ -65,7 +65,7 @@ impl LibraryWindow {
                         .text_color(theme.muted)
                         .cursor_pointer()
                         .hover(|d| d.text_color(theme.text))
-                        .child("Mostra tutti")
+                        .child(crate::i18n::t("Mostra tutti"))
                         .on_click(cx.listener(move |this, _, _, cx| this.go(page.clone(), cx))),
                 )
             })
@@ -196,7 +196,7 @@ impl LibraryWindow {
             let c = catalog().read().ok()?;
             let liked = (
                 "spotify:collection".to_owned(),
-                "Brani che ti piacciono".to_owned(),
+                crate::i18n::t("Brani che ti piacciono").to_owned(),
                 None,
             );
             let mut tiles: Vec<_> = items
@@ -370,7 +370,7 @@ impl LibraryWindow {
                         .and_then(|n| n.split_whitespace().next().map(str::to_owned))
                         .filter(|n| !n.is_empty() && n.chars().count() <= 20);
                     match name {
-                        Some(name) => format!("{}, {name}", greeting()),
+                        Some(name) => crate::tr!("{}, {name}", "{}, {name}", greeting()),
                         None => greeting().to_owned(),
                     }
                 })
@@ -417,7 +417,7 @@ impl LibraryWindow {
                     .px(px(CONTENT_PAD))
                     .pb(px(26.))
                     .text_color(theme.muted)
-                    .child("Carico la tua Home di Spotify…")
+                    .child(crate::i18n::t("Carico la tua Home di Spotify…"))
                     .into_any_element(),
             );
         }
@@ -447,7 +447,7 @@ impl LibraryWindow {
         };
         own(
             "pl",
-            "Le tue playlist",
+            crate::i18n::t("Le tue playlist"),
             &playlists,
             Page::SpPlaylists,
             "playlist",
@@ -457,7 +457,7 @@ impl LibraryWindow {
         );
         own(
             "al",
-            "I tuoi album",
+            crate::i18n::t("I tuoi album"),
             &albums,
             Page::SpAlbums,
             "album",
@@ -467,7 +467,7 @@ impl LibraryWindow {
         );
         own(
             "ar",
-            "Artisti che segui",
+            crate::i18n::t("Artisti che segui"),
             &artists,
             Page::SpArtists,
             "artist",
@@ -480,22 +480,28 @@ impl LibraryWindow {
         if !data.tracks.is_empty() {
             let folders: Vec<std::path::PathBuf> = self.settings.read(cx).value.folders.to_vec();
             let mut tiles: Vec<(SharedString, SharedString, &'static str, Page)> = vec![(
-                "Tutti i brani".into(),
-                format!("{} brani", super::thousands(data.tracks.len())).into(),
+                crate::i18n::t("Tutti i brani").into(),
+                crate::tr!("{} brani", "{} songs", super::thousands(data.tracks.len())).into(),
                 "note",
                 Page::Tracks,
             )];
             for folder in folders {
                 tiles.push((
                     super::pages::folder_name(&folder).into(),
-                    "Cartella".into(),
+                    crate::i18n::t("Cartella").into(),
                     "folder",
                     Page::Folder(folder),
                 ));
             }
             let per_row = if width > 900. { 4 } else { 2 };
             let tile_w = (width - 10. * (per_row as f32 - 1.)) / per_row as f32;
-            blocks.push(self.shelf_title("pc", "Dal computer".into(), None, theme, cx));
+            blocks.push(self.shelf_title(
+                "pc",
+                crate::i18n::t("Dal computer").into(),
+                None,
+                theme,
+                cx,
+            ));
             blocks.push(
                 div()
                     .px(px(CONTENT_PAD))

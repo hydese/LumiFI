@@ -12,7 +12,7 @@ impl LibraryWindow {
         let mut items = Vec::new();
         if !self.spotify.read(cx).signed_in() {
             items.push(MenuItem::new(
-                "Accedi a Spotify per usare gli altri dispositivi",
+                crate::i18n::t("Accedi a Spotify per usare gli altri dispositivi"),
                 Some("devices"),
                 |this, _, cx| this.go(super::Page::Home, cx),
             ));
@@ -22,9 +22,9 @@ impl LibraryWindow {
         let remote = connect::remote_now().map(|(d, _)| d.id);
         items.push(MenuItem::new(
             if remote.is_none() {
-                "Questo computer · LumiFi ✓"
+                crate::i18n::t("Questo computer · LumiFi ✓")
             } else {
-                "Questo computer · LumiFi"
+                crate::i18n::t("Questo computer · LumiFi")
             },
             Some("computer"),
             move |this, _, cx| {
@@ -41,7 +41,7 @@ impl LibraryWindow {
         if !connect::online() {
             items.push(
                 MenuItem::new(
-                    "Collegamento a Spotify Connect…",
+                    crate::i18n::t("Collegamento a Spotify Connect…"),
                     Some("refresh"),
                     |_, _, _| {},
                 )
@@ -50,7 +50,9 @@ impl LibraryWindow {
         } else if devices.is_empty() {
             items.push(
                 MenuItem::new(
-                    "Nessun altro dispositivo: apri Spotify sul telefono o su una cassa",
+                    crate::i18n::t(
+                        "Nessun altro dispositivo: apri Spotify sul telefono o su una cassa",
+                    ),
                     Some("info"),
                     |_, _, _| {},
                 )

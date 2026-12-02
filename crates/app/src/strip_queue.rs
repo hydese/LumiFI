@@ -63,7 +63,7 @@ impl StripQueue {
 
 /// "12 brani · 48 min"
 fn summary(count: usize, total: Duration) -> String {
-    let brani = if count == 1 { "brano" } else { "brani" };
+    let brani = crate::i18n::t(if count == 1 { "brano" } else { "brani" });
     let minutes = (total.as_secs() + 30) / 60;
     if minutes >= 60 {
         format!("{count} {brani} · {} h {} min", minutes / 60, minutes % 60)
@@ -209,7 +209,7 @@ impl Render for StripQueue {
                         div()
                             .text_size(u(13.))
                             .font_weight(FontWeight::BOLD)
-                            .child("Coda"),
+                            .child(crate::i18n::t("Coda")),
                     )
                     .child(
                         div()
@@ -226,7 +226,7 @@ impl Render for StripQueue {
                                     .text_color(theme.muted)
                                     .cursor_pointer()
                                     .hover(|d| d.text_color(theme.accent_text))
-                                    .child("Svuota")
+                                    .child(crate::i18n::t("Svuota"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.playback.update(cx, |p, cx| p.clear_upcoming(cx))
                                     })),
@@ -268,7 +268,7 @@ impl Render for StripQueue {
                         .p(u(14.))
                         .text_size(u(12.))
                         .text_color(theme.muted)
-                        .child("La coda è vuota."),
+                        .child(crate::i18n::t("La coda è vuota.")),
                 )
             })
             .when(count > 0, |d| {

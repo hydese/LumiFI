@@ -7,6 +7,7 @@ mod actions;
 mod assets;
 mod eq_panel;
 mod history;
+mod i18n;
 mod library;
 mod library_window;
 mod logfile;
@@ -25,6 +26,7 @@ mod skin_doc;
 mod skin_editor;
 mod spotify;
 mod strip_queue;
+mod taskbar;
 mod text_input;
 mod theme;
 mod themes;
@@ -78,6 +80,7 @@ fn main() {
     app.run(move |cx: &mut App| {
         theme::install_fonts(cx);
         let settings = Settings::load();
+        i18n::apply(&settings.language);
         let start_with_mini = settings.start_with == StartWith::Mini;
         let resume = settings.resume;
         let volume = settings.volume;
@@ -87,8 +90,14 @@ fn main() {
         let playback = Playback::install(volume, cx);
         // The equalizer and ReplayGain follow the settings while the music plays.
         let audio = playback.clone();
-        cx.observe(&settings_model, move |_, cx| {
+        cx.observe(&settings_model, move |settings, cx| {
+            i18n::apply(&settings.read(cx).value.language);
             audio.update(cx, |p, cx| p.settings_changed(cx));
+        })
+        .detach();
+        // The play/pause button on the taskbar preview follows the music.
+        cx.observe(&playback, |audio, cx| {
+            taskbar::set_playing(!audio.read(cx).is_paused());
         })
         .detach();
         Library::install(folders, cx);
@@ -122,41 +131,41 @@ fn main() {
         .detach();
         cx.set_menus(vec![
             Menu {
-                name: "LumiFi".into(),
+                name: crate::i18n::t("LumiFi").into(),
                 items: vec![
-                    MenuItem::action("Impostazioni…", OpenSettings),
+                    MenuItem::action(crate::i18n::t("Impostazioni…"), OpenSettings),
                     MenuItem::separator(),
-                    MenuItem::action("Esci da LumiFi", Quit),
+                    MenuItem::action(crate::i18n::t("Esci da LumiFi"), Quit),
                 ],
             },
             Menu {
-                name: "File".into(),
-                items: vec![MenuItem::action("Apri…", Open)],
+                name: crate::i18n::t("File").into(),
+                items: vec![MenuItem::action(crate::i18n::t("Apri…"), Open)],
             },
             Menu {
-                name: "Riproduzione".into(),
+                name: crate::i18n::t("Riproduzione").into(),
                 items: vec![
-                    MenuItem::action("Riproduci / Pausa", TogglePlay),
-                    MenuItem::action("Successivo", Next),
-                    MenuItem::action("Precedente", Previous),
+                    MenuItem::action(crate::i18n::t("Riproduci / Pausa"), TogglePlay),
+                    MenuItem::action(crate::i18n::t("Successivo"), Next),
+                    MenuItem::action(crate::i18n::t("Precedente"), Previous),
                     MenuItem::separator(),
-                    MenuItem::action("Avanti di 10 secondi", SeekForward),
-                    MenuItem::action("Indietro di 10 secondi", SeekBack),
+                    MenuItem::action(crate::i18n::t("Avanti di 10 secondi"), SeekForward),
+                    MenuItem::action(crate::i18n::t("Indietro di 10 secondi"), SeekBack),
                     MenuItem::separator(),
-                    MenuItem::action("Casuale", ToggleShuffle),
-                    MenuItem::action("Ripeti", CycleRepeat),
+                    MenuItem::action(crate::i18n::t("Casuale"), ToggleShuffle),
+                    MenuItem::action(crate::i18n::t("Ripeti"), CycleRepeat),
                     MenuItem::separator(),
-                    MenuItem::action("Alza il volume", VolumeUp),
-                    MenuItem::action("Abbassa il volume", VolumeDown),
-                    MenuItem::action("Silenzia", ToggleMute),
+                    MenuItem::action(crate::i18n::t("Alza il volume"), VolumeUp),
+                    MenuItem::action(crate::i18n::t("Abbassa il volume"), VolumeDown),
+                    MenuItem::action(crate::i18n::t("Silenzia"), ToggleMute),
                 ],
             },
             Menu {
-                name: "Vista".into(),
+                name: crate::i18n::t("Vista").into(),
                 items: vec![
-                    MenuItem::action("Libreria / Mini player", ToggleLibrary),
-                    MenuItem::action("Cerca", FocusSearch),
-                    MenuItem::action("Sempre in primo piano", ToggleOnTop),
+                    MenuItem::action(crate::i18n::t("Libreria / Mini player"), ToggleLibrary),
+                    MenuItem::action(crate::i18n::t("Cerca"), FocusSearch),
+                    MenuItem::action(crate::i18n::t("Sempre in primo piano"), ToggleOnTop),
                 ],
             },
         ]);

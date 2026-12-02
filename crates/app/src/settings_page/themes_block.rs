@@ -52,7 +52,7 @@ impl SettingsPage {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Importa".into()),
+            prompt: Some(crate::i18n::t("Importa").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
@@ -77,7 +77,7 @@ impl SettingsPage {
 
     fn export_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         let folder = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
-        let answer = cx.prompt_for_new_path(&folder, Some("Il mio tema.lumitheme"));
+        let answer = cx.prompt_for_new_path(&folder, Some(crate::i18n::t("Il mio tema.lumitheme")));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(mut path))) = answer.await else {
                 return;
@@ -88,15 +88,18 @@ impl SettingsPage {
             let name = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Il mio tema".into());
+                .unwrap_or_else(|| crate::i18n::t("Il mio tema").into());
             let file = themes::export(&theme, &name);
             let result = serde_json::to_string_pretty(&file)
                 .map_err(anyhow::Error::from)
                 .and_then(|text| Ok(std::fs::write(&path, text)?));
             let _ = this.update(cx, |this, cx| {
-                this.theme_problem = result
-                    .err()
-                    .map(|e| SharedString::from(format!("Non riesco a salvare il tema: {e}")));
+                this.theme_problem = result.err().map(|e| {
+                    SharedString::from(crate::tr!(
+                        "Non riesco a salvare il tema: {e}",
+                        "Can't save the theme: {e}"
+                    ))
+                });
                 cx.notify();
             });
         })
@@ -115,7 +118,7 @@ impl SettingsPage {
         let base_for = |dark: bool| if dark { Theme::dark() } else { Theme::light() };
         let mut cards: Vec<(String, String, Theme, bool)> = vec![(
             String::new(),
-            "LumiFi".to_owned(),
+            crate::i18n::t("LumiFi").to_owned(),
             themes::styled(*theme, "", &accent),
             false,
         )];
@@ -126,7 +129,7 @@ impl SettingsPage {
         for preset in &PRESETS {
             cards.push((
                 preset.id.to_owned(),
-                preset.name.to_owned(),
+                crate::i18n::t(preset.name).to_owned(),
                 themes::styled(base_for(preset.dark), preset.id, &accent),
                 false,
             ));
@@ -236,7 +239,7 @@ impl SettingsPage {
                     .text_size(px(12.))
                     .cursor_pointer()
                     .hover(|d| d.bg(theme.hover))
-                    .child("Del tema")
+                    .child(crate::i18n::t("Del tema"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.change(cx, |v| v.accent.clear())
                     })),
@@ -277,9 +280,9 @@ impl SettingsPage {
                             .text_size(px(12.))
                             .text_color(theme.muted)
                             .child(if dark {
-                                "Questo tema è sempre scuro: \"Tema\" qui sopra vale per il tema LumiFi."
+                                crate::i18n::t("Questo tema è sempre scuro: \"Tema\" qui sopra vale per il tema LumiFi.")
                             } else {
-                                "Questo tema è sempre chiaro: \"Tema\" qui sopra vale per il tema LumiFi."
+                                crate::i18n::t("Questo tema è sempre chiaro: \"Tema\" qui sopra vale per il tema LumiFi.")
                             }),
                     )
                 })
@@ -288,16 +291,16 @@ impl SettingsPage {
                         .flex()
                         .gap(px(8.))
                         .child(
-                            outline_button("theme-import", "Importa tema…", theme)
+                            outline_button("theme-import", crate::i18n::t("Importa tema…"), theme)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.import_theme(cx))),
                         )
                         .child(
-                            outline_button("theme-export", "Esporta il tema attuale…", theme).on_click(
+                            outline_button("theme-export", crate::i18n::t("Esporta il tema attuale…"), theme).on_click(
                                 cx.listener(move |this, _: &ClickEvent, _, cx| this.export_theme(exported, cx)),
                             ),
                         )
                         .child(
-                            outline_button("theme-folder", "Apri la cartella dei temi", theme).on_click(
+                            outline_button("theme-folder", crate::i18n::t("Apri la cartella dei temi"), theme).on_click(
                                 |_, _, cx| {
                                     let folder = themes::folder();
                                     let _ = std::fs::create_dir_all(&folder);
@@ -316,7 +319,7 @@ impl SettingsPage {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .child(div().child("Colore d'accento"))
+                .child(div().child(crate::i18n::t("Colore d'accento")))
                 .child(accents)
                 .into_any_element(),
         ];
@@ -338,7 +341,7 @@ impl SettingsPage {
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Contrasto basso"),
+                                    .child(crate::i18n::t("Contrasto basso")),
                             )
                             .children(
                                 problems
@@ -349,6 +352,6 @@ impl SettingsPage {
                     .into_any_element(),
             );
         }
-        group("Tema della libreria", theme, rows)
+        group(crate::i18n::t("Tema della libreria"), theme, rows)
     }
 }

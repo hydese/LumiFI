@@ -463,7 +463,9 @@ fn read_skin(text: &str, folder: &Path) -> Result<Skin, SkinError> {
 fn json_problem(e: &serde_json::Error) -> String {
     use serde_json::error::Category;
     match e.classify() {
-        Category::Eof => "il file finisce prima del previsto (manca una } o una ]?)".into(),
+        Category::Eof => {
+            crate::i18n::t("il file finisce prima del previsto (manca una } o una ]?)").into()
+        }
         Category::Syntax => {
             let text = e.to_string();
             if text.contains("trailing comma") {
@@ -473,7 +475,7 @@ fn json_problem(e: &serde_json::Error) -> String {
             } else if text.contains("key must be a string") {
                 "i nomi vanno tra virgolette doppie, come \"color\"".into()
             } else {
-                "c'è un errore di scrittura del JSON".into()
+                crate::i18n::t("c'è un errore di scrittura del JSON").into()
             }
         }
         _ => e.to_string(),
@@ -592,7 +594,7 @@ fn element(index: usize, value: &Value, folder: &Path) -> Result<Element, SkinEr
     };
     let kind = match kind_name {
         "cover" => {
-            need_size("la copertina")?;
+            need_size(crate::i18n::t("la copertina"))?;
             Kind::Cover {
                 radius: r.number(object, "radius")?.unwrap_or(0.0),
             }
@@ -697,7 +699,7 @@ fn element(index: usize, value: &Value, folder: &Path) -> Result<Element, SkinEr
             }
         }
         "button" => {
-            need_size("un pulsante")?;
+            need_size(crate::i18n::t("un pulsante"))?;
             let name = r
                 .string(object, "action")?
                 .ok_or_else(|| SkinError(format!("{}: manca \"action\".", r.at)))?;
@@ -757,7 +759,7 @@ fn element(index: usize, value: &Value, folder: &Path) -> Result<Element, SkinEr
             }
         }
         "rect" => {
-            need_size("un rettangolo")?;
+            need_size(crate::i18n::t("un rettangolo"))?;
             Kind::Rect {
                 color: r.color(object, "color")?.unwrap_or(gpui::rgba(0x00000000)),
                 border: r.number(object, "border")?.unwrap_or(0.0),
@@ -768,7 +770,7 @@ fn element(index: usize, value: &Value, folder: &Path) -> Result<Element, SkinEr
             }
         }
         _ => {
-            need_size("lo spettro")?;
+            need_size(crate::i18n::t("lo spettro"))?;
             Kind::Spectrum {
                 bars: r.number(object, "bars")?.unwrap_or(24.0).clamp(2.0, 128.0) as usize,
                 color: r.color(object, "color")?.unwrap_or(gpui::rgb(0xf0613d)),
@@ -1022,19 +1024,26 @@ pub fn installed() -> BTreeMap<String, Result<Skin, SkinError>> {
 /// Installs a `.lumiskin` file: checks it fully before it lands among the skins. Returns the
 /// folder name it got.
 pub fn install(file: &Path) -> Result<String, SkinError> {
-    let reader =
-        std::fs::File::open(file).or_else(|_| err("Non riesco ad aprire il file della skin."))?;
-    let mut archive = zip::ZipArchive::new(reader)
-        .or_else(|_| err("Questo file non è una skin di LumiFi (un .lumiskin è uno zip)."))?;
+    let reader = std::fs::File::open(file)
+        .or_else(|_| err(crate::i18n::t("Non riesco ad aprire il file della skin.")))?;
+    let mut archive = zip::ZipArchive::new(reader).or_else(|_| {
+        err(crate::i18n::t(
+            "Questo file non è una skin di LumiFi (un .lumiskin è uno zip).",
+        ))
+    })?;
     if archive.len() > MAX_FILES {
         return err(format!("La skin ha troppi file (al massimo {MAX_FILES})."));
     }
     let root = skins_dir();
-    std::fs::create_dir_all(&root)
-        .or_else(|_| err("Non riesco a creare la cartella delle skin."))?;
+    std::fs::create_dir_all(&root).or_else(|_| {
+        err(crate::i18n::t(
+            "Non riesco a creare la cartella delle skin.",
+        ))
+    })?;
     let staging = root.join(format!(".install-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).or_else(|_| err("Non riesco a preparare la skin."))?;
+    std::fs::create_dir_all(&staging)
+        .or_else(|_| err(crate::i18n::t("Non riesco a preparare la skin.")))?;
     let result = (|| {
         let mut total = 0u64;
         // Skins made by zipping their folder have everything one level down: strip it.
@@ -1042,12 +1051,12 @@ pub fn install(file: &Path) -> Result<String, SkinError> {
         for i in 0..archive.len() {
             let mut entry = archive
                 .by_index(i)
-                .or_else(|_| err("Il file della skin è rovinato."))?;
+                .or_else(|_| err(crate::i18n::t("Il file della skin è rovinato.")))?;
             if entry.is_dir() {
                 continue;
             }
             let Some(name) = entry.enclosed_name() else {
-                return err("La skin contiene un percorso non valido.");
+                return err(crate::i18n::t("La skin contiene un percorso non valido."));
             };
             let name = match &prefix {
                 Some(p) => name.strip_prefix(p).map(Path::to_path_buf).unwrap_or(name),
@@ -1061,23 +1070,26 @@ pub fn install(file: &Path) -> Result<String, SkinError> {
             }
             total += entry.size();
             if total > MAX_TOTAL_BYTES {
-                return err("La skin è troppo grande (al massimo 50 MB).");
+                return err(crate::i18n::t(
+                    "La skin è troppo grande (al massimo 50 MB).",
+                ));
             }
             let target = staging.join(&name);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)
-                    .or_else(|_| err("Non riesco a scrivere la skin."))?;
+                    .or_else(|_| err(crate::i18n::t("Non riesco a scrivere la skin.")))?;
             }
             let mut bytes = Vec::with_capacity(entry.size() as usize);
             // At most what the header claims: a lying header cannot fill the disk.
             (&mut entry)
                 .take(MAX_FILE_BYTES + 1)
                 .read_to_end(&mut bytes)
-                .or_else(|_| err("Il file della skin è rovinato."))?;
+                .or_else(|_| err(crate::i18n::t("Il file della skin è rovinato.")))?;
             if bytes.len() as u64 > MAX_FILE_BYTES {
-                return err("Un file della skin è troppo grande.");
+                return err(crate::i18n::t("Un file della skin è troppo grande."));
             }
-            std::fs::write(&target, bytes).or_else(|_| err("Non riesco a scrivere la skin."))?;
+            std::fs::write(&target, bytes)
+                .or_else(|_| err(crate::i18n::t("Non riesco a scrivere la skin.")))?;
         }
         let skin = load(&staging)?;
         let mut folder = folder_name(&skin.name);
@@ -1087,7 +1099,7 @@ pub fn install(file: &Path) -> Result<String, SkinError> {
             folder = format!("{folder}-{}", std::process::id());
         }
         std::fs::rename(&staging, root.join(&folder))
-            .or_else(|_| err("Non riesco a installare la skin."))?;
+            .or_else(|_| err(crate::i18n::t("Non riesco a installare la skin.")))?;
         Ok(folder)
     })();
     let _ = std::fs::remove_dir_all(&staging);
@@ -1168,11 +1180,14 @@ pub const EXAMPLE: &[(&str, &[u8])] = &[
 /// Puts the example skin among the installed ones (replacing an older copy). Returns its folder.
 pub fn install_example() -> Result<String, SkinError> {
     let folder = skins_dir().join("esempio");
-    std::fs::create_dir_all(&folder)
-        .or_else(|_| err("Non riesco a creare la cartella delle skin."))?;
+    std::fs::create_dir_all(&folder).or_else(|_| {
+        err(crate::i18n::t(
+            "Non riesco a creare la cartella delle skin.",
+        ))
+    })?;
     for (name, bytes) in EXAMPLE {
         std::fs::write(folder.join(name), bytes)
-            .or_else(|_| err("Non riesco a scrivere la skin d'esempio."))?;
+            .or_else(|_| err(crate::i18n::t("Non riesco a scrivere la skin d'esempio.")))?;
     }
     load(&folder)?;
     Ok("esempio".into())

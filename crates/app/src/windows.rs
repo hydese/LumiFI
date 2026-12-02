@@ -74,7 +74,7 @@ pub fn open_mini(cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id: display_at(bounds.center(), cx),
         titlebar: Some(TitlebarOptions {
-            title: Some("LumiFi".into()),
+            title: Some(crate::i18n::t("LumiFi").into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(-100.), px(-100.))),
         }),
@@ -132,7 +132,7 @@ pub fn open_library(cx: &mut App) {
             WindowBounds::Windowed(centered)
         }
     });
-    let mut options = normal_window("LumiFi", bounds, size(px(720.), px(480.)));
+    let mut options = normal_window(crate::i18n::t("LumiFi"), bounds, size(px(720.), px(480.)));
     options.display_id = display_at(bounds.get_bounds().center(), cx);
     match cx.open_window(options, |window, cx| {
         // The system's close (the red light on the Mac, Alt+F4) follows the same rule as the
@@ -327,7 +327,7 @@ pub fn open_skin_editor(folder: PathBuf, cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id: display_at(bounds.center(), cx),
         titlebar: Some(TitlebarOptions {
-            title: Some("Editor skin · LumiFi".into()),
+            title: Some(crate::i18n::t("Editor skin · LumiFi").into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(13.))),
         }),
@@ -389,7 +389,7 @@ fn open_equalizer_window(cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id: display_at(bounds.center(), cx),
         titlebar: Some(TitlebarOptions {
-            title: Some("Equalizzatore · LumiFi".into()),
+            title: Some(crate::i18n::t("Equalizzatore · LumiFi").into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(13.))),
         }),

@@ -146,12 +146,12 @@ impl LibraryWindow {
     ) -> AnyElement {
         let status = self.spotify.read(cx).status.clone();
         let (title, text): (&str, String) = match &status {
-            Status::SigningIn => ("Accedi nel browser", spotify::core::phase()),
-            Status::Connecting => ("Collegamento a Spotify…", "Un attimo.".into()),
-            Status::Failed(error) => ("Spotify non è collegato", error.clone()),
+            Status::SigningIn => (crate::i18n::t("Accedi nel browser"), spotify::core::phase()),
+            Status::Connecting => (crate::i18n::t("Collegamento a Spotify…"), crate::i18n::t("Un attimo.").into()),
+            Status::Failed(error) => (crate::i18n::t("Spotify non è collegato"), error.clone()),
             _ => (
-                "Ascolta Spotify in LumiFi",
-                "Accedi con il tuo account Spotify Premium: le tue playlist e i brani che ti piacciono compaiono qui, e suonano con l'equalizzatore e tutto il resto di LumiFi.".into(),
+                crate::i18n::t("Ascolta Spotify in LumiFi"),
+                crate::i18n::t("Accedi con il tuo account Spotify Premium: le tue playlist e i brani che ti piacciono compaiono qui, e suonano con l'equalizzatore e tutto il resto di LumiFi.").into(),
             ),
         };
         let busy = matches!(status, Status::SigningIn | Status::Connecting);
@@ -195,7 +195,7 @@ impl LibraryWindow {
                                 d.child(
                                     pill(
                                         "sp-sign-in",
-                                        "Accedi con Spotify",
+                                        crate::i18n::t("Accedi con Spotify"),
                                         "external",
                                         true,
                                         theme,
@@ -209,20 +209,26 @@ impl LibraryWindow {
                             })
                             .when(status == Status::SigningIn, |d| {
                                 d.child(
-                                    pill("sp-cancel", "Annulla", "close", false, theme).on_click(
-                                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    pill(
+                                        "sp-cancel",
+                                        crate::i18n::t("Annulla"),
+                                        "close",
+                                        false,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _, cx| {
                                             this.spotify.update(cx, |s, cx| s.cancel_sign_in(cx))
-                                        }),
-                                    ),
+                                        },
+                                    )),
                                 )
                             }),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(theme.faint)
-                            .child("Serve Spotify Premium. Ognuno accede con il proprio account."),
-                    ),
+                    .child(div().text_size(px(11.5)).text_color(theme.faint).child(
+                        crate::i18n::t(
+                            "Serve Spotify Premium. Ognuno accede con il proprio account.",
+                        ),
+                    )),
             )
             .into_any_element()
     }
@@ -363,7 +369,7 @@ impl LibraryWindow {
                                         .gap(px(8.))
                                         .when(count > 0, |d| {
                                             d.child(
-                                                pill("sp-play", "Riproduci", "play", true, theme)
+                                                pill("sp-play", crate::i18n::t("Riproduci"), "play", true, theme)
                                                     .on_click(cx.listener(
                                                         move |this, _: &ClickEvent, _, cx| {
                                                             this.play_list_as_set(play.clone(), cx)
@@ -375,7 +381,7 @@ impl LibraryWindow {
                                             d.child(
                                                 toggle_pill(
                                                     "sp-shuffle",
-                                                    "Casuale",
+                                                    crate::i18n::t("Casuale"),
                                                     "shuffle",
                                                     shuffle_on,
                                                     theme,
@@ -389,7 +395,7 @@ impl LibraryWindow {
                                         })
                                         .when_some(edit_id.clone(), |d, id| {
                                             d.child(
-                                                pill("sp-edit", "Modifica", "edit", false, theme)
+                                                pill("sp-edit", crate::i18n::t("Modifica"), "edit", false, theme)
                                                     .on_click(cx.listener(
                                                         move |this, _: &ClickEvent, window, cx| {
                                                             this.open_sp_editor(
@@ -405,7 +411,7 @@ impl LibraryWindow {
                                             d.child(
                                                 pill(
                                                     "sp-follow",
-                                                    "Salva nella libreria",
+                                                    crate::i18n::t("Salva nella libreria"),
                                                     "plus",
                                                     false,
                                                     theme,
@@ -429,11 +435,11 @@ impl LibraryWindow {
                     .when(count == 0, |d| {
                         d.child(div().px(px(10.)).py(px(20.)).text_color(theme.muted).child(
                             if loading && !connected {
-                                "Spotify non è collegato: questi brani arrivano appena si collega."
+                                crate::i18n::t("Spotify non è collegato: questi brani arrivano appena si collega.")
                             } else if loading {
-                                "Caricamento da Spotify…"
+                                crate::i18n::t("Caricamento da Spotify…")
                             } else {
-                                "Qui non c'è ancora niente."
+                                crate::i18n::t("Qui non c'è ancora niente.")
                             },
                         ))
                     }),
@@ -469,8 +475,8 @@ impl LibraryWindow {
         self.sp_list_page(
             "sp-liked",
             ListHeader {
-                kicker: "PLAYLIST DI SPOTIFY",
-                title: "Brani che ti piacciono".into(),
+                kicker: crate::i18n::t("PLAYLIST DI SPOTIFY"),
+                title: crate::i18n::t("Brani che ti piacciono").into(),
                 subtitle,
                 cover: None,
                 liked: true,
@@ -523,7 +529,7 @@ impl LibraryWindow {
         self.sp_list_page(
             "sp-playlist",
             ListHeader {
-                kicker: "PLAYLIST DI SPOTIFY",
+                kicker: crate::i18n::t("PLAYLIST DI SPOTIFY"),
                 title: playlist.name.clone(),
                 subtitle,
                 cover: cover_of(playlist.image.as_deref()),
@@ -570,7 +576,7 @@ impl LibraryWindow {
         self.sp_list_page(
             "sp-album",
             ListHeader {
-                kicker: "ALBUM SU SPOTIFY",
+                kicker: crate::i18n::t("ALBUM SU SPOTIFY"),
                 title: album.name.clone(),
                 subtitle,
                 cover: cover_of(album.image.as_deref()),
@@ -609,12 +615,12 @@ impl LibraryWindow {
         let list = self.sp_list_page(
             "sp-artist",
             ListHeader {
-                kicker: "ARTISTA SU SPOTIFY",
+                kicker: crate::i18n::t("ARTISTA SU SPOTIFY"),
                 title: artist.name.clone(),
                 subtitle: if paths.is_empty() {
                     String::new()
                 } else {
-                    format!("Popolari · {}", count_text(paths.len()))
+                    crate::tr!("Popolari · {}", "Popular · {}", count_text(paths.len()))
                 },
                 cover: cover_of(artist.image.as_deref()),
                 liked: false,
@@ -675,7 +681,7 @@ impl LibraryWindow {
             .flex()
             .flex_col()
             .child(page_header(
-                "Spotify",
+                crate::i18n::t("Spotify"),
                 None,
                 !self.history.is_empty(),
                 theme,
@@ -685,7 +691,7 @@ impl LibraryWindow {
                 div()
                     .px(px(CONTENT_PAD))
                     .text_color(theme.muted)
-                    .child("Caricamento da Spotify…"),
+                    .child(crate::i18n::t("Caricamento da Spotify…")),
             )
             .into_any_element()
     }
@@ -798,7 +804,7 @@ impl LibraryWindow {
             .map(|c| c.saved_albums.clone())
             .unwrap_or_default();
         let header = page_header(
-            "Album su Spotify",
+            crate::i18n::t("Album su Spotify"),
             Some(thousands(ids.len())),
             false,
             theme,
@@ -820,7 +826,9 @@ impl LibraryWindow {
                     div()
                         .px(px(CONTENT_PAD))
                         .text_color(theme.muted)
-                        .child("Gli album che salvi su Spotify compaiono qui."),
+                        .child(crate::i18n::t(
+                            "Gli album che salvi su Spotify compaiono qui.",
+                        )),
                 )
             })
             .child(
@@ -904,7 +912,7 @@ impl LibraryWindow {
             .map(|c| c.followed.clone())
             .unwrap_or_default();
         let header = page_header(
-            "Artisti su Spotify",
+            crate::i18n::t("Artisti su Spotify"),
             Some(thousands(ids.len())),
             false,
             theme,
@@ -926,7 +934,9 @@ impl LibraryWindow {
                     div()
                         .px(px(CONTENT_PAD))
                         .text_color(theme.muted)
-                        .child("Gli artisti che segui su Spotify compaiono qui."),
+                        .child(crate::i18n::t(
+                            "Gli artisti che segui su Spotify compaiono qui.",
+                        )),
                 )
             })
             .child(
@@ -1039,7 +1049,7 @@ impl LibraryWindow {
                 .flex()
                 .flex_col()
                 .when(!mine.is_empty(), |d| {
-                    d.child(section("LE TUE PLAYLIST")).child(
+                    d.child(section(crate::i18n::t("LE TUE PLAYLIST"))).child(
                         row("sp-found-mine").children(
                             mine.iter().map(|id| {
                                 Self::sp_playlist_card(id, 120., &theme_copy, this.clone())
@@ -1048,7 +1058,7 @@ impl LibraryWindow {
                     )
                 })
                 .when(!tracks.is_empty(), |d| {
-                    d.child(section("SU SPOTIFY · BRANI"))
+                    d.child(section(crate::i18n::t("SU SPOTIFY · BRANI")))
                 })
                 .children(tracks.iter().enumerate().take(6).map(|(i, path)| {
                     let info = super::parts::label(&data, path);

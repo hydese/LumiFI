@@ -54,16 +54,21 @@ impl LibraryWindow {
             .and_then(|id| catalog().read().ok()?.playlist(id).cloned());
         let (name, description, public) = match &current {
             Some(p) => (p.name.clone(), p.description.clone(), p.public),
-            None => ("Nuova playlist".to_owned(), String::new(), false),
+            None => (
+                crate::i18n::t("Nuova playlist").to_owned(),
+                String::new(),
+                false,
+            ),
         };
         let name = cx.new(|cx| {
-            let mut input = TextInput::new("Nome della playlist", cx);
+            let mut input = TextInput::new(crate::i18n::t("Nome della playlist"), cx);
             input.set_text(name, cx);
             input.select_all_text(cx);
             input
         });
         let description = cx.new(|cx| {
-            let mut input = TextInput::new("Aggiungi una descrizione (facoltativa)", cx);
+            let mut input =
+                TextInput::new(crate::i18n::t("Aggiungi una descrizione (facoltativa)"), cx);
             input.set_text(description, cx);
             input
         });
@@ -102,7 +107,7 @@ impl LibraryWindow {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Usa come copertina".into()),
+            prompt: Some(crate::i18n::t("Usa come copertina").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = answer.await
@@ -136,7 +141,13 @@ impl LibraryWindow {
                 Ok(bytes) => Some(bytes),
                 Err(error) => {
                     spotify(cx).update(cx, |s, cx| {
-                        s.notify_user(format!("Non riesco ad aprire l'immagine: {error}"), cx)
+                        s.notify_user(
+                            crate::tr!(
+                                "Non riesco ad aprire l'immagine: {error}",
+                                "Can't open the image: {error}"
+                            ),
+                            cx,
+                        )
                     });
                     return;
                 }
@@ -190,7 +201,13 @@ impl LibraryWindow {
                         editor.saving = false;
                     }
                     spotify(cx).update(cx, |s, cx| {
-                        s.notify_user(format!("Spotify non ha salvato la playlist: {error}"), cx)
+                        s.notify_user(
+                            crate::tr!(
+                                "Spotify non ha salvato la playlist: {error}",
+                                "Spotify didn't save the playlist: {error}"
+                            ),
+                            cx,
+                        )
                     });
                 }
             });
@@ -209,7 +226,7 @@ impl LibraryWindow {
         });
         spotify(cx).update(cx, |s, cx| {
             s.change(
-                "Eliminazione della playlist",
+                crate::i18n::t("Eliminazione della playlist"),
                 move || playlists::delete(&id),
                 cx,
             )
@@ -220,7 +237,7 @@ impl LibraryWindow {
         let id = id.to_owned();
         spotify(cx).update(cx, |s, cx| {
             s.change(
-                "Salvataggio della playlist",
+                crate::i18n::t("Salvataggio della playlist"),
                 move || playlists::follow(&id),
                 cx,
             )
@@ -244,7 +261,7 @@ impl LibraryWindow {
             spotify.update(cx, |s, cx| {
                 s.notify_user(
                     if tracks.is_empty() {
-                        "I file del computer non si possono mettere nelle playlist di Spotify."
+                        crate::i18n::t("I file del computer non si possono mettere nelle playlist di Spotify.")
                             .into()
                     } else {
                         format!(
@@ -266,7 +283,8 @@ impl LibraryWindow {
         if !editable {
             spotify.update(cx, |s, cx| {
                 s.notify_user(
-                    "Questa playlist non è tua: Spotify non permette di cambiarla.".into(),
+                    crate::i18n::t("Questa playlist non è tua: Spotify non permette di cambiarla.")
+                        .into(),
                     cx,
                 )
             });
@@ -275,7 +293,7 @@ impl LibraryWindow {
         let id = id.to_owned();
         spotify.update(cx, |s, cx| {
             s.change(
-                "Aggiunta alla playlist",
+                crate::i18n::t("Aggiunta alla playlist"),
                 move || playlists::add_tracks(&id, &tracks),
                 cx,
             )
@@ -302,7 +320,7 @@ impl LibraryWindow {
         });
         spotify(cx).update(cx, |s, cx| {
             s.change(
-                "Rimozione dalla playlist",
+                crate::i18n::t("Rimozione dalla playlist"),
                 move || {
                     let result = playlists::remove_tracks(&id, &tracks);
                     if result.is_err() {
@@ -331,7 +349,7 @@ impl LibraryWindow {
         let id = id.to_owned();
         spotify(cx).update(cx, |s, cx| {
             s.change(
-                "Spostamento nella playlist",
+                crate::i18n::t("Spostamento nella playlist"),
                 move || playlists::move_track(&id, from, to),
                 cx,
             )
@@ -355,9 +373,9 @@ impl LibraryWindow {
                 .and_then(crate::spotify::covers::cover_path)
         });
         let title: SharedString = if editor.id.is_some() {
-            "Modifica dettagli".into()
+            crate::i18n::t("Modifica dettagli").into()
         } else {
-            "Nuova playlist su Spotify".into()
+            crate::i18n::t("Nuova playlist su Spotify").into()
         };
         let field = |label: &'static str, input: Entity<TextInput>| {
             div()
@@ -448,7 +466,7 @@ impl LibraryWindow {
                                                 div()
                                                     .text_size(px(11.5))
                                                     .text_color(theme.faint)
-                                                    .child("Scegli una copertina"),
+                                                    .child(crate::i18n::t("Scegli una copertina")),
                                             ),
                                         }),
                                 )
@@ -476,9 +494,11 @@ impl LibraryWindow {
                                                 }))
                                                 .child(crate::widgets::switch(public, theme))
                                                 .child(div().text_size(px(13.)).child(if public {
-                                                    "Pubblica: compare nel tuo profilo"
+                                                    crate::i18n::t(
+                                                        "Pubblica: compare nel tuo profilo",
+                                                    )
                                                 } else {
-                                                    "Privata: la vedi solo tu"
+                                                    crate::i18n::t("Privata: la vedi solo tu")
                                                 })),
                                         ),
                                 ),
@@ -491,7 +511,7 @@ impl LibraryWindow {
                                 .child(
                                     super::overlays::button(
                                         "sp-editor-cancel",
-                                        "Annulla",
+                                        crate::i18n::t("Annulla"),
                                         false,
                                         theme,
                                     )
@@ -502,7 +522,11 @@ impl LibraryWindow {
                                 .child(
                                     super::overlays::button(
                                         "sp-editor-save",
-                                        if saving { "Salvataggio…" } else { "Salva" },
+                                        if saving {
+                                            crate::i18n::t("Salvataggio…")
+                                        } else {
+                                            crate::i18n::t("Salva")
+                                        },
                                         true,
                                         theme,
                                     )

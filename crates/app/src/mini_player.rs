@@ -137,6 +137,7 @@ impl MiniPlayer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
+        crate::taskbar::install(window, cx);
         let playback = playback(cx);
         let settings = settings(cx);
         let value = settings.read(cx).value.clone();
@@ -635,8 +636,8 @@ impl MiniPlayer {
                 now.artist.clone().unwrap_or_else(|| now.subtitle.clone()),
             ),
             None => (
-                "Nessun brano".into(),
-                "Scegli qualcosa nella libreria".into(),
+                crate::i18n::t("Nessun brano").into(),
+                crate::i18n::t("Scegli qualcosa nella libreria").into(),
             ),
         }
     }
@@ -1028,7 +1029,7 @@ impl MiniPlayer {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.faint)
                     .opacity(0.7)
-                    .child("LumiFi")
+                    .child(crate::i18n::t("LumiFi"))
                     .into_any_element()
             })
             .child(

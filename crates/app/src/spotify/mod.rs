@@ -670,7 +670,7 @@ impl Spotify {
                 }
             }
             _ => self.notify_user_for(
-                "Attenzione: Spotify non lascia suonare questo account dentro LumiFi. Apri l'app Spotify sul computer o sul telefono e riprova: LumiFi la comanderà da qui.".into(),
+                crate::i18n::t("Attenzione: Spotify non lascia suonare questo account dentro LumiFi. Apri l'app Spotify sul computer o sul telefono e riprova: LumiFi la comanderà da qui.").into(),
                 20,
                 cx,
             ),
@@ -704,7 +704,7 @@ fn guarded(step: fn() -> anyhow::Result<()>) -> anyhow::Result<()> {
                 .downcast_ref::<&str>()
                 .map(|s| s.to_string())
                 .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "errore interno".into());
+                .unwrap_or_else(|| crate::i18n::t("errore interno").into());
             Err(anyhow::anyhow!("errore interno di LumiFi: {text}"))
         }
     }

@@ -123,16 +123,21 @@ impl LibraryWindow {
             .flex()
             .flex_col()
             .gap(px(1.))
-            .child(item("nav-home", "home", "Home", Page::Home))
+            .child(item("nav-home", "home", crate::i18n::t("Home"), Page::Home))
             .when(sp_known, |d| {
                 d.child(item(
                     "nav-sp-liked",
                     "heart",
-                    "Brani che ti piacciono",
+                    crate::i18n::t("Brani che ti piacciono"),
                     Page::SpLiked,
                 ))
             })
-            .child(item("nav-search", "search", "Cerca", Page::Search))
+            .child(item(
+                "nav-search",
+                "search",
+                crate::i18n::t("Cerca"),
+                Page::Search,
+            ))
             .when(!sp_known && !compact, |d| {
                 d.child(
                     div()
@@ -149,10 +154,15 @@ impl LibraryWindow {
                         .child(match &sp_status {
                             crate::spotify::Status::SigningIn => crate::spotify::core::phase(),
                             crate::spotify::Status::Failed(error) => {
-                                format!("Spotify non è collegato: {error}")
+                                crate::tr!(
+                                    "Spotify non è collegato: {error}",
+                                    "Spotify isn't connected: {error}"
+                                )
                             }
-                            _ => "Accedi con Spotify Premium: le tue playlist compaiono qui."
-                                .to_owned(),
+                            _ => crate::i18n::t(
+                                "Accedi con Spotify Premium: le tue playlist compaiono qui.",
+                            )
+                            .to_owned(),
                         })
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.go_root(Page::SpLiked, cx)
@@ -208,7 +218,7 @@ impl LibraryWindow {
                             div()
                                 .font_weight(FontWeight::BOLD)
                                 .truncate()
-                                .child("Playlist Spotify"),
+                                .child(crate::i18n::t("Playlist Spotify")),
                         )
                         .child(
                             div()
@@ -216,9 +226,17 @@ impl LibraryWindow {
                                 .text_color(theme.muted)
                                 .truncate()
                                 .child(match folders {
-                                    0 => format!("{all_lists} playlist"),
-                                    1 => format!("{all_lists} playlist · 1 cartella"),
-                                    n => format!("{all_lists} playlist · {n} cartelle"),
+                                    0 => {
+                                        crate::tr!("{all_lists} playlist", "{all_lists} playlists")
+                                    }
+                                    1 => crate::tr!(
+                                        "{all_lists} playlist · 1 cartella",
+                                        "{all_lists} playlists · 1 folder"
+                                    ),
+                                    n => crate::tr!(
+                                        "{all_lists} playlist · {n} cartelle",
+                                        "{all_lists} playlists · {n} folders"
+                                    ),
                                 }),
                         ),
                 )
@@ -306,7 +324,7 @@ impl LibraryWindow {
                             .text_size(px(11.5))
                             .line_height(px(16.))
                             .text_color(theme.faint)
-                            .child("Fissa qui le playlist che usi di più: tasto destro › Fissa nella barra laterale."),
+                            .child(crate::i18n::t("Fissa qui le playlist che usi di più: tasto destro › Fissa nella barra laterale.")),
                     )
                 })
         });
@@ -321,7 +339,7 @@ impl LibraryWindow {
             .flex()
             .flex_col()
             .gap(px(1.))
-            .when(!compact, |d| d.child(label("SUL COMPUTER")))
+            .when(!compact, |d| d.child(label(crate::i18n::t("SUL COMPUTER"))))
             .child(
                 div()
                     .id("nav-tracks")
@@ -345,12 +363,13 @@ impl LibraryWindow {
                     })
                     .when(compact, |d| d.child(icon("note", 17., theme.muted)))
                     .when(!compact, |d| {
-                        d.child(div().flex_1().child("Brani")).child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme.faint)
-                                .child(thousands(track_count)),
-                        )
+                        d.child(div().flex_1().child(crate::i18n::t("Brani")))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme.faint)
+                                    .child(thousands(track_count)),
+                            )
                     })
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.go_root(Page::Tracks, cx)),
@@ -470,9 +489,12 @@ impl LibraryWindow {
                         .text_size(px(11.5))
                         .text_color(theme.muted)
                         .child(if found == 0 {
-                            "Cerco la musica…".to_string()
+                            crate::i18n::t("Cerco la musica…").to_string()
                         } else {
-                            format!("Leggo la libreria: {read} di {found}")
+                            crate::tr!(
+                                "Leggo la libreria: {read} di {found}",
+                                "Reading the library: {read} of {found}"
+                            )
                         })
                         .child(plain_bar(
                             if found == 0 {

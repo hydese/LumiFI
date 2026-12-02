@@ -154,17 +154,15 @@ impl LibraryWindow {
                     .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if scanning {
-                        "Sto leggendo la tua musica…"
+                        crate::i18n::t("Sto leggendo la tua musica…")
                     } else {
-                        "La libreria è vuota"
+                        crate::i18n::t("La libreria è vuota")
                     }),
             )
             .when(!scanning, |d| {
-                d.child(
-                    div()
-                        .text_color(theme.muted)
-                        .child("Scegli nelle impostazioni la cartella dove tieni la musica."),
-                )
+                d.child(div().text_color(theme.muted).child(crate::i18n::t(
+                    "Scegli nelle impostazioni la cartella dove tieni la musica.",
+                )))
                 .child(
                     div()
                         .id("empty-settings")
@@ -180,7 +178,7 @@ impl LibraryWindow {
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .child(icon("folder", 15., theme.on_accent))
-                        .child("Scegli le cartelle…")
+                        .child(crate::i18n::t("Scegli le cartelle…"))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.show_settings(Some(Section::Library), cx)
                         })),
@@ -447,7 +445,7 @@ impl LibraryWindow {
                     .font_family(crate::theme::title_font())
                     .text_size(px(26.))
                     .font_weight(FontWeight::BOLD)
-                    .child("Brani"),
+                    .child(crate::i18n::t("Brani")),
             )
             .child(
                 div()
@@ -742,11 +740,11 @@ impl LibraryWindow {
                                 .py(px(20.))
                                 .text_color(theme.muted)
                                 .child(if automatic {
-                                    "In questa cartella non c'è ancora musica."
+                                    crate::i18n::t("In questa cartella non c'è ancora musica.")
                                 } else if name == FAVORITES {
-                                    "Tocca il cuore accanto a un brano, o tasto destro › Aggiungi ai Preferiti."
+                                    crate::i18n::t("Tocca il cuore accanto a un brano, o tasto destro › Aggiungi ai Preferiti.")
                                 } else {
-                                    "Tasto destro su un brano o un album › Aggiungi a questa playlist."
+                                    crate::i18n::t("Tasto destro su un brano o un album › Aggiungi a questa playlist.")
                                 }),
                         )
                     }),
@@ -764,23 +762,41 @@ impl LibraryWindow {
     ) -> AnyElement {
         let signed_in = self.spotify.read(cx).signed_in();
         let hint = if signed_in {
-            "Scrivi nel campo qui sopra: brani, album, artisti e playlist di Spotify e i brani del computer."
+            crate::i18n::t(
+                "Scrivi nel campo qui sopra: brani, album, artisti e playlist di Spotify e i brani del computer.",
+            )
         } else {
-            "Scrivi nel campo qui sopra per cercare tra i brani del computer."
+            crate::i18n::t("Scrivi nel campo qui sopra per cercare tra i brani del computer.")
         };
         let colours = &crate::themes::FAMILY;
         let mut tiles: Vec<(&'static str, &'static str, super::Page)> = Vec::new();
         if signed_in {
             tiles.push((
                 "search-liked",
-                "Brani che ti piacciono",
+                crate::i18n::t("Brani che ti piacciono"),
                 super::Page::SpLiked,
             ));
-            tiles.push(("search-lists", "Playlist Spotify", super::Page::SpPlaylists));
-            tiles.push(("search-albums", "Album", super::Page::SpAlbums));
-            tiles.push(("search-artists", "Artisti", super::Page::SpArtists));
+            tiles.push((
+                "search-lists",
+                crate::i18n::t("Playlist Spotify"),
+                super::Page::SpPlaylists,
+            ));
+            tiles.push((
+                "search-albums",
+                crate::i18n::t("Album"),
+                super::Page::SpAlbums,
+            ));
+            tiles.push((
+                "search-artists",
+                crate::i18n::t("Artisti"),
+                super::Page::SpArtists,
+            ));
         }
-        tiles.push(("search-tracks", "Brani sul computer", super::Page::Tracks));
+        tiles.push((
+            "search-tracks",
+            crate::i18n::t("Brani sul computer"),
+            super::Page::Tracks,
+        ));
         let tile_size = if compact { 150. } else { 200. };
         div()
             .id("search-start")
@@ -797,7 +813,7 @@ impl LibraryWindow {
                     .text_size(px(if compact { 38. } else { 56. }))
                     .font_family(crate::theme::display_font(cx))
                     .font_weight(FontWeight::EXTRA_BOLD)
-                    .child("Cerca"),
+                    .child(crate::i18n::t("Cerca")),
             )
             .child(div().text_color(theme.muted).child(hint))
             .child(
@@ -805,7 +821,7 @@ impl LibraryWindow {
                     .mt(px(26.))
                     .text_size(px(20.))
                     .font_weight(FontWeight::BOLD)
-                    .child("Sfoglia"),
+                    .child(crate::i18n::t("Sfoglia")),
             )
             .child(div().mt(px(6.)).flex().flex_wrap().gap(px(16.)).children(
                 tiles.into_iter().enumerate().map(|(i, (id, label, page))| {
@@ -848,7 +864,7 @@ impl LibraryWindow {
         let found = data.search(&query);
         let more = self.search_more;
         let header = page_header(
-            format!("Risultati per «{}»", query.trim()),
+            crate::tr!("Risultati per «{}»", "Results for “{}”", query.trim()),
             None,
             more.is_some(),
             theme,
@@ -869,9 +885,9 @@ impl LibraryWindow {
                 .child(header)
                 .child(div().px(px(CONTENT_PAD)).text_color(theme.muted).child(
                     if searching_spotify {
-                        "Cerco su Spotify…"
+                        crate::i18n::t("Cerco su Spotify…")
                     } else {
-                        "Nessun brano corrisponde."
+                        crate::i18n::t("Nessun brano corrisponde.")
                     },
                 ))
                 .into_any_element();
@@ -922,7 +938,7 @@ impl LibraryWindow {
                             div()
                                 .text_size(px(17.))
                                 .font_weight(FontWeight::BOLD)
-                                .child("Brani sul computer"),
+                                .child(crate::i18n::t("Brani sul computer")),
                         )
                         .when(more.is_none() && total > TOP, |d| {
                             d.child(
@@ -933,7 +949,10 @@ impl LibraryWindow {
                                     .text_color(theme.muted)
                                     .cursor_pointer()
                                     .hover(|d| d.text_color(theme.text))
-                                    .child(format!("Mostra tutti ({total})"))
+                                    .child(crate::tr!(
+                                        "Mostra tutti ({total})",
+                                        "Show all ({total})"
+                                    ))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.search_more = Some(SearchMore::Tracks);
                                         cx.notify();
@@ -960,7 +979,7 @@ impl LibraryWindow {
                 .items_center()
                 .justify_center()
                 .text_color(theme.muted)
-                .child("Niente in riproduzione.")
+                .child(crate::i18n::t("Niente in riproduzione."))
                 .into_any_element();
         };
         let title = now.title.clone();
@@ -1037,8 +1056,8 @@ impl LibraryWindow {
             state => {
                 let data = self.library.read(cx).data();
                 let message = match state {
-                    LyricsState::Loading => "Cerco il testo…",
-                    _ => "Testo non disponibile per questo brano.",
+                    LyricsState::Loading => crate::i18n::t("Cerco il testo…"),
+                    _ => crate::i18n::t("Testo non disponibile per questo brano."),
                 };
                 div()
                     .flex()

@@ -69,11 +69,11 @@ pub fn ago(at: i64) -> String {
         .unwrap_or(0);
     let minutes = (now - at).max(0) / 60_000;
     match minutes {
-        0 => "adesso".into(),
-        1..=59 => format!("{minutes} min fa"),
-        60..=1439 => format!("{} h fa", minutes / 60),
-        1440..=2879 => "ieri".into(),
-        _ => format!("{} giorni fa", minutes / 1440),
+        0 => crate::i18n::t("adesso").into(),
+        1..=59 => crate::tr!("{minutes} min fa", "{minutes} min ago"),
+        60..=1439 => crate::tr!("{} h fa", "{} h ago", minutes / 60),
+        1440..=2879 => crate::i18n::t("ieri").into(),
+        _ => crate::tr!("{} giorni fa", "{} days ago", minutes / 1440),
     }
 }
 

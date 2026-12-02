@@ -79,36 +79,38 @@ impl LibraryWindow {
                             .rounded(px(12.))
                             .bg(theme.hover)
                             .children(
-                                [(QueueTab::Next, "Coda"), (QueueTab::History, "Cronologia")].map(
-                                    |(tab, text)| {
-                                        let on = self.queue_tab == tab;
-                                        div()
-                                            .id(text)
-                                            .h(px(28.))
-                                            .px(px(12.))
-                                            .flex()
-                                            .items_center()
-                                            .rounded(px(9.))
-                                            .cursor_pointer()
-                                            .text_size(px(12.5))
-                                            .when(on, |d| {
-                                                d.bg(theme.raised)
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(theme.text)
-                                            })
-                                            .when(!on, |d| {
-                                                d.text_color(theme.muted)
-                                                    .hover(|d| d.text_color(theme.text))
-                                            })
-                                            .child(text)
-                                            .on_click(cx.listener(
-                                                move |this, _: &ClickEvent, _, cx| {
-                                                    this.queue_tab = tab;
-                                                    cx.notify();
-                                                },
-                                            ))
-                                    },
-                                ),
+                                [
+                                    (QueueTab::Next, crate::i18n::t("Coda")),
+                                    (QueueTab::History, crate::i18n::t("Cronologia")),
+                                ]
+                                .map(|(tab, text)| {
+                                    let on = self.queue_tab == tab;
+                                    div()
+                                        .id(text)
+                                        .h(px(28.))
+                                        .px(px(12.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(9.))
+                                        .cursor_pointer()
+                                        .text_size(px(12.5))
+                                        .when(on, |d| {
+                                            d.bg(theme.raised)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text)
+                                        })
+                                        .when(!on, |d| {
+                                            d.text_color(theme.muted)
+                                                .hover(|d| d.text_color(theme.text))
+                                        })
+                                        .child(text)
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                this.queue_tab = tab;
+                                                cx.notify();
+                                            },
+                                        ))
+                                }),
                             ),
                     )
                     .child(
@@ -136,7 +138,9 @@ impl LibraryWindow {
                     div()
                         .px(px(16.))
                         .text_color(theme.muted)
-                        .child("La coda è vuota. Fai partire un album o una playlist."),
+                        .child(crate::i18n::t(
+                            "La coda è vuota. Fai partire un album o una playlist.",
+                        )),
                 )
             })
             .when(self.queue_tab == QueueTab::Next && count > 0, |d| {
@@ -149,9 +153,9 @@ impl LibraryWindow {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.faint)
                         .child(if next == 0 {
-                            "NIENTE DOPO QUESTO BRANO".to_owned()
+                            crate::i18n::t("NIENTE DOPO QUESTO BRANO").to_owned()
                         } else {
-                            format!("{next} DOPO QUESTO")
+                            crate::tr!("{next} DOPO QUESTO", "{next} AFTER THIS")
                         }),
                 )
                 .child(
@@ -358,7 +362,7 @@ impl LibraryWindow {
             return div()
                 .px(px(16.))
                 .text_color(theme.muted)
-                .child("Qui compaiono i brani che ascolti.")
+                .child(crate::i18n::t("Qui compaiono i brani che ascolti."))
                 .into_any_element();
         }
         uniform_list("history", played.len(), move |range, _, _| {

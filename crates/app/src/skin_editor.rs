@@ -446,7 +446,7 @@ impl SkinEditor {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Usa questa immagine".into()),
+            prompt: Some(crate::i18n::t("Usa questa immagine").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
@@ -484,7 +484,7 @@ impl SkinEditor {
                 element: self.selected,
                 field: Field {
                     key: "src",
-                    label: "Immagine",
+                    label: crate::i18n::t("Immagine"),
                     kind: FieldKind::Image,
                 },
             };
@@ -817,22 +817,25 @@ impl SkinEditor {
         doc::Sample {
             title: now
                 .map(|n| n.title.to_string())
-                .unwrap_or_else(|| "Titolo del brano".into()),
+                .unwrap_or_else(|| crate::i18n::t("Titolo del brano").into()),
             artist: now
                 .and_then(|n| n.artist.clone())
                 .map(|a| a.to_string())
-                .unwrap_or_else(|| "Artista".into()),
+                .unwrap_or_else(|| crate::i18n::t("Artista").into()),
             album: now
                 .and_then(|n| n.album.clone())
                 .map(|a| a.to_string())
-                .unwrap_or_else(|| "Album".into()),
+                .unwrap_or_else(|| crate::i18n::t("Album").into()),
             cover: now.and_then(|n| n.cover.clone()).map(|c| c.bytes.clone()),
         }
     }
 
     /// Draws preview.png from the skin as it is now.
     fn write_preview(&self, cx: &App) -> Result<(), String> {
-        let skin = self.skin.as_ref().ok_or("la skin ha un errore")?;
+        let skin = self
+            .skin
+            .as_ref()
+            .ok_or(crate::i18n::t("la skin ha un errore"))?;
         let svg = doc::preview_svg(skin, &self.sample(cx), 2.0, &|name| {
             crate::assets::icon_svg(name).map(|b| String::from_utf8_lossy(b).into_owned())
         });
@@ -841,7 +844,7 @@ impl SkinEditor {
 
     fn export(&mut self, cx: &mut Context<Self>) {
         if self.problem.is_some() {
-            self.status = Some("Prima sistema l'errore della skin.".into());
+            self.status = Some(crate::i18n::t("Prima sistema l'errore della skin.").into());
             cx.notify();
             return;
         }
@@ -876,7 +879,7 @@ impl SkinEditor {
     /// Installs the skin as it is now and puts it on the mini player.
     fn use_skin(&mut self, cx: &mut Context<Self>) {
         if self.problem.is_some() {
-            self.status = Some("Prima sistema l'errore della skin.".into());
+            self.status = Some(crate::i18n::t("Prima sistema l'errore della skin.").into());
             cx.notify();
             return;
         }
@@ -898,7 +901,7 @@ impl SkinEditor {
                     })
                 });
                 skin::active(cx).update(cx, |a, cx| a.reload(cx));
-                self.status = Some("Installata e messa sul mini player.".into());
+                self.status = Some(crate::i18n::t("Installata e messa sul mini player.").into());
             }
             Err(e) => self.status = Some(format!("Non riesco a installarla: {e}").into()),
         }
@@ -906,10 +909,16 @@ impl SkinEditor {
     }
 
     fn new_skin(&mut self, cx: &mut Context<Self>) {
-        match doc::create_skin("Nuova skin") {
+        match doc::create_skin(crate::i18n::t("Nuova skin")) {
             Ok(folder) => self.open(folder, cx),
             Err(e) => {
-                self.status = Some(format!("Non riesco a creare la skin: {e}").into());
+                self.status = Some(
+                    crate::tr!(
+                        "Non riesco a creare la skin: {e}",
+                        "Can't create the skin: {e}"
+                    )
+                    .into(),
+                );
                 cx.notify();
             }
         }
@@ -920,7 +929,7 @@ impl SkinEditor {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Apri questa skin".into()),
+            prompt: Some(crate::i18n::t("Apri questa skin").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
@@ -983,7 +992,7 @@ impl SkinEditor {
             .doc
             .get("name")
             .and_then(Value::as_str)
-            .unwrap_or("Skin")
+            .unwrap_or(crate::i18n::t("Skin"))
             .to_owned()
             .into();
         let status = self
@@ -991,7 +1000,7 @@ impl SkinEditor {
             .clone()
             .map(|s| (s, theme.muted))
             .or_else(|| self.problem.clone().map(|p| (p, theme.accent_text)))
-            .unwrap_or_else(|| ("Salvato".into(), theme.faint));
+            .unwrap_or_else(|| (crate::i18n::t("Salvato").into(), theme.faint));
         div()
             .h(px(52.))
             .flex_none()
@@ -1017,23 +1026,24 @@ impl SkinEditor {
                     ),
             )
             .child(
-                self.button("ed-new", "Nuova", theme)
+                self.button("ed-new", crate::i18n::t("Nuova"), theme)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_skin(cx))),
             )
-            .child(self.button("ed-open", "Apri…", theme).on_click(cx.listener(
-                |this, e: &ClickEvent, window, cx| {
-                    this.popup = Some(Popup::Open(window.mouse_position()));
-                    let _ = e;
-                    cx.notify();
-                },
-            )))
             .child(
-                self.button("ed-undo", "Annulla", theme)
+                self.button("ed-open", crate::i18n::t("Apri…"), theme)
+                    .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                        this.popup = Some(Popup::Open(window.mouse_position()));
+                        let _ = e;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                self.button("ed-undo", crate::i18n::t("Annulla"), theme)
                     .when(self.history.is_empty(), |d| d.opacity(0.4))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.undo(cx))),
             )
             .child(
-                self.button("ed-redo", "Ripeti", theme)
+                self.button("ed-redo", crate::i18n::t("Ripeti"), theme)
                     .when(self.future.is_empty(), |d| d.opacity(0.4))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.redo(cx))),
             )
@@ -1055,7 +1065,7 @@ impl SkinEditor {
                     .gap(px(8.))
                     .text_size(px(12.))
                     .cursor_pointer()
-                    .child("Anteprima sul mini player")
+                    .child(crate::i18n::t("Anteprima sul mini player"))
                     .child(switch(self.live, theme))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         let on = !this.live;
@@ -1064,11 +1074,11 @@ impl SkinEditor {
                     })),
             )
             .child(
-                self.button("ed-export", "Esporta .lumiskin…", theme)
+                self.button("ed-export", crate::i18n::t("Esporta .lumiskin…"), theme)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.export(cx))),
             )
             .child(
-                self.button("ed-use", "Usa questa skin", theme)
+                self.button("ed-use", crate::i18n::t("Usa questa skin"), theme)
                     .bg(theme.accent)
                     .border_color(theme.accent)
                     .text_color(theme.on_accent)
@@ -1161,7 +1171,7 @@ impl SkinEditor {
                         div()
                             .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("La skin"),
+                            .child(crate::i18n::t("La skin")),
                     )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.finish_editing(cx);
@@ -1175,7 +1185,7 @@ impl SkinEditor {
                     .pb(px(4.))
                     .text_size(px(11.))
                     .text_color(theme.faint)
-                    .child("ELEMENTI (IN ALTO = DAVANTI)"),
+                    .child(crate::i18n::t("ELEMENTI (IN ALTO = DAVANTI)")),
             )
             .child(
                 div()
@@ -1191,7 +1201,7 @@ impl SkinEditor {
             )
             .child(
                 div().p(px(8.)).child(
-                    self.button("ed-add", "+ Aggiungi elemento", theme)
+                    self.button("ed-add", crate::i18n::t("+ Aggiungi elemento"), theme)
                         .w_full()
                         .justify_center()
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1325,14 +1335,14 @@ impl SkinEditor {
                     .child(
                         segments(theme)
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(segment("ed-rest", "A riposo", !self.hover_view, theme).on_click(
+                            .child(segment("ed-rest", crate::i18n::t("A riposo"), !self.hover_view, theme).on_click(
                                 cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.hover_view = false;
                                     cx.notify();
                                 }),
                             ))
                             .child(
-                                segment("ed-hover", "Col mouse sopra", self.hover_view, theme).on_click(
+                                segment("ed-hover", crate::i18n::t("Col mouse sopra"), self.hover_view, theme).on_click(
                                     cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.hover_view = true;
                                         cx.notify();
@@ -1357,7 +1367,7 @@ impl SkinEditor {
 
     fn inspector(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, fields): (SharedString, Vec<Field>) = match self.selected {
-            None => ("La skin".into(), doc::SKIN_FIELDS.to_vec()),
+            None => (crate::i18n::t("La skin").into(), doc::SKIN_FIELDS.to_vec()),
             Some(i) => {
                 let kind = self.elements()[i]
                     .get("type")
@@ -1592,13 +1602,13 @@ impl SkinEditor {
                             theme.text
                         })
                         .child(if value.is_empty() {
-                            "Nessuna".to_owned()
+                            crate::i18n::t("Nessuna").to_owned()
                         } else {
                             value.clone()
                         }),
                 )
                 .child(
-                    self.button(id("pick"), "Scegli…", theme)
+                    self.button(id("pick"), crate::i18n::t("Scegli…"), theme)
                         .px(px(8.))
                         .h(px(26.))
                         .on_click(
@@ -1749,12 +1759,16 @@ impl SkinEditor {
                     })
                     .collect();
                 items.push(
-                    item("ed-open-folder".into(), "Un'altra cartella…".into(), false)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.popup = None;
-                            this.open_other(cx)
-                        }))
-                        .into_any_element(),
+                    item(
+                        "ed-open-folder".into(),
+                        crate::i18n::t("Un'altra cartella…").into(),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.popup = None;
+                        this.open_other(cx)
+                    }))
+                    .into_any_element(),
                 );
                 (*at, items)
             }
@@ -2029,7 +2043,7 @@ impl Render for SkinEditor {
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.muted)
-                    .child("Editor skin"),
+                    .child(crate::i18n::t("Editor skin")),
             )
             .child(div().flex_1())
             .when(!cfg!(target_os = "macos"), |d| {

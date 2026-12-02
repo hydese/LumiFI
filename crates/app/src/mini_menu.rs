@@ -40,7 +40,7 @@ enum Choice {
 }
 
 fn entries(value: &Settings, cx: &App) -> Vec<Entry> {
-    let mut list = vec![Entry::Header("Dimensione")];
+    let mut list = vec![Entry::Header(crate::i18n::t("Dimensione"))];
     for &scale in mini_scales(value.mini_style) {
         list.push(Entry::Item {
             label: format!("{}%", (scale * 100.0).round()).into(),
@@ -49,11 +49,11 @@ fn entries(value: &Settings, cx: &App) -> Vec<Entry> {
         });
     }
     list.push(Entry::Separator);
-    list.push(Entry::Header("Posizione"));
+    list.push(Entry::Header(crate::i18n::t("Posizione")));
     for (label, dock) in [
-        ("Libera", Dock::Free),
-        ("Agganciata in alto", Dock::Top),
-        ("Agganciata in basso", Dock::Bottom),
+        (crate::i18n::t("Libera"), Dock::Free),
+        (crate::i18n::t("Agganciata in alto"), Dock::Top),
+        (crate::i18n::t("Agganciata in basso"), Dock::Bottom),
     ] {
         list.push(Entry::Item {
             label: label.into(),
@@ -62,15 +62,15 @@ fn entries(value: &Settings, cx: &App) -> Vec<Entry> {
         });
     }
     list.push(Entry::Item {
-        label: "Sempre in primo piano".into(),
+        label: crate::i18n::t("Sempre in primo piano").into(),
         checked: value.always_on_top,
         action: Choice::OnTop,
     });
     list.push(Entry::Separator);
-    list.push(Entry::Header("Forma"));
+    list.push(Entry::Header(crate::i18n::t("Forma")));
     for (label, style) in [
-        ("Striscia", MiniStyle::Strip),
-        ("Quadrato", MiniStyle::Square),
+        (crate::i18n::t("Striscia"), MiniStyle::Strip),
+        (crate::i18n::t("Quadrato"), MiniStyle::Square),
     ] {
         list.push(Entry::Item {
             label: label.into(),
@@ -90,9 +90,9 @@ fn entries(value: &Settings, cx: &App) -> Vec<Entry> {
     }
     list.push(Entry::Separator);
     for (label, action) in [
-        ("Impostazioni…", Choice::Settings),
-        ("Torna alla libreria", Choice::Library),
-        ("Esci da LumiFi", Choice::Quit),
+        (crate::i18n::t("Impostazioni…"), Choice::Settings),
+        (crate::i18n::t("Torna alla libreria"), Choice::Library),
+        (crate::i18n::t("Esci da LumiFi"), Choice::Quit),
     ] {
         list.push(Entry::Item {
             label: label.into(),

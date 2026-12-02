@@ -234,7 +234,7 @@ impl Playback {
         let tracks = collect_audio(&paths);
         if tracks.is_empty() {
             if !paths.is_empty() {
-                self.error = Some("Nessun file audio qui dentro".into());
+                self.error = Some(crate::i18n::t("Nessun file audio qui dentro").into());
                 cx.notify();
             }
             return;
@@ -417,8 +417,12 @@ impl Playback {
                 log::warn!("cannot play {}: {error}", path.display());
                 self.error = Some(SharedString::from(match crate::spotify::describe(path) {
                     // Spotify: the title and why, so it can be told apart from a bad file.
-                    Some(d) => format!("Non riesco a suonare «{}»: {error}", d.title),
-                    None => format!("Non riesco a suonare {}", file_name(path)),
+                    Some(d) => crate::tr!(
+                        "Non riesco a suonare «{}»: {error}",
+                        "Can't play “{}”: {error}",
+                        d.title
+                    ),
+                    None => crate::tr!("Non riesco a suonare {}", "Can't play {}", file_name(path)),
                 }));
                 self.engine.clear();
                 self.loaded = false;
@@ -1043,6 +1047,6 @@ fn describe_remote(path: &Path) -> Option<NowPlaying> {
         subtitle: subtitle.into(),
         cover,
         duration: d.duration,
-        quality: "Spotify".into(),
+        quality: crate::i18n::t("Spotify").into(),
     })
 }

@@ -138,34 +138,41 @@ impl LibraryWindow {
             (u.can_install(), u.install.clone())
         };
         let footer: SharedString = if !can_install {
-            "Questa copia di LumiFi non è installata: scarica l'installer da GitHub, da lì in poi si aggiorna da sola."
+            crate::i18n::t("Questa copia di LumiFi non è installata: scarica l'installer da GitHub, da lì in poi si aggiorna da sola.")
                 .into()
         } else {
             match &install {
-                Install::Downloading(Some(f)) => {
-                    format!("Download in corso… {}%", (f * 100.0).round() as u32).into()
+                Install::Downloading(Some(f)) => crate::tr!(
+                    "Download in corso… {}%",
+                    "Downloading… {}%",
+                    (f * 100.0).round() as u32
+                )
+                .into(),
+                Install::Downloading(None) => crate::i18n::t("Download in corso…").into(),
+                Install::Ready(_) => {
+                    crate::i18n::t("Scaricato. Riavvia LumiFi per completare.").into()
                 }
-                Install::Downloading(None) => "Download in corso…".into(),
-                Install::Ready(_) => "Scaricato. Riavvia LumiFi per completare.".into(),
-                Install::Installing => "Installazione in corso…".into(),
-                Install::Failed(reason) => {
-                    format!("L'aggiornamento non è stato installato: {reason}").into()
-                }
-                Install::None => {
-                    "Si installa in pochi secondi; quello che stai ascoltando riparte da dove era."
-                        .into()
-                }
+                Install::Installing => crate::i18n::t("Installazione in corso…").into(),
+                Install::Failed(reason) => crate::tr!(
+                    "L'aggiornamento non è stato installato: {reason}",
+                    "The update wasn't installed: {reason}"
+                )
+                .into(),
+                Install::None => crate::i18n::t(
+                    "Si installa in pochi secondi; quello che stai ascoltando riparte da dove era.",
+                )
+                .into(),
             }
         };
         let busy = matches!(install, Install::Downloading(_) | Install::Installing);
         let main_label: &'static str = if !can_install {
-            "Scarica l'installer"
+            crate::i18n::t("Scarica l'installer")
         } else if matches!(install, Install::Failed(_)) {
-            "Riprova"
+            crate::i18n::t("Riprova")
         } else if matches!(install, Install::Ready(_)) {
-            "Riavvia per aggiornare"
+            crate::i18n::t("Riavvia per aggiornare")
         } else {
-            "Aggiorna e riavvia"
+            crate::i18n::t("Aggiorna e riavvia")
         };
         modal_backdrop(theme)
             .child(
@@ -199,16 +206,20 @@ impl LibraryWindow {
                                         div()
                                             .text_size(px(18.))
                                             .font_weight(FontWeight::BOLD)
-                                            .child(format!(
+                                            .child(crate::tr!(
                                                 "È disponibile LumiFi {}",
+                                                "LumiFi {} is available",
                                                 label(&release.version)
                                             )),
                                     )
                                     .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .text_color(theme.muted)
-                                            .child(format!("Tu hai la {}", label(CURRENT))),
+                                        div().text_size(px(12.5)).text_color(theme.muted).child(
+                                            crate::tr!(
+                                                "Tu hai la {}",
+                                                "You have {}",
+                                                label(CURRENT)
+                                            ),
+                                        ),
                                     ),
                             ),
                     )
@@ -226,7 +237,7 @@ impl LibraryWindow {
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.muted)
-                                    .child("NOVITÀ"),
+                                    .child(crate::i18n::t("NOVITÀ")),
                             )
                             .children(release.notes.iter().map(|note| {
                                 div()
@@ -243,7 +254,7 @@ impl LibraryWindow {
                                     .text_size(px(12.5))
                                     .text_color(theme.accent_text)
                                     .cursor_pointer()
-                                    .child("Tutte le note su GitHub")
+                                    .child(crate::i18n::t("Tutte le note su GitHub"))
                                     .on_click({
                                         let url = url.clone();
                                         move |_, _, cx| cx.open_url(&url)
@@ -261,11 +272,12 @@ impl LibraryWindow {
                             .flex()
                             .justify_end()
                             .gap(px(8.))
-                            .child(button("update-later", "Più tardi", false, theme).on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.updates.update(cx, |u, cx| u.set_dialog(false, cx))
-                                }),
-                            ))
+                            .child(
+                                button("update-later", crate::i18n::t("Più tardi"), false, theme)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.updates.update(cx, |u, cx| u.set_dialog(false, cx))
+                                    })),
+                            )
                             .child(
                                 button("update-download", main_label, true, theme)
                                     .when(busy, |b| b.opacity(0.5))
@@ -338,12 +350,17 @@ impl LibraryWindow {
                                             .font_family(crate::theme::title_font())
                                             .text_size(px(20.))
                                             .font_weight(FontWeight::BOLD)
-                                            .child(format!("Novità di {}", release.title)),
+                                            .child(crate::tr!(
+                                                "Novità di {}",
+                                                "What's new in {}",
+                                                release.title
+                                            )),
                                     )
                                     .child(
                                         div().text_size(px(12.5)).text_color(theme.muted).child(
-                                            format!(
+                                            crate::tr!(
                                                 "Versione {}",
+                                                "Version {}",
                                                 crate::updates::label(&release.version)
                                             ),
                                         ),
@@ -403,17 +420,19 @@ impl LibraryWindow {
                             .pb(px(22.))
                             .flex()
                             .justify_end()
-                            .child(button("whats-new-ok", "Continua", true, theme).on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.whats_new = None;
-                                    this.settings.update(cx, |s, cx| {
-                                        s.update(cx, |v| {
-                                            v.seen_version = env!("CARGO_PKG_VERSION").to_owned()
-                                        })
-                                    });
-                                    cx.notify();
-                                }),
-                            )),
+                            .child(
+                                button("whats-new-ok", crate::i18n::t("Continua"), true, theme)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.whats_new = None;
+                                        this.settings.update(cx, |s, cx| {
+                                            s.update(cx, |v| {
+                                                v.seen_version =
+                                                    env!("CARGO_PKG_VERSION").to_owned()
+                                            })
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
             .into_any_element()
@@ -424,7 +443,7 @@ impl LibraryWindow {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some("Aggiungi".into()),
+            prompt: Some(crate::i18n::t("Aggiungi").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = answer.await {
@@ -485,7 +504,7 @@ impl LibraryWindow {
                     div()
                         .text_size(px(26.))
                         .font_weight(FontWeight::BOLD)
-                        .child("Benvenuto in LumiFi"),
+                        .child(crate::i18n::t("Benvenuto in LumiFi")),
                 )
                 .child(
                     div()
@@ -494,7 +513,7 @@ impl LibraryWindow {
                         .text_size(px(14.))
                         .line_height(px(21.))
                         .text_color(theme.muted)
-                        .child("Piccolo, leggero, con audio lossless in alta qualità. Quattro scelte veloci e si parte; puoi cambiarle tutte dopo."),
+                        .child(crate::i18n::t("Piccolo, leggero, con audio lossless in alta qualità. Quattro scelte veloci e si parte; puoi cambiarle tutte dopo.")),
                 )
                 .into_any_element(),
             1 => {
@@ -553,15 +572,15 @@ impl LibraryWindow {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(h1("Chiaro o scuro?"))
-                    .child(p("L'aspetto di LumiFi, nel mini player e nell'app."))
+                    .child(h1(crate::i18n::t("Chiaro o scuro?")))
+                    .child(p(crate::i18n::t("L'aspetto di LumiFi, nel mini player e nell'app.")))
                     .child(
                         div()
                             .flex()
                             .gap(px(10.))
-                            .child(card("w-dark", "Scuro", ThemeMode::Dark, dark, dark, gpui::rgb(0x18181a), cx))
-                            .child(card("w-light", "Chiaro", ThemeMode::Light, light, light, gpui::rgb(0xffffff), cx))
-                            .child(card("w-system", "Come il sistema", ThemeMode::System, dark, light, gpui::rgb(0x8b8b90), cx)),
+                            .child(card("w-dark", crate::i18n::t("Scuro"), ThemeMode::Dark, dark, dark, gpui::rgb(0x18181a), cx))
+                            .child(card("w-light", crate::i18n::t("Chiaro"), ThemeMode::Light, light, light, gpui::rgb(0xffffff), cx))
+                            .child(card("w-system", crate::i18n::t("Come il sistema"), ThemeMode::System, dark, light, gpui::rgb(0x8b8b90), cx)),
                     )
                     .into_any_element()
             }
@@ -569,16 +588,16 @@ impl LibraryWindow {
                 let data = self.library.read(cx).data();
                 let scanning = self.library.read(cx).scan_progress();
                 let found = match scanning {
-                    Some((_, found)) if found > 0 => format!("{} brani trovati finora", thousands(found)),
-                    Some(_) => "Sto cercando…".to_owned(),
-                    None => format!("{} brani trovati", thousands(data.tracks.len())),
+                    Some((_, found)) if found > 0 => crate::tr!("{} brani trovati finora", "{} songs found so far", thousands(found)),
+                    Some(_) => crate::i18n::t("Sto cercando…").to_owned(),
+                    None => crate::tr!("{} brani trovati", "{} songs found", thousands(data.tracks.len())),
                 };
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(h1("Dov'è la tua musica?"))
-                    .child(p("LumiFi legge le cartelle che scegli. Vanno bene anche dischi esterni e NAS."))
+                    .child(h1(crate::i18n::t("Dov'è la tua musica?")))
+                    .child(p(crate::i18n::t("LumiFi legge le cartelle che scegli. Vanno bene anche dischi esterni e NAS.")))
                     .child(
                         div()
                             .rounded(px(10.))
@@ -629,9 +648,9 @@ impl LibraryWindow {
                                     .hover(|d| d.bg(theme.hover))
                                     .child(icon("plus", 16., theme.muted))
                                     .child(if value.folders.is_empty() {
-                                        "Scegli una cartella"
+                                        crate::i18n::t("Scegli una cartella")
                                     } else {
-                                        "Aggiungi un'altra cartella"
+                                        crate::i18n::t("Aggiungi un'altra cartella")
                                     })
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_folder(cx))),
                             ),
@@ -643,8 +662,8 @@ impl LibraryWindow {
                 .flex()
                 .flex_col()
                 .gap(px(14.))
-                .child(h1("Colleghi i tuoi account?"))
-                .child(p("Le tue playlist accanto alla musica sul computer. Quello che non colleghi non compare nell'app."))
+                .child(h1(crate::i18n::t("Colleghi i tuoi account?")))
+                .child(p(crate::i18n::t("Le tue playlist accanto alla musica sul computer. Quello che non colleghi non compare nell'app.")))
                 .child(
                     div()
                         .rounded(px(10.))
@@ -653,10 +672,10 @@ impl LibraryWindow {
                         .overflow_hidden()
                         .children(
                             [
-                                ("Spotify", "Playlist e brani che ti piacciono. Serve Premium."),
-                                ("Apple Music", "Le playlist di Music.app. Solo su Mac."),
-                                ("YouTube Music", "Allo studio."),
-                                ("Last.fm", "Registra quello che ascolti."),
+                                (crate::i18n::t("Spotify"), crate::i18n::t("Playlist e brani che ti piacciono. Serve Premium.")),
+                                (crate::i18n::t("Apple Music"), crate::i18n::t("Le playlist di Music.app. Solo su Mac.")),
+                                (crate::i18n::t("YouTube Music"), crate::i18n::t("Allo studio.")),
+                                (crate::i18n::t("Last.fm"), crate::i18n::t("Registra quello che ascolti.")),
                             ]
                             .into_iter()
                             .enumerate()
@@ -677,11 +696,11 @@ impl LibraryWindow {
                                             .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                                             .child(div().text_size(px(12.)).text_color(theme.muted).child(hint)),
                                     )
-                                    .child(badge("In arrivo", theme))
+                                    .child(badge(crate::i18n::t("In arrivo"), theme))
                             }),
                         ),
                 )
-                .child(div().text_size(px(12.)).text_color(theme.muted).child("Quando arrivano li trovi in Impostazioni › Servizi."))
+                .child(div().text_size(px(12.)).text_color(theme.muted).child(crate::i18n::t("Quando arrivano li trovi in Impostazioni › Servizi.")))
                 .into_any_element(),
             _ => {
                 let mode_card = |id: &'static str, title: &'static str, hint: &'static str, on: bool, soon: bool| {
@@ -708,38 +727,38 @@ impl LibraryWindow {
                                 .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
                                 .child(div().text_size(px(12.5)).line_height(px(18.)).text_color(theme.muted).child(hint)),
                         )
-                        .when(soon, |d| d.child(badge("In arrivo", theme)))
+                        .when(soon, |d| d.child(badge(crate::i18n::t("In arrivo"), theme)))
                 };
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(h1("Come deve aggiornarsi LumiFi?"))
-                    .child(p("Le nuove versioni portano correzioni e novità. Musica e playlist restano sempre."))
+                    .child(h1(crate::i18n::t("Come deve aggiornarsi LumiFi?")))
+                    .child(p(crate::i18n::t("Le nuove versioni portano correzioni e novità. Musica e playlist restano sempre.")))
                     .child(mode_card(
                         "w-auto",
-                        "Automaticamente",
-                        "Scaricate in silenzio e installate quando chiudi LumiFi. Non devi pensarci.",
+                        crate::i18n::t("Automaticamente"),
+                        crate::i18n::t("Scaricate in silenzio e installate quando chiudi LumiFi. Non devi pensarci."),
                         false,
                         true,
                     ))
                     .child(
                         mode_card(
                             "w-ask",
-                            "Chiedimi prima",
-                            "LumiFi ti avvisa di una nuova versione con il pulsante Aggiorna.",
+                            crate::i18n::t("Chiedimi prima"),
+                            crate::i18n::t("LumiFi ti avvisa di una nuova versione con il pulsante Aggiorna."),
                             true,
                             false,
                         ),
                     )
-                    .child(div().text_size(px(12.)).text_color(theme.muted).child("Puoi cambiarlo in Impostazioni › Generale."))
+                    .child(div().text_size(px(12.)).text_color(theme.muted).child(crate::i18n::t("Puoi cambiarlo in Impostazioni › Generale.")))
                     .into_any_element()
             }
         };
         let next_label: SharedString = match step {
-            0 => "Iniziamo".into(),
-            s if s + 1 == WELCOME_STEPS => "Inizia ad ascoltare".into(),
-            _ => "Avanti".into(),
+            0 => crate::i18n::t("Iniziamo").into(),
+            s if s + 1 == WELCOME_STEPS => crate::i18n::t("Inizia ad ascoltare").into(),
+            _ => crate::i18n::t("Avanti").into(),
         };
         modal_backdrop(theme)
             .child(
@@ -786,7 +805,7 @@ impl LibraryWindow {
                                     .text_color(theme.muted)
                                     .cursor_pointer()
                                     .hover(|d| d.bg(theme.hover))
-                                    .child("Indietro")
+                                    .child(crate::i18n::t("Indietro"))
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.welcome = Some(step - 1);
                                         cx.notify();

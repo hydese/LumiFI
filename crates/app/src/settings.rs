@@ -313,6 +313,8 @@ pub struct Settings {
     /// The colour of the cover playing behind the library and the mini player: 0 off,
     /// 1 tenue, 2 normale, 3 forte.
     pub cover_glow: u8,
+    /// The interface's language: "it", "en", or empty to follow the computer.
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -349,6 +351,7 @@ impl Default for Settings {
             accent: String::new(),
             cover_glow: 2,
             crossfade: 0,
+            language: String::new(),
         }
     }
 }

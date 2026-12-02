@@ -44,9 +44,9 @@ pub fn current() -> Option<Release> {
 /// The label of a tag, as LumiPDF writes it.
 pub fn tag_label(tag: &str) -> &'static str {
     match tag {
-        "new" => "Nuovo",
-        "better" => "Migliorato",
-        _ => "Corretto",
+        "new" => crate::i18n::t("Nuovo"),
+        "better" => crate::i18n::t("Migliorato"),
+        _ => crate::i18n::t("Corretto"),
     }
 }
 

@@ -176,13 +176,13 @@ impl LibraryWindow {
         let mut items = Vec::new();
         let play = id.clone();
         items.push(MenuItem::new(
-            "Riproduci",
+            crate::i18n::t("Riproduci"),
             Some("play"),
             move |this, _, cx| this.play_sp_playlist(&play, false, cx),
         ));
         let shuffle = id.clone();
         items.push(MenuItem::new(
-            "Casuale",
+            crate::i18n::t("Casuale"),
             Some("shuffle"),
             move |this, _, cx| this.play_sp_playlist(&shuffle, true, cx),
         ));
@@ -191,9 +191,9 @@ impl LibraryWindow {
             items.push(
                 MenuItem::new(
                     if pinned {
-                        "Togli dalla barra laterale"
+                        crate::i18n::t("Togli dalla barra laterale")
                     } else {
-                        "Fissa nella barra laterale"
+                        crate::i18n::t("Fissa nella barra laterale")
                     },
                     Some("pin"),
                     move |this, _, cx| this.toggle_pin(&pin, cx),
@@ -205,7 +205,7 @@ impl LibraryWindow {
             let edit = id.clone();
             items.push(
                 MenuItem::new(
-                    "Modifica dettagli…",
+                    crate::i18n::t("Modifica dettagli…"),
                     Some("edit"),
                     move |this, window, cx| this.open_sp_editor(Some(edit.clone()), window, cx),
                 )
@@ -217,9 +217,9 @@ impl LibraryWindow {
             items.push(
                 MenuItem::new(
                     if editable {
-                        "Elimina playlist"
+                        crate::i18n::t("Elimina playlist")
                     } else {
-                        "Togli dalla libreria"
+                        crate::i18n::t("Togli dalla libreria")
                     },
                     Some("trash"),
                     move |this, _, cx| this.delete_sp_playlist(&delete, cx),
@@ -229,9 +229,11 @@ impl LibraryWindow {
         } else {
             let follow = id.clone();
             items.push(
-                MenuItem::new("Salva nella libreria", Some("plus"), move |this, _, cx| {
-                    this.follow_sp_playlist(&follow, cx)
-                })
+                MenuItem::new(
+                    crate::i18n::t("Salva nella libreria"),
+                    Some("plus"),
+                    move |this, _, cx| this.follow_sp_playlist(&follow, cx),
+                )
                 .separated(),
             );
         }
@@ -330,7 +332,7 @@ impl LibraryWindow {
                             .font_family(crate::theme::title_font())
                             .text_size(px(34.))
                             .font_weight(FontWeight::EXTRA_BOLD)
-                            .child("Playlist Spotify"),
+                            .child(crate::i18n::t("Playlist Spotify")),
                     )
                     .child(div().text_color(theme.muted).child(thousands(count)))
                     .child(div().flex_1())
@@ -348,10 +350,18 @@ impl LibraryWindow {
                             .child(div().flex_1().min_w_0().child(self.sp_filter.clone())),
                     )
                     .child(
-                        super::spotify_pages::pill("sp-new", "Nuova playlist", "plus", true, theme)
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        super::spotify_pages::pill(
+                            "sp-new",
+                            crate::i18n::t("Nuova playlist"),
+                            "plus",
+                            true,
+                            theme,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.open_sp_editor(None, window, cx)
-                            })),
+                            }),
+                        ),
                     ),
             )
             .children(groups.into_iter().map(|(folder, ids)| {

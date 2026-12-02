@@ -418,11 +418,13 @@ pub fn problems(theme: &Theme) -> Vec<String> {
     let ground = over(theme.ground, rgb(0x000000));
     let surface = over(theme.surface, ground);
     let mut out = Vec::new();
-    let mut check = |what: &str, fg: Rgba, bg: Rgba, min: f32| {
+    let mut check = |what: &'static str, fg: Rgba, bg: Rgba, min: f32| {
         let ratio = contrast(over(fg, bg), bg);
         if ratio < min {
-            out.push(format!(
+            let what = crate::i18n::t(what);
+            out.push(crate::tr!(
                 "{what} si legge poco (contrasto {:.1}:1, ne serve almeno {}:1)",
+                "{what} is hard to read (contrast {:.1}:1, needs at least {}:1)",
                 ratio,
                 if min.fract() == 0.0 {
                     format!("{min:.0}")
