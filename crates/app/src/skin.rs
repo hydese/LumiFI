@@ -61,6 +61,8 @@ pub enum Shape {
     Polygon(Vec<(f32, f32)>),
     /// A picture as big as the skin: where it is see-through, so is the window.
     Mask(PathBuf),
+    /// A rectangle with round corners of this radius, in points (LumiFi's own strip).
+    Round(f32),
 }
 
 #[derive(Clone, Debug)]
@@ -1092,18 +1094,40 @@ pub fn install(file: &Path) -> Result<String, SkinError> {
                 .or_else(|_| err(crate::i18n::t("Non riesco a scrivere la skin.")))?;
         }
         let skin = load(&staging)?;
-        let mut folder = folder_name(&skin.name);
-        // Same name as one installed: it is an update, it replaces it.
-        let target = root.join(&folder);
-        if target.exists() && std::fs::remove_dir_all(&target).is_err() {
-            folder = format!("{folder}-{}", std::process::id());
-        }
+        let folder = free_folder(&root, &skin, &staging);
         std::fs::rename(&staging, root.join(&folder))
             .or_else(|_| err(crate::i18n::t("Non riesco a installare la skin.")))?;
         Ok(folder)
     })();
     let _ = std::fs::remove_dir_all(&staging);
     result
+}
+
+/// Where a skin being installed goes. The very same skin again, or a new version of it (same
+/// author, another version number), replaces the old one; any other skin whose name is already
+/// taken (say an edited copy) gets its own folder, "name-2", "name-3"…, so both stay.
+fn free_folder(root: &Path, skin: &Skin, staging: &Path) -> String {
+    let base = folder_name(&skin.name);
+    let text = |p: &Path| std::fs::read(p.join("skin.json")).ok();
+    let mut n = 1;
+    loop {
+        let folder = if n == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{n}")
+        };
+        let target = root.join(&folder);
+        if !target.exists() {
+            return folder;
+        }
+        let identical = text(&target).is_some() && text(&target) == text(staging);
+        let update =
+            load(&target).is_ok_and(|old| old.author == skin.author && old.version != skin.version);
+        if (identical || update) && std::fs::remove_dir_all(&target).is_ok() {
+            return folder;
+        }
+        n += 1;
+    }
 }
 
 /// When every file of the zip sits in one folder, that folder.
@@ -1178,6 +1202,39 @@ pub const EXAMPLE: &[(&str, &[u8])] = &[
 ];
 
 /// Puts the example skin among the installed ones (replacing an older copy). Returns its folder.
+/// The folder of the square mini player, a skin that comes with LumiFi.
+pub const SQUARE: &str = "quadrato";
+
+const SQUARE_FILES: &[(&str, &[u8])] =
+    &[("skin.json", include_bytes!("../skins/quadrato/skin.json"))];
+
+/// Puts the skins that come with LumiFi among the installed ones, if missing or older.
+pub fn install_bundled() {
+    let folder = skins_dir().join(SQUARE);
+    let bundled = std::str::from_utf8(SQUARE_FILES[0].1)
+        .ok()
+        .and_then(|text| parse(text, &folder).ok());
+    let current = load(&folder).ok();
+    let fresh = match (&current, &bundled) {
+        (Some(current), Some(bundled)) => {
+            current.author == bundled.author && current.version != bundled.version
+        }
+        (None, _) => true,
+        _ => false,
+    };
+    if !fresh {
+        return;
+    }
+    if std::fs::create_dir_all(&folder).is_err() {
+        return;
+    }
+    for (name, bytes) in SQUARE_FILES {
+        if let Err(error) = std::fs::write(folder.join(name), bytes) {
+            log::warn!("cannot write the square skin: {error}");
+        }
+    }
+}
+
 pub fn install_example() -> Result<String, SkinError> {
     let folder = skins_dir().join("esempio");
     std::fs::create_dir_all(&folder).or_else(|_| {
@@ -1357,6 +1414,16 @@ pub fn take_dropped(paths: &[PathBuf], cx: &mut gpui::App) -> bool {
         });
     }
     true
+}
+
+#[cfg(test)]
+mod bundled_tests {
+    #[test]
+    fn the_square_skin_reads() {
+        let text = std::str::from_utf8(super::SQUARE_FILES[0].1).unwrap();
+        let skin = super::parse(text, std::path::Path::new("."));
+        assert!(skin.is_ok(), "{:?}", skin.err());
+    }
 }
 
 #[cfg(test)]

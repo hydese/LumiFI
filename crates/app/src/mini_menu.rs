@@ -8,7 +8,7 @@ use gpui::{
     prelude::*, px, size,
 };
 
-use crate::settings::{Dock, MiniStyle, Settings, fit_scale, mini_scales, settings};
+use crate::settings::{Dock, Settings, mini_scales, settings};
 use crate::theme::Theme;
 use crate::widgets::icon;
 
@@ -32,8 +32,9 @@ enum Choice {
     Scale(f32),
     OnTop,
     Dock(Dock),
-    Style(MiniStyle),
     Settings,
+    Equalizer,
+    Queue,
     Library,
     Quit,
 }
@@ -66,28 +67,15 @@ fn entries(value: &Settings, cx: &App) -> Vec<Entry> {
         action: Choice::OnTop,
     });
     list.push(Entry::Separator);
-    list.push(Entry::Header(crate::i18n::t("Forma")));
-    for (label, style) in [
-        (crate::i18n::t("Striscia"), MiniStyle::Strip),
-        (crate::i18n::t("Quadrato"), MiniStyle::Square),
-    ] {
-        list.push(Entry::Item {
-            label: label.into(),
-            checked: value.mini_style == style
-                && value.skin.is_empty()
-                && value.skin_folder.is_none(),
-            action: Choice::Style(style),
-        });
-    }
-    // The skin on, if any: picking the strip or the square puts it away.
+    // The skin on, if any (the skins are chosen in the settings).
     if let Some(skin) = crate::skin::active(cx).read(cx).skin.clone() {
         list.push(Entry::Item {
             label: format!("Skin: {}", skin.name).into(),
             checked: true,
             action: Choice::Settings,
         });
+        list.push(Entry::Separator);
     }
-    list.push(Entry::Separator);
     for (label, action) in [
         (crate::i18n::t("Impostazioni…"), Choice::Settings),
         (crate::i18n::t("Torna alla libreria"), Choice::Library),
@@ -100,6 +88,36 @@ fn entries(value: &Settings, cx: &App) -> Vec<Entry> {
         });
     }
     list
+}
+
+/// The strip's "⋯" menu: the equalizer and the docked queue.
+fn more_entries(value: &Settings, cx: &App) -> Vec<Entry> {
+    vec![
+        Entry::Item {
+            label: crate::i18n::t("Equalizzatore").into(),
+            checked: crate::windows::equalizer_is_open(cx),
+            action: Choice::Equalizer,
+        },
+        Entry::Item {
+            label: crate::i18n::t("Coda").into(),
+            checked: value.strip_queue,
+            action: Choice::Queue,
+        },
+    ]
+}
+
+/// Which menu: the right-click one, or the strip's "⋯".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Full,
+    More,
+}
+
+fn list_for(kind: Kind, value: &Settings, cx: &App) -> Vec<Entry> {
+    match kind {
+        Kind::Full => entries(value, cx),
+        Kind::More => more_entries(value, cx),
+    }
 }
 
 fn height(list: &[Entry]) -> f32 {
@@ -115,10 +133,11 @@ fn height(list: &[Entry]) -> f32 {
 
 /// Opens the menu at `at` (screen coordinates), kept inside `area` (the visible screen) when
 /// known: near the bottom it opens upwards, near the right edge to the left.
-pub fn open(at: Point<Pixels>, area: Option<Bounds<Pixels>>, cx: &mut App) {
+pub fn open(at: Point<Pixels>, area: Option<Bounds<Pixels>>, kind: Kind, cx: &mut App) {
     let value = settings(cx).read(cx).value.clone();
-    let list = entries(&value, cx);
-    let menu = size(px(WIDTH), px(height(&list)));
+    let list = list_for(kind, &value, cx);
+    let width = if kind == Kind::More { 180.0 } else { WIDTH };
+    let menu = size(px(width), px(height(&list)));
     let mut origin = at;
     if let Some(area) = area {
         let right = area.origin.x + area.size.width;
@@ -148,19 +167,21 @@ pub fn open(at: Point<Pixels>, area: Option<Bounds<Pixels>>, cx: &mut App) {
         app_id: Some("lumifi".into()),
         ..Default::default()
     };
-    if let Err(error) = cx.open_window(options, |window, cx| cx.new(|cx| MiniMenu::new(window, cx)))
-    {
+    if let Err(error) = cx.open_window(options, |window, cx| {
+        cx.new(|cx| MiniMenu::new(kind, window, cx))
+    }) {
         log::warn!("cannot open the mini player menu: {error}");
     }
 }
 
 pub struct MiniMenu {
+    kind: Kind,
     focus: FocusHandle,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl MiniMenu {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let subscriptions = vec![cx.observe_window_activation(window, |_, window, _| {
@@ -170,6 +191,7 @@ impl MiniMenu {
             }
         })];
         Self {
+            kind,
             focus,
             _subscriptions: subscriptions,
         }
@@ -186,14 +208,10 @@ impl MiniMenu {
                 s.update(cx, |v| v.always_on_top = !v.always_on_top)
             }),
             Choice::Dock(dock) => settings.update(cx, |s, cx| s.update(cx, |v| v.mini_dock = dock)),
-            Choice::Style(style) => settings.update(cx, |s, cx| {
-                s.update(cx, |v| {
-                    v.mini_style = style;
-                    v.mini_scale = fit_scale(style, v.mini_scale);
-                    v.skin.clear();
-                    v.skin_folder = None;
-                })
-            }),
+            Choice::Equalizer => cx.defer(crate::windows::toggle_equalizer),
+            Choice::Queue => {
+                settings.update(cx, |s, cx| s.update(cx, |v| v.strip_queue = !v.strip_queue))
+            }
             // Called directly: an action sent from here would go to this menu, which is
             // already closed, and get lost.
             Choice::Settings => cx.defer(|cx| crate::windows::open_settings(None, cx)),
@@ -207,7 +225,7 @@ impl Render for MiniMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(window, cx);
         let value = settings(cx).read(cx).value.clone();
-        let list = entries(&value, cx);
+        let list = list_for(self.kind, &value, cx);
         div()
             .id("mini-menu")
             .track_focus(&self.focus)

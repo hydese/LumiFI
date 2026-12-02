@@ -43,6 +43,12 @@ pub fn strength(level: u8, dark: bool) -> f32 {
     }
 }
 
+/// The key a track's glow is kept under.
+pub fn key_of(path: &std::path::Path) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault};
+    BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default().hash_one(path)
+}
+
 /// The song playing and its cover, for [`Fade::layers`].
 pub fn playing(
     playback: &gpui::Entity<Playback>,
@@ -72,11 +78,7 @@ impl Fade {
     ) -> Vec<AnyElement> {
         let wanted = if strength > 0.0 {
             now.map(|(path, image)| {
-                let key = {
-                    use std::hash::{BuildHasher, BuildHasherDefault};
-                    BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default()
-                        .hash_one(&path)
-                };
+                let key = key_of(&path);
                 (key, for_cover(key, move || image.bytes.clone()))
             })
         } else {
@@ -140,7 +142,7 @@ pub fn for_cover(id: u64, bytes: impl FnOnce() -> Vec<u8>) -> Option<PathBuf> {
     if let Some(found) = glows.get(&id) {
         return found.clone();
     }
-    let path = folder().join(format!("{id:016x}-3.png"));
+    let path = folder().join(format!("{id:016x}-4.png"));
     if path.is_file() {
         glows.insert(id, Some(path.clone()));
         return Some(path);
@@ -187,36 +189,142 @@ fn to_srgb(c: f32) -> u8 {
 /// over it in the dark theme, light enough to show; the light theme draws it fainter.
 const TARGET_LUMINANCE: f32 = 0.12;
 
-/// A wash of the cover's colours over the whole window: strongest at the top, gone by the
-/// bottom, with no edge anywhere. Every colour is brought to the same brightness, so a pale or
-/// grey cover never washes the text out; covers with little colour give only a hint of it.
-fn make(bytes: &[u8]) -> anyhow::Result<RgbaImage> {
-    let cover = image::load_from_memory(bytes)?;
-    let mut small = cover.thumbnail_exact(6, 4).to_rgba8();
-    let mut chroma_sum = 0.0;
-    for pixel in small.pixels_mut() {
-        let Rgba([r, g, b, _]) = *pixel;
-        let max = r.max(g).max(b) as f32 / 255.0;
-        let min = r.min(g).min(b) as f32 / 255.0;
-        chroma_sum += max - min;
-        let (lr, lg, lb) = (to_linear(r), to_linear(g), to_linear(b));
-        let y = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
-        let k = if y > 0.0005 {
-            TARGET_LUMINANCE / y
+static COLOURS: Mutex<Option<HashMap<u64, Option<[gpui::Hsla; 2]>>>> = Mutex::new(None);
+
+/// The two colours of a cover's glow, ready for a gradient (the strip mini player). Worked out
+/// in the background the first time; until then `None`. A cover without colour gives `None`.
+pub fn colours(id: u64, bytes: impl FnOnce() -> Vec<u8>) -> Option<[gpui::Hsla; 2]> {
+    let mut map = COLOURS.lock().ok()?;
+    let map = map.get_or_insert_with(HashMap::new);
+    if let Some(found) = map.get(&id) {
+        return *found;
+    }
+    map.insert(id, None);
+    let bytes = bytes();
+    std::thread::spawn(move || {
+        let found = image::load_from_memory(&bytes).ok().and_then(|cover| {
+            let colours = vivid_colours(&cover);
+            let pick = |c: [f32; 3]| {
+                let Rgba([r, g, b, _]) = vivid(c);
+                gpui::Hsla::from(gpui::Rgba {
+                    r: r as f32 / 255.0,
+                    g: g as f32 / 255.0,
+                    b: b as f32 / 255.0,
+                    a: 1.0,
+                })
+            };
+            match colours.as_slice() {
+                [] => None,
+                [one] => Some([pick(*one), pick(*one)]),
+                [one, two, ..] => Some([pick(*one), pick(*two)]),
+            }
+        });
+        if let Ok(mut map) = COLOURS.lock() {
+            map.get_or_insert_with(HashMap::new).insert(id, found);
+        }
+        crate::spotify::changed();
+    });
+    None
+}
+
+/// The cover's most vivid colours: a hue that is both strong and present wins over large
+/// plain areas, so a white cover with a pink and a blue mark gives pink and blue. Up to two
+/// colours, far enough apart in hue; none for a cover without colour.
+fn vivid_colours(cover: &image::DynamicImage) -> Vec<[f32; 3]> {
+    let small = cover.thumbnail_exact(48, 48).to_rgb8();
+    // Twelve hue buckets: weight, and the colour summed by weight.
+    let mut buckets = [(0.0f32, [0.0f32; 3]); 12];
+    let mut total = 0.0;
+    for pixel in small.pixels() {
+        let [r, g, b] = pixel.0.map(|c| c as f32 / 255.0);
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let chroma = max - min;
+        total += 1.0;
+        if max < 0.12 || chroma < 0.12 {
+            continue;
+        }
+        let hue = if max == r {
+            ((g - b) / chroma).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / chroma + 2.0
+        } else {
+            (r - g) / chroma + 4.0
+        } * 60.0;
+        let saturation = chroma / max;
+        let weight = saturation * saturation * chroma;
+        let bucket = &mut buckets[((hue / 30.0) as usize).min(11)];
+        bucket.0 += weight;
+        bucket.1[0] += r * weight;
+        bucket.1[1] += g * weight;
+        bucket.1[2] += b * weight;
+    }
+    let mut order: Vec<usize> = (0..12).collect();
+    order.sort_by(|a, b| buckets[*b].0.total_cmp(&buckets[*a].0));
+    // Less than about 1 % of the cover in colour: it has none.
+    let first = order[0];
+    if buckets[first].0 < total * 0.01 {
+        return Vec::new();
+    }
+    let colour = |i: usize| buckets[i].1.map(|c| c / buckets[i].0);
+    let mut out = vec![colour(first)];
+    let apart = |a: usize, b: usize| {
+        let d = a.abs_diff(b);
+        d.min(12 - d) >= 2
+    };
+    if let Some(&second) = order[1..]
+        .iter()
+        .find(|&&i| apart(i, first) && buckets[i].0 >= buckets[first].0 * 0.12)
+    {
+        out.push(colour(second));
+    }
+    out
+}
+
+/// The colour made vivid (strong saturation) and brought to the wash's brightness.
+fn vivid(rgb: [f32; 3]) -> Rgba<u8> {
+    let [r, g, b] = rgb;
+    let max = r.max(g).max(b).max(1e-4);
+    let min = r.min(g).min(b);
+    // Push the saturation up to at least 0.8, keeping the hue.
+    let saturation = ((max - min) / max).max(0.8);
+    let stretch = |c: f32| {
+        let t = if max - min > 1e-4 {
+            (c - min) / (max - min)
         } else {
             0.0
         };
-        let (lr, lg, lb) = if k > 0.0 {
-            (lr * k, lg * k, lb * k)
-        } else {
-            (TARGET_LUMINANCE, TARGET_LUMINANCE, TARGET_LUMINANCE)
-        };
-        *pixel = Rgba([to_srgb(lr), to_srgb(lg), to_srgb(lb), 255]);
-    }
-    // Grey, black-and-white covers: a hint; colourful ones: full.
-    let chroma = chroma_sum / 24.0;
-    let strength = (0.3 + chroma * 2.2).min(1.0);
-    let spread = imageops::resize(&small, WIDTH, HEIGHT, imageops::FilterType::Triangle);
+        max * (1.0 - saturation * (1.0 - t))
+    };
+    let (lr, lg, lb) = (
+        to_linear((stretch(r) * 255.0) as u8),
+        to_linear((stretch(g) * 255.0) as u8),
+        to_linear((stretch(b) * 255.0) as u8),
+    );
+    let y = (0.2126 * lr + 0.7152 * lg + 0.0722 * lb).max(1e-4);
+    let k = TARGET_LUMINANCE / y;
+    Rgba([to_srgb(lr * k), to_srgb(lg * k), to_srgb(lb * k), 255])
+}
+
+/// A wash of the cover's most vivid colours over the whole window: one on the left, one on the
+/// right (or one everywhere), strongest at the top and gone by the bottom, with no edge
+/// anywhere. Always dark enough to read white text on it. A cover without colour gives a faint
+/// grey.
+fn make(bytes: &[u8]) -> anyhow::Result<RgbaImage> {
+    let cover = image::load_from_memory(bytes)?;
+    let colours = vivid_colours(&cover);
+    let (row, strength) = match colours.as_slice() {
+        [] => {
+            let grey = to_srgb(TARGET_LUMINANCE);
+            (vec![Rgba([grey, grey, grey, 255]); 2], 0.35)
+        }
+        [one] => (vec![vivid(*one); 2], 1.0),
+        [one, two, ..] => (vec![vivid(*one), vivid(*two)], 1.0),
+    };
+    let mut seed = RgbaImage::new(2, 1);
+    seed.put_pixel(0, 0, row[0]);
+    seed.put_pixel(1, 0, row[1]);
+    let spread = imageops::resize(&seed, WIDTH, HEIGHT, imageops::FilterType::Triangle);
     let mut soft = imageops::blur(&spread, 22.0);
     for (_, y, pixel) in soft.enumerate_pixels_mut() {
         let t = (y as f32 / (HEIGHT as f32 * 0.85)).min(1.0);
@@ -256,6 +364,32 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         png
+    }
+
+    #[test]
+    fn small_vivid_marks_win_over_white() {
+        // White cover with a pink mark on the left and a blue one on the right.
+        let mut picture = image::RgbImage::from_pixel(60, 60, image::Rgb([245, 245, 245]));
+        for y in 20..32 {
+            for x in 4..14 {
+                picture.put_pixel(x, y, image::Rgb([240, 60, 160]));
+            }
+            for x in 46..56 {
+                picture.put_pixel(x, y, image::Rgb([40, 150, 240]));
+            }
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let glow = make(&png).unwrap();
+        let Rgba([lr, lg, lb, la]) = *glow.get_pixel(0, 0);
+        let Rgba([rr, rg, rb, _]) = *glow.get_pixel(WIDTH - 1, 0);
+        // One side pink (red and blue over green), the other blue.
+        let pinkish = (lr > lg && lb > lg) || (rr > rg && rb > rg);
+        let bluish = (lb > lr && lb > lg) || (rb > rr && rb > rg);
+        assert!(pinkish && bluish, "{:?} {:?}", (lr, lg, lb), (rr, rg, rb));
+        assert!(la > 200, "a vivid cover gives the full wash");
     }
 
     #[test]

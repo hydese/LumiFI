@@ -13,7 +13,7 @@ use lumifi_engine::output::{DeviceInfo, list_devices};
 
 use crate::library::{Library, library};
 use crate::playback::playback;
-use crate::settings::{GainMode, MiniStyle, Settings, SettingsModel, StartWith, settings};
+use crate::settings::{GainMode, Settings, SettingsModel, StartWith, settings};
 use crate::theme::{Theme, ThemeMode};
 use crate::updates::{Install, UpdateState, updates};
 use crate::widgets::{badge, icon, logo, radio, segment, segments, switch};
@@ -140,26 +140,28 @@ impl SettingsPage {
         let answer = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
+            multiple: true,
             prompt: Some(crate::i18n::t("Installa").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = answer.await else {
                 return;
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| match crate::skin::install(&path) {
-                Ok(folder) => {
-                    this.skin_problem = None;
-                    this.skins = crate::skin::installed();
+            let _ = this.update(cx, |this, cx| {
+                let mut last = None;
+                let mut problem = None;
+                for path in &paths {
+                    match crate::skin::install(path) {
+                        Ok(folder) => last = Some(folder),
+                        Err(e) => problem = Some(e.0),
+                    }
+                }
+                this.skin_problem = problem.map(Into::into);
+                this.skins = crate::skin::installed();
+                if let Some(folder) = last {
                     this.choose_skin(folder, cx);
                 }
-                Err(e) => {
-                    this.skin_problem = Some(e.0.into());
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
@@ -1069,9 +1071,7 @@ impl SettingsPage {
 
     fn appearance(&self, value: &Settings, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mode = value.theme;
-        let style = value.mini_style;
         let on_top = value.always_on_top;
-        let no_skin = value.skin.is_empty() && value.skin_folder.is_none();
         let theme_segment = |id: &'static str,
                              label: &'static str,
                              m: ThemeMode,
@@ -1080,53 +1080,6 @@ impl SettingsPage {
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.change(cx, |v| v.theme = m)),
             )
         };
-        let mini_card =
-            |id: &'static str, label: &'static str, s: MiniStyle, cx: &mut Context<Self>| {
-                let selected = style == s && no_skin;
-                div()
-                    .id(id)
-                    .flex_1()
-                    .p(px(12.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .when(selected, |d| {
-                        d.border_color(theme.accent).bg(theme.accent_soft)
-                    })
-                    .when(!selected, |d| {
-                        d.border_color(theme.hairline).hover(|d| d.bg(theme.hover))
-                    })
-                    .cursor_pointer()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .h(px(118.))
-                            .rounded(px(8.))
-                            .bg(theme.ground)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(mini_preview(s, theme)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(radio(selected, theme))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(label)),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.change(cx, |v| {
-                            v.mini_style = s;
-                            v.mini_scale = crate::settings::fit_scale(s, v.mini_scale);
-                            // Choosing LumiFi's own player puts the skin away.
-                            v.skin.clear();
-                            v.skin_folder = None;
-                        })
-                    }))
-            };
         div()
             .w_full()
             .flex()
@@ -1173,26 +1126,7 @@ impl SettingsPage {
                 ],
             ))
             .child(self.themes_block(value, theme, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.muted)
-                            .child(crate::i18n::t("Mini player")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(12.))
-                            .child(mini_card("mini-strip", crate::i18n::t("Striscia"), MiniStyle::Strip, cx))
-                            .child(mini_card("mini-square", crate::i18n::t("Quadrato"), MiniStyle::Square, cx)),
-                    ),
-            )
+            // The mini player is the strip; the square and the others are skins.
             .child(self.skins_block(value, theme, cx))
             .child(group(
                 "",
@@ -1510,98 +1444,6 @@ impl SettingsPage {
                     .child(crate::i18n::t("Una skin si installa anche trascinando il file .lumiskin su LumiFi. Se una skin non si carica, torna il mini player di LumiFi.")),
             )
             .into_any_element()
-    }
-}
-
-/// A tiny drawing of each mini player shape, for the choice in Aspetto. The square is shown at
-/// rest (only the title and the bar).
-fn mini_preview(style: MiniStyle, theme: &Theme) -> AnyElement {
-    let logo_box = |size: f32| {
-        div()
-            .size_full()
-            .bg(theme.accent)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon("waves", size, theme.on_accent))
-    };
-    let progress = |_bars: usize, h: f32| {
-        div().h(px(h)).flex().items_center().child(
-            div()
-                .w_full()
-                .h(px(3.))
-                .rounded(px(1.5))
-                .bg(theme.track)
-                .child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative(0.4))
-                        .rounded(px(1.5))
-                        .bg(theme.accent),
-                ),
-        )
-    };
-    match style {
-        MiniStyle::Strip => div()
-            .w(px(240.))
-            .h(px(36.))
-            .rounded(px(7.))
-            .overflow_hidden()
-            .bg(theme.surface)
-            .border_1()
-            .border_color(theme.hairline)
-            .flex()
-            .items_center()
-            .child(div().size(px(36.)).flex_none().child(logo_box(26.)))
-            .child(
-                div()
-                    .flex_1()
-                    .px(px(6.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .child(div().h(px(4.)).w(px(46.)).rounded(px(2.)).bg(theme.muted))
-                    .child(progress(13, 9.)),
-            )
-            .child(
-                div()
-                    .size(px(18.))
-                    .mr(px(8.))
-                    .rounded_full()
-                    .bg(theme.accent),
-            )
-            .into_any_element(),
-        MiniStyle::Square => div()
-            .size(px(100.))
-            .rounded(px(8.))
-            .overflow_hidden()
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(70.))
-                    .child(logo_box(44.)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(30.))
-                    .px(px(7.))
-                    .bg(theme.scrim)
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .gap(px(4.))
-                    .child(div().h(px(4.)).w(px(40.)).rounded(px(2.)).bg(theme.muted))
-                    .child(progress(16, 7.)),
-            )
-            .into_any_element(),
     }
 }
 

@@ -31,7 +31,7 @@ const SQUARE_EXTRA: f32 = 100.0;
 /// The design's size of each shape, in points at 100%.
 pub fn base_size(style: MiniStyle) -> (f32, f32) {
     match style {
-        MiniStyle::Strip => (480.0, 72.0),
+        MiniStyle::Strip => (500.0, 72.0),
         MiniStyle::Square => (280.0, 280.0),
     }
 }
@@ -479,7 +479,7 @@ impl MiniPlayer {
     fn open_menu(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let at = window.bounds().origin + event.position;
         let area = platform::work_area(window).or_else(|| window.display(cx).map(|d| d.bounds()));
-        cx.defer(move |cx| mini_menu::open(at, area, cx));
+        cx.defer(move |cx| mini_menu::open(at, area, crate::mini_menu::Kind::Full, cx));
     }
 }
 
@@ -488,11 +488,14 @@ impl Render for MiniPlayer {
         // The rem carries the scale: every length below is in design points through `u`.
         window.set_rem_size(px(16.0 * self.scale));
         let theme = Theme::current(window, cx);
-        let shape = self
-            .skin
-            .as_ref()
-            .map(|s| s.shape.clone())
-            .unwrap_or_default();
+        let shape = match &self.skin {
+            Some(skin) => skin.shape.clone(),
+            // LumiFi's strip is a pill: on Windows the window takes its shape.
+            None if self.style == MiniStyle::Strip => {
+                crate::skin::Shape::Round(base_size(MiniStyle::Strip).1 / 2.0)
+            }
+            None => crate::skin::Shape::Rect,
+        };
         let size = window.bounds().size;
         if (shape.clone(), size) != self.shape_applied
             && (shape != crate::skin::Shape::Rect
@@ -501,7 +504,8 @@ impl Render for MiniPlayer {
             if let Some(skin) = &self.skin {
                 platform::set_shape(window, &shape, skin.width, skin.height);
             } else {
-                platform::set_shape(window, &shape, 1.0, 1.0);
+                let (w, h) = base_size(self.style);
+                platform::set_shape(window, &shape, w, h);
             }
         }
         self.shape_applied = (shape, size);
@@ -526,7 +530,8 @@ impl MiniPlayer {
             MiniStyle::Square if self.is_tiny() => self.render_tiny(&theme, cx),
             MiniStyle::Square => self.render_square(&theme, cx),
         };
-        let glow = if self.is_tiny() {
+        // The strip paints the cover's colours itself.
+        let glow = if self.is_tiny() || self.style == MiniStyle::Strip {
             Vec::new()
         } else {
             let strength = crate::library_window::glow::strength(
@@ -537,7 +542,7 @@ impl MiniPlayer {
             self.glow_fade.layers(now, strength, window)
         };
         let radius = if self.style == MiniStyle::Strip {
-            12.
+            36.
         } else {
             16.
         };
@@ -767,82 +772,83 @@ impl MiniPlayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The approved layout (20/11), in design points on a 480 × 72 strip: two lines run
-        // across the middle and the right — title and controls, then progress and volume.
+        // The pill (approved 2/12, "C2"), 500 × 72 points: the cover's colours behind, the round
+        // cover (click: the library; drag: move), title over "artist · time", then shuffle,
+        // previous, play, next, repeat and "⋯" (equalizer, queue). The progress runs along the
+        // bottom edge.
         let (title, artist) = self.titles(cx);
         let playback = self.playback.read(cx);
         let paused = playback.is_paused();
-        let volume = if playback.is_muted() {
-            0.0
-        } else {
-            playback.volume()
-        };
+        let shuffled = playback.is_shuffled();
+        let repeat = playback.repeat();
         let progress = match self.drag {
             Drag::Seek(at) => at,
             _ => self.progress(cx),
         };
-        let hovered = self.hovered;
-        let cover_group = SharedString::from("strip-cover");
-        let at = |left: f32, top: f32| div().absolute().left(u(left)).top(u(top));
-
-        // The title scrolls when it does not fit: a pause, a slow glide to the end, a pause.
-        let line = format!("{title} · {artist}");
-        let font_size = px(13.0 * self.scale);
-        let ui = gpui::font(crate::theme::text_font());
-        let runs = [
-            gpui::TextRun {
-                len: title.len(),
-                font: gpui::Font {
-                    weight: FontWeight::SEMIBOLD,
-                    ..ui.clone()
-                },
-                color: theme.text.into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            },
-            gpui::TextRun {
-                len: line.len() - title.len(),
-                font: ui,
-                color: theme.muted.into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            },
-        ];
-        let text_width = f32::from(
-            window
-                .text_system()
-                .shape_line(line.clone().into(), font_size, &runs, None)
-                .width,
-        );
-        let room = 226.0 * self.scale;
         let total = playback.now().and_then(|n| n.duration);
         let gone = match (self.drag, total) {
             (Drag::Seek(at), Some(total)) => total.mul_f32(at),
             _ => playback.position(),
         };
         let time_label: SharedString = match (self.remaining, total) {
-            (true, Some(total)) => format!("−{}", format_time(total.saturating_sub(gone))).into(),
+            (true, Some(total)) => format!(
+                "−{} / {}",
+                format_time(total.saturating_sub(gone)),
+                format_time(total)
+            )
+            .into(),
+            (false, Some(total)) => {
+                format!("{} / {}", format_time(gone), format_time(total)).into()
+            }
             _ => format_time(gone).into(),
         };
+        // The cover's colours, when the setting is on and they are known.
+        let glow_on = self.settings.read(cx).value.cover_glow > 0;
+        let colours = playback.now().filter(|_| glow_on).and_then(|now| {
+            let cover = now.cover.clone()?;
+            crate::library_window::glow::colours(
+                crate::library_window::glow::key_of(&now.path),
+                move || cover.bytes.clone(),
+            )
+        });
+        let vivid = colours.is_some();
+        let white = gpui::rgb(0xffffff);
+        let (text, soft, dim) = if vivid {
+            (white, gpui::rgba(0xffffffb8), gpui::rgba(0xffffff99))
+        } else {
+            (theme.text, theme.muted, theme.muted)
+        };
+
+        // The title glides like a ticker when it does not fit its room.
+        let font_size = px(14.0 * self.scale);
+        let ui = gpui::font(crate::theme::text_font());
+        let runs = [gpui::TextRun {
+            len: title.len(),
+            font: gpui::Font {
+                weight: FontWeight::BOLD,
+                ..ui
+            },
+            color: text.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }];
+        let text_width = f32::from(
+            window
+                .text_system()
+                .shape_line(title.clone(), font_size, &runs, None)
+                .width,
+        );
+        let room_points = 196.0;
+        let room = room_points * self.scale;
         let overflow = (text_width - room).max(0.0);
-        let line_text = || {
+        let title_line = || {
             div()
-                .flex()
                 .flex_none()
                 .whitespace_nowrap()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
-                .child(
-                    div()
-                        .text_color(theme.muted)
-                        .child(SharedString::from(format!(" · {artist}"))),
-                )
+                .font_weight(FontWeight::BOLD)
+                .child(title.clone())
         };
-        // A title too long for its room glides like a ticker: a pause, then it slides left at a
-        // steady pace and comes round again (the line is drawn twice, a gap apart), ending
-        // where it started — no jumps, no going back. Once when the track starts, and over and
-        // over while the mouse is on the strip.
         let title_view = if overflow > 0.5 {
             let gap = 40.0 * self.scale;
             let cycle = text_width + gap;
@@ -859,11 +865,11 @@ impl MiniPlayer {
             div()
                 .flex()
                 .relative()
-                .child(line_text())
+                .child(title_line())
                 .child(div().flex_none().w(px(gap)))
-                .child(line_text())
+                .child(title_line())
                 .with_animation(
-                    SharedString::from(format!("marquee-{line}-{}", self.hover_epoch)),
+                    SharedString::from(format!("marquee-{title}-{}", self.hover_epoch)),
                     animation,
                     move |el, t| {
                         let moved = ((t - start) / (1.0 - start)).clamp(0.0, 1.0);
@@ -872,137 +878,105 @@ impl MiniPlayer {
                 )
                 .into_any_element()
         } else {
-            line_text().into_any_element()
+            title_line().into_any_element()
         };
+
+        // A round icon button; lit ones (shuffle, repeat on) are bright with a dot under.
+        let round = |id: &'static str, name: &'static str, lit: Option<bool>| {
+            let on = lit.unwrap_or(true);
+            div()
+                .id(id)
+                .size(u(30.))
+                .flex_none()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|d| d.bg(gpui::rgba(0xffffff1a)))
+                .child(icon(name, 15., if on { text } else { dim }))
+                .when(lit == Some(true), |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom(u(2.))
+                            .left(u(13.))
+                            .size(u(4.))
+                            .rounded_full()
+                            .bg(text),
+                    )
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        let repeat_icon = if repeat == Repeat::One {
+            "repeat-one"
+        } else {
+            "repeat"
+        };
+        let (play_bg, play_fg) = if vivid {
+            (white, gpui::rgb(0x111111))
+        } else {
+            (theme.accent, theme.on_accent)
+        };
+        let cover_group = SharedString::from("strip-cover");
 
         let this = cx.entity().downgrade();
         let seek = slider(
             "progress",
             matches!(self.drag, Drag::Seek(_)),
-            div().h(u(16.)).flex().items_center().child(
+            div().h(u(8.)).flex().items_end().child(
                 div()
                     .w_full()
-                    .h(u(4.))
-                    .rounded(u(2.))
-                    .bg(theme.track)
-                    .relative()
-                    .child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(progress))
-                            .rounded(u(2.))
-                            .bg(theme.accent),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(u(-3.))
-                            .left(gpui::relative(progress))
-                            .ml(u(-5.))
-                            .size(u(10.))
-                            .rounded_full()
-                            .bg(theme.accent),
-                    ),
+                    .h(u(2.))
+                    .bg(if vivid {
+                        gpui::rgba(0xffffff29)
+                    } else {
+                        theme.track
+                    })
+                    .child(div().h_full().w(gpui::relative(progress)).bg(if vivid {
+                        white
+                    } else {
+                        theme.accent
+                    })),
             ),
             move |event, _, cx| {
                 let _ = this.update(cx, |this, cx| this.slide_seek(event, cx));
             },
         );
-        let this = cx.entity().downgrade();
-        let volume_slider = slider(
-            "volume",
-            self.drag == Drag::Volume,
-            div().h(u(14.)).flex().items_center().child(
-                div()
-                    .w_full()
-                    .h(u(3.))
-                    .rounded(u(2.))
-                    .bg(theme.track)
-                    .child(
-                        div()
-                            .h_full()
-                            .w(gpui::relative(volume))
-                            .rounded(u(2.))
-                            .bg(theme.text),
-                    ),
-            ),
-            move |event, _, cx| {
-                let _ = this.update(cx, |this, cx| this.slide_volume(event, cx));
-            },
-        );
-
-        // Over the title: a dimmed "LumiFi" at rest; under the mouse, the way to the library,
-        // the settings, the equalizer and the docked queue.
-        let queue_open = self.settings.read(cx).value.strip_queue;
-        let dock_above = self.dock == Dock::Bottom;
-        let shuffle_color = if playback.is_shuffled() {
-            theme.accent
-        } else {
-            theme.muted
-        };
-        let (repeat_icon, repeat_color) = match playback.repeat() {
-            Repeat::Off => ("repeat", theme.muted),
-            Repeat::All => ("repeat", theme.accent),
-            Repeat::One => ("repeat-one", theme.accent),
-        };
-        let corner = |id: &'static str, name: &'static str, lit: bool| {
-            div()
-                .id(id)
-                .size(u(18.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(4.))
-                .cursor_pointer()
-                .when(!lit, |d| d.opacity(0.55))
-                .hover(|d| d.opacity(1.).bg(theme.hover))
-                .child(icon(name, 11., if lit { theme.accent } else { theme.text }))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        };
-        let corners = div()
-            .flex()
-            .gap(u(2.))
-            .child(
-                corner("strip-library", "expand", false)
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLibrary), cx)),
-            )
-            .child(
-                corner("strip-settings", "settings", false)
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
-            )
-            .child(
-                corner("strip-eq", "eq", crate::windows::equalizer_is_open(cx))
-                    .on_click(|_, _, cx| cx.defer(crate::windows::toggle_equalizer)),
-            );
-        let small =
-            |id: &'static str, name: &'static str, color: Rgba, action: Box<dyn gpui::Action>| {
-                div()
-                    .id(id)
-                    .w(u(18.))
-                    .h(u(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(icon(name, 12., color))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-            };
 
         div()
             .absolute()
             .inset_0()
-            .when(cfg!(target_os = "macos"), |d| {
-                d.border_1().border_color(theme.hairline).rounded(u(12.))
+            .rounded(u(36.))
+            .overflow_hidden()
+            .map(|d| match colours {
+                Some([a, b]) => d.bg(gpui::linear_gradient(
+                    100.,
+                    gpui::linear_color_stop(a, 0.),
+                    gpui::linear_color_stop(b, 1.),
+                )),
+                None => d,
             })
-            // The cover: under the mouse it darkens and shows the way back to the library; drag
-            // it to move the strip.
+            .when(cfg!(target_os = "macos"), |d| {
+                d.border_1().border_color(theme.hairline)
+            })
+            .flex()
+            .items_center()
+            .gap(u(4.))
+            .pl(u(10.))
+            .pr(u(12.))
+            // The cover: round; under the mouse it shows the way back to the library.
             .child(
                 self.cover_press(
-                    at(0., 0.)
+                    div()
                         .id("strip-cover")
                         .group(cover_group.clone())
-                        .size(u(72.))
+                        .relative()
+                        .flex_none()
+                        .size(u(52.))
+                        .mr(u(8.))
+                        .rounded_full()
                         .overflow_hidden()
                         .child(self.cover(theme, cx))
                         .child(
@@ -1015,143 +989,106 @@ impl MiniPlayer {
                                 .bg(gpui::rgba(0x00000080))
                                 .opacity(0.)
                                 .group_hover(cover_group, |s| s.opacity(1.))
-                                .child(icon("expand", 20., gpui::rgb(0xffffff))),
+                                .child(icon("expand", 18., white)),
                         ),
                     cx,
                 ),
             )
-            .child(if hovered {
-                at(84., 2.).child(corners).into_any_element()
-            } else {
-                at(88., 5.)
-                    .text_size(u(10.))
-                    .line_height(u(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.faint)
-                    .opacity(0.7)
-                    .child(crate::i18n::t("LumiFi"))
-                    .into_any_element()
-            })
             .child(
-                at(88., 22.)
-                    .w(u(226.))
-                    .h(u(18.))
-                    .overflow_hidden()
-                    .text_size(u(13.))
-                    .line_height(u(18.))
-                    .child(title_view),
-            )
-            .child(at(88., 44.).w(u(176.)).child(seek))
-            // The time, small beside the bar; a click swaps time gone and time left.
-            .child(
-                at(270., 44.)
-                    .id("strip-time")
-                    .w(u(40.))
-                    .h(u(16.))
+                div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .text_size(u(10.5))
-                    .text_color(theme.muted)
-                    .cursor_pointer()
-                    .child(time_label)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.remaining = !this.remaining;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                at(330., 15.)
-                    .w(u(136.))
-                    .h(u(26.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(small(
-                        "shuffle",
-                        "shuffle",
-                        shuffle_color,
-                        Box::new(ToggleShuffle),
-                    ))
-                    .child(button(
-                        "previous",
-                        22.,
-                        26.,
-                        icon("previous", 15., theme.text),
-                        Previous,
-                    ))
+                    .flex_col()
                     .child(
-                        button(
-                            "play",
-                            26.,
-                            26.,
-                            icon(if paused { "play" } else { "pause" }, 13., theme.on_accent),
-                            TogglePlay,
-                        )
-                        .rounded_full()
-                        .bg(theme.accent),
+                        div()
+                            .w(u(room_points))
+                            .h(u(19.))
+                            .overflow_hidden()
+                            .text_size(u(14.))
+                            .line_height(u(19.))
+                            .text_color(text)
+                            .child(title_view),
                     )
-                    .child(button(
-                        "next",
-                        22.,
-                        26.,
-                        icon("next", 15., theme.text),
-                        Next,
-                    ))
-                    .child(small(
-                        "repeat",
-                        repeat_icon,
-                        repeat_color,
-                        Box::new(CycleRepeat),
-                    )),
+                    .child(
+                        div()
+                            .id("strip-time")
+                            .flex()
+                            .text_size(u(12.))
+                            .line_height(u(17.))
+                            .text_color(soft)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .flex_shrink()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(artist),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .cursor_pointer()
+                                    .child(SharedString::from(format!(" · {time_label}"))),
+                            )
+                            // A click swaps time gone and time left.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                this.remaining = !this.remaining;
+                                cx.notify();
+                            })),
+                    ),
             )
-            .child(at(358., 45.).w(u(80.)).child(volume_slider))
-            // Quits LumiFi: small and discreet in the top-right corner.
             .child(
-                at(462., 3.)
-                    .id("strip-quit")
-                    .size(u(14.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(u(3.))
-                    .cursor_pointer()
-                    .opacity(0.45)
-                    .hover(|d| d.opacity(1.).bg(theme.hover))
-                    .child(icon("close", 8., theme.text))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Quit), cx)),
+                round("shuffle", "shuffle", Some(shuffled))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleShuffle), cx)),
             )
-            // The docked queue: a small triangle in the corner opens it, pointing where it will
-            // appear; the queue itself has the one that closes it.
-            .when(!queue_open, |d| {
-                d.child(
-                    at(460., 52.)
-                        .id("strip-queue-open")
-                        .size(u(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(u(4.))
-                        .cursor_pointer()
-                        .opacity(0.6)
-                        .hover(|d| d.opacity(1.).bg(theme.hover))
-                        .child(icon(
-                            if dock_above {
-                                "triangle-up"
-                            } else {
-                                "triangle-down"
-                            },
-                            8.,
-                            theme.text,
-                        ))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                            this.settings
-                                .update(cx, |s, cx| s.update(cx, |v| v.strip_queue = true));
-                        })),
+            .child(
+                round("previous", "previous", None)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Previous), cx)),
+            )
+            .child(
+                button(
+                    "play",
+                    40.,
+                    40.,
+                    icon(if paused { "play" } else { "pause" }, 15., play_fg),
+                    TogglePlay,
                 )
-            })
+                .rounded_full()
+                .bg(play_bg),
+            )
+            .child(
+                round("next", "next", None)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Next), cx)),
+            )
+            .child(
+                round("repeat", repeat_icon, Some(repeat != Repeat::Off))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(CycleRepeat), cx)),
+            )
+            .child(div().flex_none().w(u(1.)).h(u(26.)).mx(u(2.)).bg(if vivid {
+                gpui::rgba(0xffffff29)
+            } else {
+                theme.hairline
+            }))
+            .child(round("more", "more", Some(false)).on_click(cx.listener(
+                |_, event: &gpui::ClickEvent, window, cx| {
+                    let at = window.bounds().origin + event.position();
+                    let area = platform::work_area(window)
+                        .or_else(|| window.display(cx).map(|d| d.bounds()));
+                    cx.defer(move |cx| mini_menu::open(at, area, mini_menu::Kind::More, cx));
+                },
+            )))
+            // The progress, along the bottom edge; drag it to seek.
+            .child(
+                div()
+                    .absolute()
+                    .left(u(36.))
+                    .right(u(36.))
+                    .bottom(u(0.))
+                    .child(seek),
+            )
             .into_any_element()
     }
 

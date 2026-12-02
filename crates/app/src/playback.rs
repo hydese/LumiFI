@@ -45,6 +45,9 @@ struct Session {
     position_ms: u64,
 }
 
+/// How many of the next Spotify tracks open ahead.
+const PREPARE_AHEAD: usize = 3;
+
 pub struct Playback {
     /// Scrolling not yet turned into volume steps (touchpads send small deltas).
     wheel: f32,
@@ -78,6 +81,8 @@ pub struct Playback {
     /// Spotify tracks skipped in a row because they would not open (as Spotify skips them).
     skipped: u8,
     _prefetch: Option<Task<()>>,
+    /// The tracks last opened ahead.
+    prepared_ahead: Vec<PathBuf>,
     executor: gpui::BackgroundExecutor,
     cover_ticks: u32,
     _ticker: Task<()>,
@@ -134,6 +139,7 @@ impl Playback {
             _pending: None,
             skipped: 0,
             _prefetch: None,
+            prepared_ahead: Vec::new(),
             executor: cx.background_executor().clone(),
             cover_ticks: 0,
             _ticker: ticker,
@@ -477,15 +483,31 @@ impl Playback {
         let next = self.queue.peek_after_end().map(Path::to_path_buf);
         if next != self.gapless_next {
             self.engine.set_next(next.clone());
-            // A Spotify track opens ahead, so it follows without a gap.
-            if let Some(next) = next.clone().filter(|n| lumifi_engine::is_remote(n)) {
-                self._prefetch = Some(self.executor.spawn(async move {
-                    if let Err(error) = crate::spotify::stream::prepare(&next) {
-                        log::info!("cannot open the next track ahead: {error:#}");
-                    }
-                }));
-            }
             self.gapless_next = next;
+        }
+        // The next few Spotify tracks open ahead (key and first bytes), so the next one follows
+        // without a gap and skipping a couple in a row still starts at once.
+        let ahead: Vec<PathBuf> = {
+            let (list, position) = self.queue.upcoming();
+            list.iter()
+                .skip(position + 1)
+                .take(PREPARE_AHEAD)
+                .filter(|p| lumifi_engine::is_remote(p))
+                .map(|p| p.to_path_buf())
+                .collect()
+        };
+        if ahead != self.prepared_ahead {
+            self.prepared_ahead = ahead.clone();
+            self._prefetch = Some(self.executor.spawn(async move {
+                for path in ahead {
+                    if crate::spotify::stream::is_ready(&path) {
+                        continue;
+                    }
+                    if let Err(error) = crate::spotify::stream::prepare(&path) {
+                        log::info!("cannot open {} ahead: {error:#}", path.display());
+                    }
+                }
+            }));
         }
     }
 

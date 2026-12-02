@@ -79,8 +79,18 @@ fn main() {
     });
     app.run(move |cx: &mut App| {
         theme::install_fonts(cx);
-        let settings = Settings::load();
+        let mut settings = Settings::load();
         i18n::apply(&settings.language);
+        // The square mini player is now a skin that comes with LumiFi: whoever used it keeps it.
+        skin::install_bundled();
+        if settings.mini_style == settings::MiniStyle::Square
+            && settings.skin.is_empty()
+            && settings.skin_folder.is_none()
+        {
+            settings.skin = skin::SQUARE.into();
+            settings.mini_style = settings::MiniStyle::Strip;
+            settings.save();
+        }
         let start_with_mini = settings.start_with == StartWith::Mini;
         let resume = settings.resume;
         let volume = settings.volume;

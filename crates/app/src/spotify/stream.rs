@@ -45,7 +45,7 @@ const FORMATS: &[(AudioFileFormat, u32)] = &[
 /// Tracks opened ahead of time, waiting for the engine (the newest last).
 static PREPARED: LazyLock<Mutex<Vec<(String, RemoteStream)>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
-const KEEP_PREPARED: usize = 3;
+const KEEP_PREPARED: usize = 5;
 
 pub struct Opener;
 

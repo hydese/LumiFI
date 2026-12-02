@@ -258,10 +258,12 @@ impl MiniPlayer {
                 .into_any_element()
             }
             Kind::Button(button) => self.skin_button(index, button, cx),
+            // With an id: gpui plays animated images (GIF, WebP) only when they have one.
             Kind::Image { src, radius } => img(src.clone())
                 .size_full()
                 .rounded(u(*radius))
                 .object_fit(ObjectFit::Fill)
+                .id(("skin-image", index))
                 .into_any_element(),
             Kind::Rect {
                 color,
@@ -559,7 +561,9 @@ impl MiniPlayer {
                 let at = window.bounds().origin + event.position();
                 let area =
                     platform::work_area(window).or_else(|| window.display(cx).map(|d| d.bounds()));
-                cx.defer(move |cx| crate::mini_menu::open(at, area, cx));
+                cx.defer(move |cx| {
+                    crate::mini_menu::open(at, area, crate::mini_menu::Kind::Full, cx)
+                });
             }
         }
     }

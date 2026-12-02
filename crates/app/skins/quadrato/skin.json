@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "Quadrato",
+  "author": "LumiFi",
+  "version": "1.0",
+  "size": [280, 280],
+  "corner_radius": 16,
+  "background": "#161618",
+  "elements": [
+    { "type": "cover", "at": [0, 0], "size": [280, 280], "radius": 0 },
+    { "type": "rect", "at": [0, 188], "size": [280, 92], "color": "#000000b0" },
+
+    { "type": "title", "at": [16, 202], "width": 248, "font_size": 15, "weight": "bold", "color": "#ffffff", "scroll": true },
+    { "type": "artist", "at": [16, 223], "width": 248, "font_size": 12, "color": "#ffffffb8" },
+    { "type": "progress", "at": [16, 252], "width": 200, "thickness": 3, "track": "#ffffff30", "fill": "#ffffff", "knob_size": 9, "knob_color": "#ffffff" },
+    { "type": "time", "at": [222, 246], "width": 42, "mode": "elapsed", "font_size": 10.5, "color": "#ffffffa0", "align": "right" },
+
+    { "type": "rect", "at": [0, 0], "size": [280, 188], "color": "#00000070", "show": "hover" },
+    { "type": "button", "at": [10, 10], "size": [28, 28], "action": "library", "icon": "expand", "icon_size": 13, "color": "#ffffff", "background": "#00000066", "background_hover": "#000000a0", "radius": 14, "show": "hover" },
+    { "type": "button", "at": [242, 10], "size": [28, 28], "action": "equalizer", "icon": "eq", "icon_size": 13, "color": "#ffffff", "background": "#00000066", "background_hover": "#000000a0", "radius": 14, "show": "hover" },
+    { "type": "button", "at": [26, 80], "size": [30, 30], "action": "shuffle", "icon": "shuffle", "icon_size": 14, "color": "#ffffffa0", "color_on": "#ffffff", "radius": 15, "show": "hover" },
+    { "type": "button", "at": [72, 77], "size": [36, 36], "action": "previous", "icon": "previous", "icon_size": 17, "color": "#ffffff", "radius": 18, "show": "hover" },
+    { "type": "button", "at": [116, 70], "size": [48, 48], "action": "play_pause", "icon": "play", "icon_size": 19, "color": "#111111", "background": "#ffffff", "background_hover": "#e8e8e8", "radius": 24, "show": "hover" },
+    { "type": "button", "at": [172, 77], "size": [36, 36], "action": "next", "icon": "next", "icon_size": 17, "color": "#ffffff", "radius": 18, "show": "hover" },
+    { "type": "button", "at": [224, 80], "size": [30, 30], "action": "repeat", "icon": "repeat", "icon_size": 14, "color": "#ffffffa0", "color_on": "#ffffff", "radius": 15, "show": "hover" },
+    { "type": "volume", "at": [70, 150], "width": 140, "thickness": 3, "track": "#ffffff30", "fill": "#ffffff", "knob_size": 9, "knob_color": "#ffffff", "show": "hover" }
+  ]
+}

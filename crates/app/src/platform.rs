@@ -427,28 +427,25 @@ fn ns_window(window: &Window) -> Option<*mut objc::runtime::Object> {
 #[cfg(target_os = "windows")]
 pub fn set_shape(window: &Window, shape: &crate::skin::Shape, width: f32, height: f32) {
     use crate::skin::Shape;
-    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::Graphics::Gdi::{
-        CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, HRGN, RGN_OR,
-        SetWindowRgn, WINDING,
+        CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn,
+        DeleteObject, HRGN, RGN_OR, SetWindowRgn, WINDING,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
     let Some(hwnd) = hwnd(window) else {
         return;
     };
-    let mut client = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
+    // The size gpui has asked for, in pixels. Not GetClientRect: right after a resize the
+    // window may still have its old size there, and the shape came out cut on the right.
+    let scale = window.scale_factor();
+    let bounds = window.bounds().size;
+    let (w, h) = (
+        (f32::from(bounds.width) * scale).round() as i32,
+        (f32::from(bounds.height) * scale).round() as i32,
+    );
     // SAFETY: `hwnd` is this window's live handle; the regions made here are handed to the
     // window (which then owns them) or deleted.
     unsafe {
-        if GetClientRect(hwnd, &mut client) == 0 {
-            return;
-        }
-        let (w, h) = (client.right - client.left, client.bottom - client.top);
         if w <= 0 || h <= 0 || width <= 0.0 || height <= 0.0 {
             return;
         }
@@ -456,6 +453,14 @@ pub fn set_shape(window: &Window, shape: &crate::skin::Shape, width: f32, height
         let region: HRGN = match shape {
             Shape::Rect => std::ptr::null_mut(),
             Shape::Ellipse => CreateEllipticRgn(0, 0, w + 1, h + 1),
+            Shape::Round(radius) => CreateRoundRectRgn(
+                0,
+                0,
+                w + 1,
+                h + 1,
+                (radius * 2.0 * sx).round() as i32,
+                (radius * 2.0 * sy).round() as i32,
+            ),
             Shape::Polygon(points) => {
                 let points: Vec<POINT> = points
                     .iter()
