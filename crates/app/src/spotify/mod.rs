@@ -11,6 +11,7 @@
 //! session, playlists and the engine all keep working with paths.
 
 pub mod catalog;
+pub mod connect;
 pub mod core;
 pub mod covers;
 pub mod home;
@@ -59,6 +60,47 @@ pub fn changed() {
     CHANGES.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Fetches what a track is (title, artists, cover) if it isn't known yet: for a track another
+/// device plays.
+pub fn ensure_track_known(id: &str) {
+    static ASKED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+        std::sync::Mutex::new(None);
+    if catalog().read().is_ok_and(|c| c.tracks.contains_key(id)) {
+        return;
+    }
+    {
+        let Ok(mut asked) = ASKED.lock() else {
+            return;
+        };
+        if !asked
+            .get_or_insert_with(Default::default)
+            .insert(id.to_owned())
+        {
+            return;
+        }
+    }
+    let id = id.to_owned();
+    std::thread::spawn(move || {
+        let Ok(session) = core::session() else {
+            return;
+        };
+        if let Err(error) = internal::run(internal::learn_tracks(&session, &[id])) {
+            log::warn!("spotify track: {error:#}");
+        }
+        changed();
+    });
+}
+
+/// A message from the Spotify runtime for the screen (shown by the next poll).
+static PENDING_NOTICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn connect_failed(text: String) {
+    if let Ok(mut slot) = PENDING_NOTICE.lock() {
+        *slot = Some(text);
+    }
+    changed();
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Status {
     /// Not signed in.
@@ -91,6 +133,10 @@ pub struct Spotify {
     /// What went wrong with the last change to a playlist (shown for a few seconds).
     pub notice: Option<String>,
     notice_count: u64,
+    /// What was last told to Spotify Connect, and when.
+    connect_sent: Option<(connect::Mine, std::time::Instant)>,
+    /// LumiFi has played Spotify since it started (or was told to): it is a playing device.
+    connect_claimed: bool,
     searching: Option<String>,
     seen_changes: u64,
     _poll: Task<()>,
@@ -128,6 +174,12 @@ impl Spotify {
                             this.seen_changes = now;
                             cx.notify();
                         }
+                        if this.status == Status::SignedIn {
+                            this.connect_tick(cx);
+                        }
+                        if let Some(text) = PENDING_NOTICE.lock().ok().and_then(|mut n| n.take()) {
+                            this.notify_user(text, cx);
+                        }
                         if since_sync >= RESYNC && this.status == Status::SignedIn {
                             since_sync = Duration::ZERO;
                             this.sync(cx);
@@ -154,6 +206,8 @@ impl Spotify {
                 found: None,
                 notice: None,
                 notice_count: 0,
+                connect_sent: None,
+                connect_claimed: false,
                 searching: None,
                 seen_changes: 0,
                 _poll: poll,
@@ -389,12 +443,18 @@ impl Spotify {
 
     /// Shows a short message for a few seconds.
     pub fn notify_user(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notify_user_for(text, 7, cx);
+    }
+
+    pub fn notify_user_for(&mut self, text: String, seconds: u64, cx: &mut Context<Self>) {
         self.notice = Some(text);
         self.notice_count += 1;
         let count = self.notice_count;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(7)).await;
+            cx.background_executor()
+                .timer(Duration::from_secs(seconds))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if this.notice_count == count {
                     this.notice = None;
@@ -403,6 +463,190 @@ impl Spotify {
             });
         })
         .detach();
+    }
+
+    /// Spotify Connect, every poll: starts the device, does what the other devices asked, and
+    /// tells them what LumiFi is playing.
+    fn connect_tick(&mut self, cx: &mut Context<Self>) {
+        connect::ensure_running();
+        let playback = crate::playback::playback(cx);
+        if stream::KEY_REFUSED.swap(false, Ordering::Relaxed) {
+            self.play_through_app(&playback, cx);
+        }
+        for event in connect::take_events() {
+            log::info!("spotify connect: {event:?}");
+            playback.update(cx, |p, cx| match event {
+                connect::Event::Play {
+                    paths,
+                    start,
+                    position_ms,
+                    paused,
+                    shuffle,
+                } => {
+                    if let Some(on) = shuffle
+                        && p.is_shuffled() != on
+                    {
+                        p.toggle_shuffle(cx);
+                    }
+                    p.play_list_from(
+                        paths,
+                        start,
+                        Duration::from_millis(u64::from(position_ms)),
+                        !paused,
+                        cx,
+                    );
+                }
+                connect::Event::Pause => {
+                    if !p.is_paused() && p.current_path().is_some_and(is_spotify) {
+                        p.toggle_play(cx)
+                    }
+                }
+                connect::Event::Resume => {
+                    if p.is_paused() {
+                        p.toggle_play(cx)
+                    }
+                }
+                connect::Event::Next => p.next(cx),
+                connect::Event::Previous => p.previous(cx),
+                connect::Event::Seek(ms) => p.seek_to(Duration::from_millis(u64::from(ms)), cx),
+                connect::Event::Shuffle(on) => {
+                    if p.is_shuffled() != on {
+                        p.toggle_shuffle(cx)
+                    }
+                }
+                connect::Event::Repeat { context, track } => {
+                    let wanted = if track {
+                        crate::queue::Repeat::One
+                    } else if context {
+                        crate::queue::Repeat::All
+                    } else {
+                        crate::queue::Repeat::Off
+                    };
+                    for _ in 0..3 {
+                        if p.repeat() == wanted {
+                            break;
+                        }
+                        p.cycle_repeat(cx);
+                    }
+                }
+                connect::Event::Queue(path) => p.add_to_queue(vec![path], cx),
+                connect::Event::Volume(v) => p.set_volume(v, cx),
+                connect::Event::TookOver => {
+                    self.connect_claimed = false;
+                    if !p.is_paused() && p.current_path().is_some_and(is_spotify) {
+                        p.toggle_play(cx);
+                    }
+                }
+            });
+        }
+        // What LumiFi plays now.
+        let mine = {
+            let p = playback.read(cx);
+            let track = p.current_path().and_then(track_id).map(str::to_owned);
+            // LumiFi says it is the device playing only once it has played: a track left
+            // paused from last time must not stop the phone.
+            if track.is_some() && !p.is_paused() && !p.is_loading() {
+                self.connect_claimed = true;
+            }
+            if p.is_paused() && connect::remote_now().is_some() {
+                self.connect_claimed = false;
+            }
+            let active = track.is_some() && self.connect_claimed;
+            let (upcoming, position) = p.upcoming();
+            connect::Mine {
+                active,
+                next: upcoming
+                    .iter()
+                    .skip(position + 1)
+                    .filter_map(|u| track_id(u).map(str::to_owned))
+                    .take(20)
+                    .collect(),
+                paused: p.is_paused() || p.is_loading(),
+                position_ms: p.position().as_millis() as i64,
+                duration_ms: p
+                    .now()
+                    .and_then(|n| n.duration)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0),
+                shuffle: p.is_shuffled(),
+                repeat_context: p.repeat() == crate::queue::Repeat::All,
+                repeat_track: p.repeat() == crate::queue::Repeat::One,
+                volume: p.volume(),
+                track,
+            }
+        };
+        let changed = match &self.connect_sent {
+            None => true,
+            Some((last, at)) => {
+                let expected = if last.paused {
+                    last.position_ms
+                } else {
+                    last.position_ms + at.elapsed().as_millis() as i64
+                };
+                last.active != mine.active
+                    || last.track != mine.track
+                    || last.paused != mine.paused
+                    || last.shuffle != mine.shuffle
+                    || last.repeat_context != mine.repeat_context
+                    || last.repeat_track != mine.repeat_track
+                    || (last.volume - mine.volume).abs() > 0.01
+                    || last.next.first() != mine.next.first()
+                    || (mine.active && (expected - mine.position_ms).abs() > 2500)
+            }
+        };
+        if changed && connect::online() {
+            self.connect_sent = Some((mine.clone(), std::time::Instant::now()));
+            connect::publish(mine);
+        }
+    }
+
+    /// Spotify refused this account the key to play inside LumiFi: the music goes to the
+    /// Spotify app (on this computer or the phone) and LumiFi controls it from here.
+    fn play_through_app(
+        &mut self,
+        playback: &Entity<crate::playback::Playback>,
+        cx: &mut Context<Self>,
+    ) {
+        let (list, position) = playback.read(cx).upcoming();
+        let mut start = 0;
+        let mut ids = Vec::new();
+        for (i, path) in list.iter().enumerate() {
+            if let Some(id) = track_id(path) {
+                if i == position {
+                    start = ids.len();
+                }
+                ids.push(id.to_owned());
+            }
+        }
+        let target = connect::devices()
+            .into_iter()
+            .filter(|d| d.is_spotify_app)
+            .min_by_key(|d| match d.kind {
+                connect::Kind::Computer => 0,
+                connect::Kind::Phone => 1,
+                _ => 2,
+            });
+        match target {
+            Some(device) if !ids.is_empty() => {
+                self.connect_claimed = false;
+                match connect::remote_play(&device.id, &ids, start, 0) {
+                    Ok(()) => self.notify_user_for(
+                        format!(
+                            "Attenzione: Spotify non lascia suonare questo account dentro LumiFi. La musica va all'app Spotify su «{}» e la comandi da qui. Tieni aperta l'app Spotify; l'equalizzatore di LumiFi non agisce.",
+                            device.name
+                        ),
+                        20,
+                        cx,
+                    ),
+                    Err(error) => self.notify_user(format!("Spotify Connect: {error}"), cx),
+                }
+            }
+            _ => self.notify_user_for(
+                "Attenzione: Spotify non lascia suonare questo account dentro LumiFi. Apri l'app Spotify sul computer o sul telefono e riprova: LumiFi la comanderà da qui.".into(),
+                20,
+                cx,
+            ),
+        }
     }
 
     /// The heart: adds the track to (or takes it out of) "Brani che ti piacciono" on Spotify.

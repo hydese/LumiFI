@@ -33,6 +33,7 @@ protobuf = "3.7"
 http = "1"
 bytes = "1"
 librespot-metadata = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }

@@ -2,6 +2,7 @@
 //! title bar (logo, search, mini player, settings, window buttons), the sidebar, the pages, an
 //! optional queue on the right, and a Spotify-style player bar along the bottom.
 
+mod devices_menu;
 mod home_page;
 mod overlays;
 mod pages;
@@ -12,6 +13,7 @@ mod spotify_nav;
 mod spotify_pages;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
@@ -1746,23 +1748,50 @@ impl LibraryWindow {
     ) -> impl IntoElement {
         let playback = self.playback.read(cx);
         let show_quality = self.settings.read(cx).value.show_quality;
-        let now = playback.now();
-        let total = now.and_then(|n| n.duration);
-        let fraction = match self.drag {
-            Drag::Seek(at) => at,
+        // Another device is playing Spotify: the bar shows it and controls it.
+        let remote = playback
+            .controls_remote()
+            .then(crate::spotify::connect::remote_now)
+            .flatten();
+        let now = playback.now().filter(|_| remote.is_none());
+        let remote_total = remote
+            .as_ref()
+            .map(|(_, n)| Duration::from_millis(n.duration_ms.max(0) as u64));
+        let total = remote_total.or_else(|| now.and_then(|n| n.duration));
+        let fraction = match (self.drag, &remote) {
+            (Drag::Seek(at), _) => at,
+            (_, Some((_, n))) if n.duration_ms > 0 => {
+                (n.position_now_ms() as f32 / n.duration_ms as f32).clamp(0., 1.)
+            }
             _ => playback.progress(),
         };
-        let position = match (self.drag, total) {
-            (Drag::Seek(at), Some(total)) => total.mul_f32(at),
+        let position = match (self.drag, total, &remote) {
+            (Drag::Seek(at), Some(total), _) => total.mul_f32(at),
+            (_, _, Some((_, n))) => Duration::from_millis(n.position_now_ms().max(0) as u64),
             _ => playback.position(),
         };
-        let paused = playback.is_paused();
-        let volume = if playback.is_muted() {
-            0.0
-        } else {
-            playback.volume()
+        let paused = match &remote {
+            Some((_, n)) => n.paused,
+            None => playback.is_paused(),
         };
-        let shuffle_color = if playback.is_shuffled() {
+        let volume = match &remote {
+            Some((d, _)) => d.volume,
+            None if playback.is_muted() => 0.0,
+            None => playback.volume(),
+        };
+        let shuffle_on = match &remote {
+            Some((_, n)) => n.shuffle,
+            None => playback.is_shuffled(),
+        };
+        let remote_track = remote.as_ref().and_then(|(d, n)| {
+            let id = n.track.clone()?;
+            crate::spotify::ensure_track_known(&id);
+            let path = crate::spotify::track_path(&id);
+            let info = crate::spotify::describe(&path);
+            Some((d.name.clone(), path, info))
+        });
+        let remote_on = remote.is_some();
+        let shuffle_color = if shuffle_on {
             theme.accent_text
         } else {
             theme.muted
@@ -1772,30 +1801,56 @@ impl LibraryWindow {
             Repeat::All => ("repeat", theme.accent_text),
             Repeat::One => ("repeat-one", theme.accent_text),
         };
-        let (title, artist, cover_image, quality, path) = match now {
-            Some(n) => (
-                n.title.clone(),
-                {
-                    let artist = n.artist.clone().unwrap_or_else(|| n.subtitle.clone());
-                    // As in the design: "Artista · da Spotify".
-                    if playback.is_loading() {
-                        SharedString::from(format!("{artist} · caricamento…"))
-                    } else if crate::spotify::is_spotify(&n.path) {
-                        SharedString::from(format!("{artist} · da Spotify"))
-                    } else {
-                        artist
-                    }
-                },
-                n.cover.clone(),
-                Some(n.quality.clone()),
-                Some(n.path.clone()),
-            ),
-            None => ("Nessun brano".into(), "".into(), None, None, None),
-        };
+        let mut remote_cover: Option<PathBuf> = None;
+        let (title, artist, cover_image, quality, path) =
+            if let Some((device, path, info)) = remote_track {
+                remote_cover = info.as_ref().and_then(|i| i.cover.clone());
+                (
+                    info.as_ref()
+                        .map(|i| i.title.clone())
+                        .unwrap_or_else(|| "Spotify".into()),
+                    SharedString::from(match info.as_ref() {
+                        Some(i) => format!("{} · su {device}", i.artist),
+                        None => format!("In riproduzione su {device}"),
+                    }),
+                    None,
+                    None,
+                    Some(path),
+                )
+            } else if let Some((device, _)) = remote.as_ref() {
+                (
+                    "Spotify".into(),
+                    SharedString::from(format!("In riproduzione su {}", device.name)),
+                    None,
+                    None,
+                    None,
+                )
+            } else {
+                match now {
+                    Some(n) => (
+                        n.title.clone(),
+                        {
+                            let artist = n.artist.clone().unwrap_or_else(|| n.subtitle.clone());
+                            // As in the design: "Artista · da Spotify".
+                            if playback.is_loading() {
+                                SharedString::from(format!("{artist} · caricamento…"))
+                            } else if crate::spotify::is_spotify(&n.path) {
+                                SharedString::from(format!("{artist} · da Spotify"))
+                            } else {
+                                artist
+                            }
+                        },
+                        n.cover.clone(),
+                        Some(n.quality.clone()),
+                        Some(n.path.clone()),
+                    ),
+                    None => ("Nessun brano".into(), "".into(), None, None, None),
+                }
+            };
         let favorite = path
             .as_ref()
             .is_some_and(|p| self.playlists.read(cx).is_favorite(p));
-        let error = playback.error();
+        let error = playback.error().filter(|_| !remote_on);
         let seek = cx.entity().downgrade();
         let vol = cx.entity().downgrade();
         let lyrics_on = self.page == Page::NowPlaying;
@@ -1867,11 +1922,14 @@ impl LibraryWindow {
                             .rounded(px(6.))
                             .overflow_hidden()
                             .cursor_pointer()
-                            .map(|d| match cover_image {
-                                Some(image) => {
+                            .map(|d| match (cover_image, remote_cover) {
+                                (Some(image), _) => {
                                     d.child(img(image).size_full().object_fit(ObjectFit::Cover))
                                 }
-                                None => d.child(parts::cover(None, Some(50.), 6., theme)),
+                                (None, Some(file)) => {
+                                    d.child(img(file).size_full().object_fit(ObjectFit::Cover))
+                                }
+                                (None, None) => d.child(parts::cover(None, Some(50.), 6., theme)),
                             })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 if this.page == Page::NowPlaying {
@@ -2081,6 +2139,13 @@ impl LibraryWindow {
                             }
                         },
                     )))
+                    .child(
+                        toggle("bar-devices", "devices", remote_on).on_click(cx.listener(
+                            |this, event: &ClickEvent, _, cx| {
+                                this.devices_menu(event.position(), cx);
+                            },
+                        )),
+                    )
                     .child(toggle("bar-queue", "queue", queue_on).on_click(cx.listener(
                         |this, _: &ClickEvent, _, cx| {
                             this.queue_open = !this.queue_open;

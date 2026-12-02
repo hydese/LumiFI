@@ -244,10 +244,48 @@ impl Playback {
         if tracks.is_empty() {
             return;
         }
+        // Another device is playing Spotify: Spotify tracks start there.
+        if self.controls_remote() && tracks.iter().all(|t| crate::spotify::is_spotify(t)) {
+            let ids: Vec<String> = tracks
+                .iter()
+                .filter_map(|t| crate::spotify::track_id(t).map(str::to_owned))
+                .collect();
+            if let Some((device, _)) = crate::spotify::connect::remote_now() {
+                if let Err(error) = crate::spotify::connect::remote_play(&device.id, &ids, start, 0)
+                {
+                    log::warn!("spotify connect: {error:#}");
+                }
+                return;
+            }
+        }
+        self.play_list_from(tracks, start, Duration::ZERO, true, cx);
+    }
+
+    /// Replaces the queue and opens `start` at `position`, playing or paused.
+    pub fn play_list_from(
+        &mut self,
+        tracks: Vec<PathBuf>,
+        start: usize,
+        position: Duration,
+        play: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if tracks.is_empty() {
+            return;
+        }
         self.queue.replace_at(tracks, start);
         if let Some(path) = self.queue.current().map(Path::to_path_buf) {
-            self.load(&path, Duration::ZERO, true, cx);
+            self.load(&path, position, play, cx);
         }
+    }
+
+    /// Another device is playing Spotify and LumiFi has no music of its own going: the buttons
+    /// go to that device.
+    pub fn controls_remote(&self) -> bool {
+        crate::spotify::connect::remote_now().is_some()
+            && self
+                .current_path()
+                .is_none_or(|p| crate::spotify::is_spotify(p) && (self.paused || !self.loaded))
     }
 
     /// Changes the playing track's description. The old cover leaves gpui's image cache, which
@@ -668,6 +706,18 @@ impl Playback {
     // Controls ----------------------------------------------------------------------------
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.controls_remote() {
+            let paused = crate::spotify::connect::remote_now().is_some_and(|(_, n)| n.paused);
+            let sent = if paused {
+                crate::spotify::connect::remote_resume()
+            } else {
+                crate::spotify::connect::remote_pause()
+            };
+            if let Err(error) = sent {
+                log::warn!("spotify connect: {error:#}");
+            }
+            return;
+        }
         if self.pending.is_some() {
             return;
         }
@@ -688,6 +738,10 @@ impl Playback {
     }
 
     pub fn next(&mut self, cx: &mut Context<Self>) {
+        if self.controls_remote() {
+            let _ = crate::spotify::connect::remote_next();
+            return;
+        }
         let play = !self.paused;
         if let Some(path) = self.queue.skip_forward().map(Path::to_path_buf) {
             self.load(&path, Duration::ZERO, play, cx);
@@ -695,6 +749,10 @@ impl Playback {
     }
 
     pub fn previous(&mut self, cx: &mut Context<Self>) {
+        if self.controls_remote() {
+            let _ = crate::spotify::connect::remote_previous();
+            return;
+        }
         let play = !self.paused;
         // Like every player: past the first seconds, Previous restarts the track.
         if self.position() > Duration::from_secs(3) {
@@ -710,6 +768,9 @@ impl Playback {
 
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         let on = !self.queue.is_shuffled();
+        if self.controls_remote() {
+            let _ = crate::spotify::connect::remote_shuffle(on);
+        }
         self.queue.set_shuffle(on);
         self.queue_gapless();
         cx.notify();
@@ -744,6 +805,11 @@ impl Playback {
     }
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
+        if self.controls_remote() {
+            let _ = crate::spotify::connect::remote_volume(volume.clamp(0.0, 1.0));
+            cx.notify();
+            return;
+        }
         self.volume = volume.clamp(0.0, 1.0);
         self.muted = false;
         self.apply_volume(cx);
@@ -755,6 +821,10 @@ impl Playback {
     }
 
     pub fn seek_to(&mut self, position: Duration, cx: &mut Context<Self>) {
+        if self.controls_remote() {
+            let _ = crate::spotify::connect::remote_seek(position.as_millis() as u64);
+            return;
+        }
         let Some(now) = &self.now else {
             return;
         };
@@ -787,6 +857,13 @@ impl Playback {
 
     /// Seeks to `fraction` (0 to 1) of the track.
     pub fn seek_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        if self.controls_remote() {
+            if let Some((_, now)) = crate::spotify::connect::remote_now() {
+                let ms = now.duration_ms.max(0) as f32 * fraction.clamp(0.0, 1.0);
+                let _ = crate::spotify::connect::remote_seek(ms as u64);
+            }
+            return;
+        }
         if let Some(total) = self.now.as_ref().and_then(|n| n.duration) {
             self.seek_to(total.mul_f32(fraction.clamp(0.0, 1.0)), cx);
         }

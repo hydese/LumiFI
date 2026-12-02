@@ -161,7 +161,7 @@ fn check_account() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn current() -> Option<Session> {
+pub(super) fn current() -> Option<Session> {
     CORE.session
         .lock()
         .ok()

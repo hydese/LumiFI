@@ -22,6 +22,10 @@ use symphonia::core::io::MediaSource;
 
 use super::{TRACK_PREFIX, catalog, core, covers};
 
+/// Spotify refused the key to play a track here (some accounts can't play outside Spotify's
+/// apps): LumiFi then plays through the Spotify app (see `connect`).
+pub static KEY_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Spotify's Ogg files start with a header of its own; the Ogg stream begins here.
 const OGG_START: u64 = 0xa7;
 /// Where Spotify's loudness values sit in that header.
@@ -192,6 +196,10 @@ fn build(name: &str) -> anyhow::Result<RemoteStream> {
                     tokio::time::sleep(Duration::from_millis(400)).await;
                 }
             }
+        }
+        if key.is_none() {
+            KEY_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+            super::changed();
         }
         let key = Some(key.ok_or_else(|| {
             anyhow!("Spotify non dà a questo account la chiave per suonare fuori dalla sua app (capita agli account più recenti, con qualsiasi programma come LumiFi; non dipende dal PC)")

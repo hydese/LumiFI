@@ -3823,6 +3823,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "env_logger",
+ "futures-util",
  "gpui",
  "hound",
  "http",
