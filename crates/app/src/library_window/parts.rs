@@ -13,7 +13,7 @@ use crate::library::LibraryData;
 use crate::theme::Theme;
 use crate::widgets::icon;
 
-pub const ROW_HEIGHT: f32 = 52.0;
+pub const ROW_HEIGHT: f32 = 56.0;
 pub const NUMBER_WIDTH: f32 = 32.0;
 pub const DURATION_WIDTH: f32 = 64.0;
 
@@ -259,48 +259,6 @@ pub fn row_actions(
         )
         .into_any_element()
 }
-
-/// "# · Titolo · Album · clock" over a track list, with a line under it.
-/// The heart and ⋯ buttons with their gap.
-pub const ACTIONS_WIDTH: f32 = 58.0;
-
-pub fn table_header(with_album: bool, compact: bool, theme: &Theme) -> impl IntoElement {
-    div()
-        .h(px(34.))
-        .px(px(10.))
-        .mb(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .border_b_1()
-        .border_color(theme.hairline)
-        .text_size(px(12.))
-        .text_color(theme.muted)
-        .child(
-            div()
-                .w(px(NUMBER_WIDTH))
-                .flex_none()
-                .flex()
-                .justify_end()
-                .child("#"),
-        )
-        .child(div().flex_1().min_w_0().child("Titolo"))
-        .when(with_album && !compact, |d| {
-            d.child(div().flex_1().min_w_0().child("Album"))
-        })
-        // Room for the heart and the ⋯ of the rows.
-        .child(div().w(px(ACTIONS_WIDTH)).flex_none())
-        .child(
-            div()
-                .w(px(DURATION_WIDTH))
-                .pr(px(14.))
-                .flex_none()
-                .flex()
-                .justify_end()
-                .child(icon("clock", 14., theme.muted)),
-        )
-}
-
 /// One row of a track list. Under the mouse the number turns into ▶ (or ⏸ on the track that is
 /// playing); the loaded track shows the waves in the accent colour.
 pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -310,11 +268,11 @@ pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<
         .id(gpui::ElementId::Name(row.key.clone()))
         .group(group.clone())
         .h(px(ROW_HEIGHT))
-        .px(px(10.))
+        .px(px(12.))
         .flex()
         .items_center()
         .gap(px(14.))
-        .rounded(px(6.))
+        .rounded(px(14.))
         .cursor_pointer()
         .when(row.selected, |d| d.bg(theme.accent_soft))
         .when(!row.selected, |d| d.hover(|d| d.bg(theme.hover)))
@@ -361,7 +319,7 @@ pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<
                 .items_center()
                 .gap(px(12.))
                 .when_some(row.cover, |d, path| {
-                    d.child(cover(path.as_deref(), Some(36.), 4., theme))
+                    d.child(cover(path.as_deref(), Some(40.), 10., theme))
                 })
                 .child(
                     div()

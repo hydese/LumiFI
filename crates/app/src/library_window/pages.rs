@@ -10,7 +10,7 @@ use gpui::{
 };
 use lumifi_engine::format_time;
 
-use super::parts::{TrackRow, cover, label, row_actions, table_header, thousands, track_row};
+use super::parts::{TrackRow, cover, label, row_actions, thousands, track_row};
 use super::{CONTENT_PAD, LibraryWindow, SIDEBAR_COMPACT, SIDEBAR_WIDTH, SearchMore};
 use crate::lyrics::{Lyrics, LyricsState, current_line};
 use crate::playlists::FAVORITES;
@@ -492,11 +492,7 @@ impl LibraryWindow {
             .flex()
             .flex_col()
             .child(header)
-            .child(
-                div()
-                    .px(px(CONTENT_PAD - 10.))
-                    .child(table_header(true, compact, &theme)),
-            )
+            .child(div().h(px(12.)))
             .child(
                 uniform_list("tracks", data.tracks.len(), move |range, _, _| {
                     range
@@ -738,7 +734,6 @@ impl LibraryWindow {
                     .flex_none()
                     .px(px(CONTENT_PAD - 10.))
                     .pt(px(24.))
-                    .when(count > 0, |d| d.child(table_header(true, compact, theme)))
                     .when(count == 0, |d| {
                         d.child(
                             div()

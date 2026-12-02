@@ -138,7 +138,7 @@ impl LibraryWindow {
                     .child(cover(
                         cover_of(track.image.as_deref()).as_deref(),
                         Some(card),
-                        8.,
+                        18.,
                         theme,
                     ))
                     .child(
@@ -247,10 +247,10 @@ impl LibraryWindow {
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .rounded(px(6.))
+                        .rounded(px(14.))
                         .overflow_hidden()
                         .bg(theme.hover)
-                        .hover(|d| d.bg(theme.hairline))
+                        .hover(|d| d.bg(theme.pressed))
                         .cursor_pointer()
                         .map(|d| {
                             if is_liked {
@@ -268,7 +268,7 @@ impl LibraryWindow {
                                 d.child(cover(
                                     cover_of(image.as_deref()).as_deref(),
                                     Some(56.),
-                                    0.,
+                                    14.,
                                     theme,
                                 ))
                             }
@@ -356,9 +356,21 @@ impl LibraryWindow {
                 .pt(px(22.))
                 .pb(px(18.))
                 .font_family(crate::theme::title_font())
-                .text_size(px(28.))
-                .font_weight(FontWeight::BOLD)
-                .child(greeting())
+                .text_size(px(34.))
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .child({
+                    // "Buonasera, Leo": the first name on the Spotify account.
+                    let name = catalog()
+                        .read()
+                        .ok()
+                        .and_then(|c| c.user.as_ref().map(|u| u.name.clone()))
+                        .and_then(|n| n.split_whitespace().next().map(str::to_owned))
+                        .filter(|n| !n.is_empty() && n.chars().count() <= 20);
+                    match name {
+                        Some(name) => format!("{}, {name}", greeting()),
+                        None => greeting().to_owned(),
+                    }
+                })
                 .into_any_element(),
         );
         if !has_spotify {

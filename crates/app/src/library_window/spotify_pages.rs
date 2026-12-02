@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use super::pages::{CARD_GAP, back_button, page_header};
-use super::parts::{cover, play_dot, table_header, thousands};
+use super::parts::{cover, play_dot, thousands};
 use super::{CONTENT_PAD, LibraryWindow, Page};
 use crate::queue_drag::TracksDrag;
 use crate::spotify::{self, Status, catalog, covers};
@@ -268,34 +268,42 @@ impl LibraryWindow {
             .as_ref()
             .filter(|_| !saved)
             .map(|(id, _)| id.clone());
+        // The cover, big and rounded, lifted off the page by its shadow.
+        let side = if compact { 140. } else { 184. };
+        let radius = if header.round { side / 2. } else { 26. };
         let picture = match (&header.cover, header.liked) {
             (_, true) => div()
-                .size(px(152.))
+                .size(px(side))
                 .flex_none()
-                .rounded(px(10.))
+                .rounded(px(radius))
                 .bg(theme.accent)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("heart-filled", 56., theme.on_accent))
+                .child(icon("heart-filled", side * 0.36, theme.on_accent))
                 .into_any_element(),
-            (Some(path), _) => cover(
-                Some(path),
-                Some(152.),
-                if header.round { 76. } else { 10. },
-                theme,
-            ),
+            (Some(path), _) => cover(Some(path), Some(side), radius, theme),
             (None, _) => div()
-                .size(px(152.))
+                .size(px(side))
                 .flex_none()
-                .rounded(px(if header.round { 76. } else { 10. }))
-                .bg(theme.surface)
+                .rounded(px(radius))
+                .bg(theme.hover)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("note", 48., theme.faint))
+                .child(icon("note", side * 0.3, theme.faint))
                 .into_any_element(),
         };
+        let picture = div()
+            .flex_none()
+            .rounded(px(radius))
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
+                offset: gpui::point(px(0.), px(20.)),
+                blur_radius: px(50.),
+                spread_radius: px(0.),
+            }])
+            .child(picture);
         div()
             .id(key)
             .flex_1()
@@ -335,8 +343,9 @@ impl LibraryWindow {
                             .child(
                                 div()
                                     .font_family(crate::theme::title_font())
-                                    .text_size(px(34.))
-                                    .font_weight(FontWeight::BOLD)
+                                    .text_size(px(if compact { 38. } else { 56. }))
+                                    .line_height(px(if compact { 42. } else { 60. }))
+                                    .font_weight(FontWeight::EXTRA_BOLD)
                                     .truncate()
                                     .child(header.title),
                             )
@@ -417,7 +426,6 @@ impl LibraryWindow {
                     .flex_none()
                     .px(px(CONTENT_PAD - 10.))
                     .pt(px(20.))
-                    .when(count > 0, |d| d.child(table_header(true, compact, theme)))
                     .when(count == 0, |d| {
                         d.child(div().px(px(10.)).py(px(20.)).text_color(theme.muted).child(
                             if loading && !connected {
@@ -709,7 +717,7 @@ impl LibraryWindow {
                     .child(cover(
                         cover_of(album.image.as_deref()).as_deref(),
                         Some(card),
-                        8.,
+                        18.,
                         theme,
                     ))
                     .child(
@@ -1073,7 +1081,7 @@ impl LibraryWindow {
             .child(cover(
                 cover_of(playlist.image.as_deref()).as_deref(),
                 Some(card),
-                8.,
+                18.,
                 theme,
             ))
             .child(

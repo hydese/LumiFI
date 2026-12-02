@@ -3,6 +3,7 @@
 //! optional queue on the right, and a Spotify-style player bar along the bottom.
 
 mod devices_menu;
+mod glow;
 mod home_page;
 mod overlays;
 mod pages;
@@ -875,6 +876,8 @@ impl Render for LibraryWindow {
                         }),
                     )
             })
+            // The colour of the cover playing, behind everything.
+            .children(self.glow(&theme, cx))
             .child(self.render_header(&theme, window, cx))
             .child(
                 div()
@@ -895,6 +898,30 @@ impl Render for LibraryWindow {
             )
             .child(self.render_player_bar(&theme, compact, cx))
             .children(self.render_overlays(&theme, cx))
+    }
+}
+
+impl LibraryWindow {
+    fn glow(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let now = self.playback.read(cx).now()?;
+        let image = now.cover.clone()?;
+        let key = {
+            use std::hash::{BuildHasher, BuildHasherDefault};
+            BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default()
+                .hash_one(&now.path)
+        };
+        let picture = glow::for_cover(key, move || image.bytes.clone())?;
+        Some(
+            img(picture)
+                .absolute()
+                .top(px(-140.))
+                .left(px(-120.))
+                .w(px(1180.))
+                .h(px(780.))
+                .object_fit(ObjectFit::Fill)
+                .opacity(if theme.dark { 0.55 } else { 0.35 })
+                .into_any_element(),
+        )
     }
 }
 
@@ -991,9 +1018,6 @@ impl LibraryWindow {
             .relative()
             .flex()
             .items_center()
-            .bg(theme.bar)
-            .border_b_1()
-            .border_color(theme.hairline)
             // Behind everything: drag to move the window, double-click to maximize it.
             .child(div().id("title-drag").absolute().inset_0().on_mouse_down(
                 MouseButton::Left,
@@ -1039,13 +1063,13 @@ impl LibraryWindow {
                             div()
                                 .id("search-box")
                                 .w_full()
-                                .h(px(32.))
-                                .px(px(12.))
+                                .h(px(34.))
+                                .px(px(14.))
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .rounded(px(8.))
-                                .bg(theme.field)
+                                .rounded(px(17.))
+                                .bg(theme.hover)
                                 .text_size(px(13.))
                                 .child(icon("search", 14., theme.muted))
                                 .child(div().flex_1().min_w_0().child(self.search.clone()))
@@ -1321,16 +1345,28 @@ impl LibraryWindow {
                 ))
         };
 
+        // A pill floating over the library, the cover's colour showing through a little.
         div()
             .h(px(PLAYER_BAR_HEIGHT))
             .flex_none()
-            .px(px(16.))
+            .mx(px(14.))
+            .mb(px(12.))
+            .mt(px(6.))
+            .px(px(14.))
             .flex()
             .items_center()
             .gap(px(20.))
-            .bg(theme.bar)
-            .border_t_1()
-            .border_color(theme.hairline)
+            .rounded(px(24.))
+            .bg(gpui::Rgba {
+                a: if theme.dark { 0.86 } else { 0.9 },
+                ..theme.raised
+            })
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.12 }),
+                offset: gpui::point(px(0.), px(14.)),
+                blur_radius: px(36.),
+                spread_radius: px(0.),
+            }])
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
                 let delta = event.delta;
                 this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));

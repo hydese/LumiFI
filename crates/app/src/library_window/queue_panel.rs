@@ -34,9 +34,11 @@ impl LibraryWindow {
             .relative()
             .flex()
             .flex_col()
-            .bg(theme.sidebar)
-            .border_l_1()
-            .border_color(theme.hairline)
+            .mr(px(12.))
+            .mt(px(2.))
+            .rounded(px(20.))
+            .overflow_hidden()
+            .bg(theme.hover)
             // The left edge: drag it to make the queue wider or narrower.
             .child(
                 div()
