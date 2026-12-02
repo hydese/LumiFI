@@ -857,6 +857,32 @@ impl SettingsPage {
                     )
                     .into_any_element(),
                     row(
+                        "Dissolvenza tra i brani",
+                        Some("La fine di un brano sfuma nell'inizio del successivo. Vale dal prossimo cambio di brano."),
+                        {
+                            let current = value.crossfade;
+                            let mut choices = segments(theme);
+                            for (id, label, secs) in [
+                                ("xf-0", "No", 0u8),
+                                ("xf-3", "3 s", 3),
+                                ("xf-6", "6 s", 6),
+                                ("xf-9", "9 s", 9),
+                                ("xf-12", "12 s", 12),
+                            ] {
+                                choices = choices.child(
+                                    segment(id, label, current == secs, theme).on_click(
+                                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                            this.change(cx, |v| v.crossfade = secs)
+                                        }),
+                                    ),
+                                );
+                            }
+                            choices
+                        },
+                        theme,
+                    )
+                    .into_any_element(),
+                    row(
                         "Mostra formato e qualità",
                         Some("Indica nel player il formato del file, ad esempio FLAC 24/96."),
                         switch(show_quality, theme).id("quality").on_click(cx.listener(

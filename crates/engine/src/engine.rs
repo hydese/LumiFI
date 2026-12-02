@@ -47,6 +47,8 @@ struct Shared {
     eq_version: AtomicU64,
     /// What is playing, for the equalizer's live spectrum.
     scope: crate::spectrum::Scope,
+    /// How long one track fades into the next, in milliseconds (0: straight on, gapless).
+    crossfade_ms: AtomicU32,
 }
 
 /// One track in the stream, from the frame it starts at.
@@ -110,6 +112,7 @@ impl Engine {
                 eq: Mutex::new(EqSettings::default()),
                 eq_version: AtomicU64::new(0),
                 scope: crate::spectrum::Scope::default(),
+                crossfade_ms: AtomicU32::new(0),
             }),
             timeline: Arc::new(Mutex::new(Timeline::default())),
             decoder: None,
@@ -165,6 +168,13 @@ impl Engine {
         self.gapless = on;
     }
 
+    /// How long the end of a track fades into the start of the next (zero: none). Applies
+    /// from the next change of track; needs gapless on and the track's length known.
+    pub fn set_crossfade(&self, length: Duration) {
+        let ms = length.as_millis().min(12_000) as u32;
+        self.shared.crossfade_ms.store(ms, Ordering::Relaxed);
+    }
+
     // Playing ---------------------------------------------------------------------------------
 
     /// Opens `path` at `start`: the music already queued is dropped and this track begins
@@ -214,7 +224,7 @@ impl Engine {
 
         let stop = Arc::new(AtomicBool::new(false));
         let job = DecodeJob {
-            source,
+            source: Some(source),
             rate,
             channels: out_channels,
             producer,
@@ -223,6 +233,7 @@ impl Engine {
             stop: Arc::clone(&stop),
             replaygain: self.replaygain,
             gapless: self.gapless,
+            start,
         };
         let handle = thread::Builder::new()
             .name("lumifi-decoder".into())
@@ -471,7 +482,8 @@ fn build_stream(
 
 /// Everything the decoder thread needs.
 struct DecodeJob {
-    source: Source,
+    /// The first track (taken when decoding starts).
+    source: Option<Source>,
     rate: u32,
     channels: usize,
     producer: Producer<f32>,
@@ -480,55 +492,195 @@ struct DecodeJob {
     stop: Arc<AtomicBool>,
     replaygain: ReplayGain,
     gapless: bool,
+    /// Where in the first track decoding began.
+    start: Duration,
+}
+
+/// One track being decoded into the stream's rate and channel layout.
+struct Track {
+    source: Source,
+    resampler: Option<Resampler>,
+    gain: f32,
+    in_channels: usize,
+    /// The source's frames read so far, counting from the start of the track.
+    read: u64,
+}
+
+impl Track {
+    fn new(
+        source: Source,
+        rate: u32,
+        channels: usize,
+        replaygain: ReplayGain,
+        at: Duration,
+    ) -> Self {
+        let info = source.info().clone();
+        let gain = source.tags().gain.factor(replaygain);
+        Self {
+            resampler: (info.sample_rate != rate)
+                .then(|| Resampler::new(info.sample_rate, rate, channels)),
+            gain,
+            in_channels: usize::from(info.channels).max(1),
+            read: (at.as_secs_f64() * f64::from(info.sample_rate)) as u64,
+            source,
+        }
+    }
+
+    /// Stream frames left until the end, when the track's length is known.
+    fn left(&self, rate: u32) -> Option<u64> {
+        let info = self.source.info();
+        let left = info.frames?.saturating_sub(self.read);
+        Some(left * u64::from(rate) / u64::from(info.sample_rate.max(1)))
+    }
+
+    /// Decodes the next block and appends it to `out`, ready for the stream. False at the end.
+    fn decode(
+        &mut self,
+        channels: usize,
+        block: &mut Vec<f32>,
+        mapped: &mut Vec<f32>,
+        out: &mut Vec<f32>,
+    ) -> bool {
+        match self.source.decode_next(block) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(error) => {
+                log::warn!("decoding stopped: {error}");
+                return false;
+            }
+        }
+        self.read += (block.len() / self.in_channels) as u64;
+        // To the stream's channel layout.
+        mapped.clear();
+        let mut out_frame = [0.0f32; MAX_CHANNELS];
+        for frame in block.chunks(self.in_channels) {
+            output::map_frame(frame, &mut out_frame[..channels]);
+            mapped.extend_from_slice(&out_frame[..channels]);
+        }
+        if self.gain != 1.0 {
+            mapped.iter_mut().for_each(|s| *s *= self.gain);
+        }
+        match &mut self.resampler {
+            Some(r) => r.process(mapped, out),
+            None => out.extend_from_slice(mapped),
+        }
+        true
+    }
+}
+
+/// The next track while it fades in over the end of the current one.
+struct Incoming {
+    track: Track,
+    /// Its decoded samples not yet mixed in.
+    ahead: Vec<f32>,
+    /// Stream frames of the fade done so far, and in all.
+    done: u64,
+    length: u64,
+    ended: bool,
+}
+
+/// Equal-power fade: how loud the old and the new track are at `t` (0 to 1) of the fade.
+fn crossfade_gains(t: f32) -> (f32, f32) {
+    let angle = t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
+    (angle.cos(), angle.sin())
 }
 
 impl DecodeJob {
     fn run(mut self) {
         let mut block = Vec::new();
         let mut mapped = Vec::new();
-        let mut resampled = Vec::new();
+        let mut out = Vec::new();
         let mut written: u64 = 0;
+        let channels = self.channels;
+        let Some(first) = self.source.take() else {
+            return;
+        };
+        let mut current = Track::new(first, self.rate, channels, self.replaygain, self.start);
+        let mut incoming: Option<Incoming> = None;
         'tracks: loop {
-            let info = self.source.info().clone();
-            let in_channels = usize::from(info.channels).max(1);
-            let gain = self.source.tags().gain.factor(self.replaygain);
-            let mut resampler = (info.sample_rate != self.rate)
-                .then(|| Resampler::new(info.sample_rate, self.rate, self.channels));
             loop {
                 if self.stop.load(Ordering::Relaxed) {
                     return;
                 }
-                match self.source.decode_next(&mut block) {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(error) => {
-                        log::warn!("decoding stopped: {error}");
-                        break;
+                out.clear();
+                if !current.decode(channels, &mut block, &mut mapped, &mut out) {
+                    break;
+                }
+                // Near the end: the next track starts fading in.
+                let fade = u64::from(self.shared.crossfade_ms.load(Ordering::Relaxed))
+                    * u64::from(self.rate)
+                    / 1000;
+                if incoming.is_none()
+                    && self.gapless
+                    && fade > 0
+                    && let Some(left) = current.left(self.rate)
+                    && left <= fade
+                    && left > 0
+                    && let Some(next) = self.timeline.lock().ok().and_then(|mut t| t.next.take())
+                {
+                    match Source::open(&next) {
+                        Ok(source) => {
+                            if let Ok(mut timeline) = self.timeline.lock() {
+                                timeline.entries.push(Entry {
+                                    path: next,
+                                    start_frame: written,
+                                    start_pos: Duration::ZERO,
+                                });
+                            }
+                            incoming = Some(Incoming {
+                                track: Track::new(
+                                    source,
+                                    self.rate,
+                                    channels,
+                                    self.replaygain,
+                                    Duration::ZERO,
+                                ),
+                                ahead: Vec::new(),
+                                done: 0,
+                                length: left + (out.len() / channels) as u64,
+                                ended: false,
+                            });
+                        }
+                        Err(error) => log::warn!("cannot fade into {}: {error}", next.display()),
                     }
                 }
-                // To the stream's channel layout.
-                mapped.clear();
-                let mut out_frame = [0.0f32; MAX_CHANNELS];
-                for frame in block.chunks(in_channels) {
-                    output::map_frame(frame, &mut out_frame[..self.channels]);
-                    mapped.extend_from_slice(&out_frame[..self.channels]);
-                }
-                if gain != 1.0 {
-                    mapped.iter_mut().for_each(|s| *s *= gain);
-                }
-                let samples: &[f32] = match &mut resampler {
-                    Some(r) => {
-                        resampled.clear();
-                        r.process(&mapped, &mut resampled);
-                        &resampled
+                if let Some(inc) = incoming.as_mut() {
+                    while !inc.ended && inc.ahead.len() < out.len() {
+                        if !inc
+                            .track
+                            .decode(channels, &mut block, &mut mapped, &mut inc.ahead)
+                        {
+                            inc.ended = true;
+                        }
                     }
-                    None => &mapped,
-                };
-                if !self.push(samples) {
+                    let take = inc.ahead.len().min(out.len());
+                    for (i, frame) in out.chunks_mut(channels).enumerate() {
+                        let t = (inc.done + i as u64) as f32 / inc.length.max(1) as f32;
+                        let (old, new) = crossfade_gains(t);
+                        for (c, sample) in frame.iter_mut().enumerate() {
+                            let j = i * channels + c;
+                            let added = if j < take { inc.ahead[j] } else { 0.0 };
+                            *sample = *sample * old + added * new;
+                        }
+                    }
+                    inc.ahead.drain(..take);
+                    inc.done += (out.len() / channels) as u64;
+                }
+                if !self.push(&out) {
                     return;
                 }
-                written += (samples.len() / self.channels) as u64;
+                written += (out.len() / channels) as u64;
                 self.shared.written.store(written, Ordering::Relaxed);
+            }
+            // The track ended. If the next one was fading in, it simply goes on.
+            if let Some(inc) = incoming.take() {
+                if !self.push(&inc.ahead) {
+                    return;
+                }
+                written += (inc.ahead.len() / channels) as u64;
+                self.shared.written.store(written, Ordering::Relaxed);
+                current = inc.track;
+                continue 'tracks;
             }
             if !self.gapless {
                 break 'tracks;
@@ -539,7 +691,8 @@ impl DecodeJob {
             };
             match Source::open(&path) {
                 Ok(source) => {
-                    self.source = source;
+                    current =
+                        Track::new(source, self.rate, channels, self.replaygain, Duration::ZERO);
                     if let Ok(mut timeline) = self.timeline.lock() {
                         timeline.entries.push(Entry {
                             path,
@@ -607,5 +760,15 @@ mod tests {
             PathBuf::from("b")
         );
         assert!(current_entry(&[], 5).is_none());
+    }
+
+    #[test]
+    fn the_crossfade_keeps_the_loudness() {
+        let (old, new) = crossfade_gains(0.0);
+        assert_eq!((old, new), (1.0, 0.0));
+        let (old, new) = crossfade_gains(0.5);
+        assert!((old * old + new * new - 1.0).abs() < 1e-5);
+        let (old, new) = crossfade_gains(1.0);
+        assert!(old.abs() < 1e-6 && (new - 1.0).abs() < 1e-6);
     }
 }

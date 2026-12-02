@@ -278,6 +278,8 @@ pub struct Settings {
     /// The first-launch welcome has been shown.
     pub welcome_done: bool,
     pub replaygain: GainMode,
+    /// Seconds the end of a track fades into the next (0: none).
+    pub crossfade: u8,
     /// The equalizer for each output device, by name ("" for the system default).
     pub eq: BTreeMap<String, EqProfile>,
     /// The user's own equalizer presets.
@@ -346,6 +348,7 @@ impl Default for Settings {
             library_theme: String::new(),
             accent: String::new(),
             cover_glow: 2,
+            crossfade: 0,
         }
     }
 }

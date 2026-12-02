@@ -439,6 +439,10 @@ impl Playback {
         };
         self.engine.set_device(settings.output_device.clone());
         self.engine.set_replaygain(settings.replaygain.engine());
+        self.engine
+            .set_crossfade(std::time::Duration::from_secs(u64::from(
+                settings.crossfade,
+            )));
         let mut eq = settings.eq_profile().engine();
         eq.enabled &= !self.eq_bypass;
         self.engine.set_eq(eq);
