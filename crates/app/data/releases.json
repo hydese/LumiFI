@@ -2,6 +2,43 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.12.0-beta",
+      "date": "2026-12-03",
+      "title": "LumiFi Beta 0.12",
+      "items": [
+        {
+          "tag": "new",
+          "title": "Il mini player nuovo",
+          "text": "La striscia è una pillola con dietro i colori della copertina: copertina tonda (clic: torna alla libreria), casuale, precedente, play, successivo, ripeti e il menu ⋯ con equalizzatore e coda. Il volume si cambia con la rotella."
+        },
+        {
+          "tag": "new",
+          "title": "Il quadrato diventa una skin",
+          "text": "Il mini player quadrato ora è la skin \"Quadrato\", già installata: si sceglie in Impostazioni › Aspetto › Skin. Chi lo usava se lo ritrova da solo."
+        },
+        {
+          "tag": "better",
+          "title": "Colori della copertina più vivi",
+          "text": "Il colore dietro la libreria prende i colori più accesi della copertina, uno a sinistra e uno a destra, sempre scuri quanto basta per leggere."
+        },
+        {
+          "tag": "better",
+          "title": "Skin",
+          "text": "Le immagini animate (GIF, WebP) si muovono, la forma della finestra non taglia più la skin, si possono installare più skin insieme e una skin con lo stesso nome di un'altra non la sostituisce più."
+        },
+        {
+          "tag": "better",
+          "title": "Meno attese con Spotify",
+          "text": "LumiFi prepara in anticipo i prossimi tre brani della coda invece di uno."
+        },
+        {
+          "tag": "fixed",
+          "title": "Menu del mini player",
+          "text": "Torna alla libreria, Impostazioni ed Esci dal tasto destro funzionano di nuovo."
+        }
+      ]
+    },
+    {
       "version": "0.11.0-beta",
       "date": "2026-12-02",
       "title": "LumiFi Beta 0.11",
