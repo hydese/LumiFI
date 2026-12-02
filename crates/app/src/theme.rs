@@ -145,39 +145,35 @@ impl Theme {
 static FONTS: std::sync::OnceLock<(gpui::SharedString, gpui::SharedString)> =
     std::sync::OnceLock::new();
 
-/// Looks for the fonts LumiPDF uses: Segoe UI Variable on Windows 11 (Text for the interface,
-/// Display for big titles), plain Segoe UI on Windows 10, the system font (SF Pro) on macOS.
+/// Inter (SIL Open Font License, github.com/rsms/inter), cut to Latin, Greek and Cyrillic: the
+/// same modern font on every computer. Inter Display for the big titles. Characters it does not
+/// have (Japanese titles, say) come from the system's fonts.
+const INTER: [&[u8]; 7] = [
+    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+    include_bytes!("../assets/fonts/InterDisplay-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/InterDisplay-Bold.ttf"),
+    include_bytes!("../assets/fonts/InterDisplay-ExtraBold.ttf"),
+];
+
+/// Loads Inter. If the system refuses it, the system's own font (Segoe UI, SF Pro).
 pub fn install_fonts(cx: &mut App) {
-    let (text, display) = if cfg!(target_os = "windows") {
-        let names = cx.text_system().all_font_names();
-        let pick = |wanted: &'static str| {
-            if names.iter().any(|n| n == wanted) {
-                wanted
+    let fonts = INTER
+        .iter()
+        .map(|bytes| std::borrow::Cow::Borrowed(*bytes))
+        .collect();
+    let (text, display) = match cx.text_system().add_fonts(fonts) {
+        Ok(()) => ("Inter", "Inter Display"),
+        Err(error) => {
+            log::warn!("Inter not loaded: {error:#}");
+            if cfg!(target_os = "windows") {
+                ("Segoe UI", "Segoe UI")
             } else {
-                "Segoe UI"
+                (".SystemUIFont", ".SystemUIFont")
             }
-        };
-        (
-            pick("Segoe UI Variable Text"),
-            pick("Segoe UI Variable Display"),
-        )
-    } else if cfg!(target_os = "macos") {
-        (".SystemUIFont", ".SystemUIFont")
-    } else {
-        // Linux (only for development): gpui's system font there is IBM Plex Sans, rarely
-        // installed, and a missing font costs an error on every piece of text drawn.
-        let names = cx.text_system().all_font_names();
-        let found = [
-            "Inter",
-            "Cantarell",
-            "Noto Sans",
-            "DejaVu Sans",
-            "Liberation Sans",
-        ]
-        .into_iter()
-        .find(|f| names.iter().any(|n| n == f))
-        .unwrap_or(".SystemUIFont");
-        (found, found)
+        }
     };
     let _ = FONTS.set((text.into(), display.into()));
 }

@@ -140,6 +140,9 @@ cargo run --release -p lumifi-cli -- devices
 LumiFi è software libero, distribuito con la [GNU General Public License v3](LICENSE) o
 successiva.
 
+Il carattere dell'interfaccia è [Inter](https://github.com/rsms/inter) di Rasmus Andersson,
+con la SIL Open Font License 1.1 (`crates/app/assets/fonts/Inter-LICENSE.txt`).
+
 LumiFi non è affiliato a Spotify, Apple o Google.
 
 Dedicato a mio babbo, Giuliano.
