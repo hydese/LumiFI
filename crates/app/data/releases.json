@@ -2,6 +2,22 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.9.0-beta",
+      "date": "2026-12-02",
+      "title": "LumiFi Beta 0.9",
+      "items": [
+        { "tag": "new", "title": "Home come Spotify", "text": "La libreria si apre sulla Home: le righe che Spotify prepara per il tuo account, i riquadri di quello che hai ascoltato, le tue playlist, album e artisti. Sotto ci sono la musica del computer e le playlist LumiFi." },
+        { "tag": "new", "title": "Barra laterale nuova", "text": "In alto Home, Brani che ti piacciono e Cerca. Le playlist di Spotify stanno tutte in «Playlist Spotify», con le cartelle che hai su Spotify; nella barra restano solo quelle che fissi (tasto destro › Fissa nella barra laterale), da riordinare trascinandole. Sotto, le cartelle del computer (anche le sottocartelle) e le playlist LumiFi." },
+        { "tag": "new", "title": "Gestisci le playlist di Spotify", "text": "Crea, rinomina, cambia descrizione e copertina, rendi pubblica o privata, elimina. Aggiungi brani col tasto destro o trascinandoli su una playlist, toglili, spostali trascinando. I file del computer non possono andare nelle playlist di Spotify: LumiFi te lo dice." },
+        { "tag": "new", "title": "Spotify Connect", "text": "LumiFi compare tra i dispositivi nell'app di Spotify: dal telefono puoi farlo partire, mettere in pausa e mandargli la musica. Col tasto dei dispositivi nella barra in basso suoni su telefono, casse, TV o l'app Spotify, e LumiFi li comanda." },
+        { "tag": "new", "title": "Account bloccati da Spotify", "text": "Se Spotify non lascia suonare il tuo account dentro LumiFi, LumiFi ti avvisa e suona attraverso l'app Spotify aperta sul computer o sul telefono, comandandola da qui." },
+        { "tag": "new", "title": "Ricerca Spotify completa", "text": "La ricerca trova brani, album, artisti e playlist di Spotify, come nell'app." },
+        { "tag": "new", "title": "Temi della libreria", "text": "In Impostazioni › Aspetto: temi pronti (Mezzanotte, Grafite, Oceano, Foresta, Vino, Sabbia, Nebbia), il colore d'accento tra gli 11 della famiglia Lumi e i file .lumitheme per crearne di tuoi (si importano anche trascinandoli sulla libreria). LumiFi controlla che il testo si legga." },
+        { "tag": "new", "title": "Skin non rettangolari", "text": "Le skin possono avere una forma: ellisse, poligono o una maschera PNG. Fuori dalla forma si vede il desktop." },
+        { "tag": "fixed", "title": "Novità degli aggiornamenti", "text": "Il testo delle novità nella finestra dell'aggiornamento ora va a capo." }
+      ]
+    },
+    {
       "version": "0.8.3-beta",
       "date": "2026-11-28",
       "title": "LumiFi Beta 0.8.3",

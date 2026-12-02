@@ -121,6 +121,8 @@ pub struct MiniPlayer {
     /// A skin in place of the strip or the square, and why the chosen one cannot be shown.
     skin: Option<std::rc::Rc<crate::skin::Skin>>,
     skin_error: Option<SharedString>,
+    /// The window outline last cut (Windows), and at what size.
+    shape_applied: (crate::skin::Shape, Size<Pixels>),
     creator: bool,
     /// The skin's spectrum bars, in dB, while it has some and the music plays.
     spectrum: Vec<f32>,
@@ -189,6 +191,7 @@ impl MiniPlayer {
             hover_epoch: 0,
             skin: None,
             skin_error: None,
+            shape_applied: (crate::skin::Shape::Rect, Size::default()),
             creator: false,
             spectrum: Vec::new(),
             _spectrum: None,
@@ -481,6 +484,23 @@ impl Render for MiniPlayer {
         // The rem carries the scale: every length below is in design points through `u`.
         window.set_rem_size(px(16.0 * self.scale));
         let theme = Theme::current(window, cx);
+        let shape = self
+            .skin
+            .as_ref()
+            .map(|s| s.shape.clone())
+            .unwrap_or_default();
+        let size = window.bounds().size;
+        if (shape.clone(), size) != self.shape_applied
+            && (shape != crate::skin::Shape::Rect
+                || self.shape_applied.0 != crate::skin::Shape::Rect)
+        {
+            if let Some(skin) = &self.skin {
+                platform::set_shape(window, &shape, skin.width, skin.height);
+            } else {
+                platform::set_shape(window, &shape, 1.0, 1.0);
+            }
+        }
+        self.shape_applied = (shape, size);
         if let Some(skin) = self.skin.clone() {
             return self.render_skin(&skin, &theme, window, cx);
         }

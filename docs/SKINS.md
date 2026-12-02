@@ -89,6 +89,7 @@ li metti.
 | `author`, `version` | no | Mostrati sotto il nome |
 | `size` | sì | `[larghezza, altezza]`, tra 40 e 1600 punti |
 | `corner_radius` | no | Angoli arrotondati (su Windows le finestre restano squadrate) |
+| `shape` | no | La forma della finestra: `"rect"` (normale), `"ellipse"`, `{ "polygon": [[x, y], …] }` (da 3 a 128 punti, in punti della skin) o `{ "mask": "forma.png" }` (un PNG grande come la skin: dove è trasparente si vede il desktop e i clic passano sotto) |
 | `background` | no | Un colore, oppure `{ "color": "#…", "image": "sfondo.png" }` |
 | `font` | no | Il carattere di tutti i testi (nome della famiglia) |
 | `fonts` | no | File di font da caricare, es. `["MioFont.ttf"]` |

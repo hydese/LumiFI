@@ -63,8 +63,13 @@ pub struct Theme {
 impl Theme {
     /// The theme for `window`, following the user's choice.
     pub fn current(window: &Window, cx: &App) -> Self {
-        let mode = crate::settings::settings(cx).read(cx).value.theme;
-        Self::resolve(mode, window.appearance())
+        let value = &crate::settings::settings(cx).read(cx).value;
+        let base = match crate::themes::base_of(&value.library_theme) {
+            Some(true) => Self::dark(),
+            Some(false) => Self::light(),
+            None => Self::resolve(value.theme, window.appearance()),
+        };
+        crate::themes::styled(base, &value.library_theme, &value.accent)
     }
 
     pub fn resolve(mode: ThemeMode, appearance: WindowAppearance) -> Self {

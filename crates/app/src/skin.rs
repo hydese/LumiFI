@@ -38,6 +38,8 @@ pub struct Skin {
     pub width: f32,
     pub height: f32,
     pub corner_radius: f32,
+    /// The window's outline when it is not a rectangle.
+    pub shape: Shape,
     pub background: Option<Rgba>,
     pub background_image: Option<PathBuf>,
     /// The font for text without its own, a family name.
@@ -45,6 +47,20 @@ pub struct Skin {
     /// Font files to load before drawing.
     pub font_files: Vec<PathBuf>,
     pub elements: Vec<Element>,
+}
+
+/// The outline of a skin's window: outside it the desktop shows and clicks go through.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Shape {
+    /// A rectangle (with `corner_radius`).
+    #[default]
+    Rect,
+    /// An ellipse touching the four sides (a circle when the skin is square).
+    Ellipse,
+    /// A polygon, its corners in skin points.
+    Polygon(Vec<(f32, f32)>),
+    /// A picture as big as the skin: where it is see-through, so is the window.
+    Mask(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -284,6 +300,7 @@ fn read_skin(text: &str, folder: &Path) -> Result<Skin, SkinError> {
             "version",
             "size",
             "corner_radius",
+            "shape",
             "background",
             "font",
             "fonts",
@@ -322,6 +339,74 @@ fn read_skin(text: &str, folder: &Path) -> Result<Skin, SkinError> {
         Some(_) => {
             return err(
                 "skin.json: \"background\" è un colore (\"#1f1f22\") o { \"color\", \"image\" }.",
+            );
+        }
+    };
+    let shape = match root.get("shape") {
+        None => Shape::Rect,
+        Some(Value::String(kind)) => match kind.as_str() {
+            "rect" => Shape::Rect,
+            "ellipse" => Shape::Ellipse,
+            other => {
+                return err(format!(
+                    "skin.json: \"shape\": \"{other}\" non esiste (\"rect\", \"ellipse\", {{ \"polygon\": … }} o {{ \"mask\": \"forma.png\" }})."
+                ));
+            }
+        },
+        Some(Value::Object(shape)) => {
+            let r = r.inside("shape");
+            r.known(shape, &["polygon", "mask"])?;
+            if let Some(mask) = r.file(shape, "mask")? {
+                if !mask
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+                {
+                    return err(
+                        "skin.json › shape: \"mask\" deve essere un PNG con la trasparenza.",
+                    );
+                }
+                Shape::Mask(mask)
+            } else if let Some(points) = shape.get("polygon") {
+                let list = points.as_array().ok_or_else(|| {
+                    SkinError("skin.json › shape: \"polygon\" è una lista di punti, come [[0, 0], [100, 0], [50, 80]].".into())
+                })?;
+                let mut out = Vec::new();
+                for point in list {
+                    let pair = point
+                        .as_array()
+                        .filter(|a| a.len() == 2)
+                        .and_then(|a| Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
+                    match pair {
+                        Some((x, y))
+                            if (0.0..=width).contains(&x) && (0.0..=height).contains(&y) =>
+                        {
+                            out.push((x, y))
+                        }
+                        Some(_) => {
+                            return err(
+                                "skin.json › shape: i punti del poligono devono stare dentro la misura della skin.",
+                            );
+                        }
+                        None => {
+                            return err(
+                                "skin.json › shape: ogni punto del poligono sono due numeri, come [12, 8].",
+                            );
+                        }
+                    }
+                }
+                if !(3..=128).contains(&out.len()) {
+                    return err("skin.json › shape: il poligono ha da 3 a 128 punti.");
+                }
+                Shape::Polygon(out)
+            } else {
+                return err(
+                    "skin.json › shape: scrivi { \"polygon\": [[x, y], …] } o { \"mask\": \"forma.png\" }.",
+                );
+            }
+        }
+        Some(_) => {
+            return err(
+                "skin.json: \"shape\" è \"rect\", \"ellipse\", { \"polygon\": … } o { \"mask\": … }.",
             );
         }
     };
@@ -366,6 +451,7 @@ fn read_skin(text: &str, folder: &Path) -> Result<Skin, SkinError> {
             .number(root, "corner_radius")?
             .unwrap_or(0.0)
             .clamp(0.0, 200.0),
+        shape,
         background,
         background_image,
         font: r.string(root, "font")?,

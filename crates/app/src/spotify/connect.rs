@@ -980,12 +980,14 @@ mod tests {
         cluster
             .device
             .insert("me".into(), device("LumiFi", DeviceType::COMPUTER, false));
-        cluster
-            .device
-            .insert("phone".into(), device("Telefono", DeviceType::SMARTPHONE, false));
-        cluster
-            .device
-            .insert("ghost".into(), device("Nascosto", DeviceType::SPEAKER, true));
+        cluster.device.insert(
+            "phone".into(),
+            device("Telefono", DeviceType::SMARTPHONE, false),
+        );
+        cluster.device.insert(
+            "ghost".into(),
+            device("Nascosto", DeviceType::SPEAKER, true),
+        );
         let took_over = apply_cluster(&cluster, "me", true);
         assert!(took_over);
         let list = devices();

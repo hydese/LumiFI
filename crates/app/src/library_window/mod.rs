@@ -962,6 +962,21 @@ impl Render for LibraryWindow {
             )
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 let paths = paths.paths().to_vec();
+                // A .lumitheme dropped here is installed and used.
+                if let Some(file) = paths.iter().find(|p| {
+                    p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("lumitheme"))
+                }) {
+                    match crate::themes::install(file) {
+                        Ok(id) => this.settings.update(cx, |s, cx| {
+                            s.update(cx, |v| v.library_theme = format!("file:{id}"))
+                        }),
+                        Err(error) => this.spotify.update(cx, |s, cx| {
+                            s.notify_user(format!("Tema non installato: {error:#}"), cx)
+                        }),
+                    }
+                    return;
+                }
                 // A .lumiskin dropped here is installed and put on the mini player.
                 if !crate::skin::take_dropped(&paths, cx) {
                     this.playback.update(cx, |p, cx| p.open_paths(paths, cx));

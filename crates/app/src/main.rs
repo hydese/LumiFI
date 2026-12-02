@@ -26,6 +26,7 @@ mod spotify;
 mod strip_queue;
 mod text_input;
 mod theme;
+mod themes;
 mod updates;
 mod whatsnew;
 mod widgets;

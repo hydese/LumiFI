@@ -67,10 +67,14 @@ impl MiniPlayer {
             .size_full()
             .relative()
             .overflow_hidden()
-            .when(cfg!(target_os = "macos"), |root| {
-                root.rounded(u(skin.corner_radius))
+            .when(cfg!(target_os = "macos"), |root| match skin.shape {
+                crate::skin::Shape::Ellipse => root.rounded(u(skin.width.min(skin.height) / 2.0)),
+                _ => root.rounded(u(skin.corner_radius)),
             })
-            .bg(skin.background.unwrap_or(theme.surface))
+            // A mask draws only where its picture is: no colour behind it.
+            .when(!matches!(skin.shape, crate::skin::Shape::Mask(_)), |root| {
+                root.bg(skin.background.unwrap_or(theme.surface))
+            })
             .text_color(theme.text)
             .font_family(font)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(*hovered, cx)))

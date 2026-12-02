@@ -303,6 +303,11 @@ pub struct Settings {
     pub spotify_pins: Vec<String>,
     /// Library folders open in the sidebar's folder tree.
     pub open_folders: Vec<PathBuf>,
+    /// The library's theme: empty for LumiFi's own (light or dark as chosen), a ready-made
+    /// theme's id, or "file:<id>" for an installed `.lumitheme`.
+    pub library_theme: String,
+    /// The accent, by its name in the family palette; empty for LumiFi's red-orange.
+    pub accent: String,
 }
 
 impl Default for Settings {
@@ -335,6 +340,8 @@ impl Default for Settings {
             skin_folder: None,
             spotify_pins: Vec::new(),
             open_folders: Vec::new(),
+            library_theme: String::new(),
+            accent: String::new(),
         }
     }
 }

@@ -2,6 +2,8 @@
 //! window: sections on the left, grouped rows on the right. Things that do not exist yet are shown with an "In arrivo" label
 //! and do nothing, instead of pretending to work.
 
+mod themes_block;
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled,
@@ -73,6 +75,8 @@ pub struct SettingsPage {
     skins: std::collections::BTreeMap<String, Result<crate::skin::Skin, crate::skin::SkinError>>,
     /// The last problem installing a skin.
     skin_problem: Option<SharedString>,
+    /// A theme that could not be imported or saved.
+    theme_problem: Option<SharedString>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -96,6 +100,7 @@ impl SettingsPage {
             eq: cx.new(|cx| crate::eq_panel::EqPanel::new(false, cx)),
             skins: crate::skin::installed(),
             skin_problem: None,
+            theme_problem: None,
             _subscriptions: subscriptions,
         };
         this.refresh_devices(cx);
@@ -1065,6 +1070,7 @@ impl SettingsPage {
                     .into_any_element(),
                 ],
             ))
+            .child(self.themes_block(value, theme, cx))
             .child(
                 div()
                     .flex()

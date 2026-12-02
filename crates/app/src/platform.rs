@@ -421,3 +421,81 @@ fn ns_window(window: &Window) -> Option<*mut objc::runtime::Object> {
         _ => None,
     }
 }
+
+/// Cuts the window to a skin's outline (`width` × `height` in skin points): outside it the
+/// desktop shows and clicks go through. A plain rectangle takes the cut away.
+#[cfg(target_os = "windows")]
+pub fn set_shape(window: &Window, shape: &crate::skin::Shape, width: f32, height: f32) {
+    use crate::skin::Shape;
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, HRGN, RGN_OR,
+        SetWindowRgn, WINDING,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    let mut client = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `hwnd` is this window's live handle; the regions made here are handed to the
+    // window (which then owns them) or deleted.
+    unsafe {
+        if GetClientRect(hwnd, &mut client) == 0 {
+            return;
+        }
+        let (w, h) = (client.right - client.left, client.bottom - client.top);
+        if w <= 0 || h <= 0 || width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        let (sx, sy) = (w as f32 / width, h as f32 / height);
+        let region: HRGN = match shape {
+            Shape::Rect => std::ptr::null_mut(),
+            Shape::Ellipse => CreateEllipticRgn(0, 0, w + 1, h + 1),
+            Shape::Polygon(points) => {
+                let points: Vec<POINT> = points
+                    .iter()
+                    .map(|(x, y)| POINT {
+                        x: (x * sx).round() as i32,
+                        y: (y * sy).round() as i32,
+                    })
+                    .collect();
+                CreatePolygonRgn(points.as_ptr(), points.len() as i32, WINDING)
+            }
+            Shape::Mask(path) => {
+                let Ok(picture) = image::open(path) else {
+                    return;
+                };
+                let alpha = picture
+                    .resize_exact(w as u32, h as u32, image::imageops::FilterType::Nearest)
+                    .to_rgba8();
+                let all = CreateRectRgn(0, 0, 0, 0);
+                for y in 0..h as u32 {
+                    let mut x = 0;
+                    while x < w as u32 {
+                        if alpha.get_pixel(x, y)[3] < 128 {
+                            x += 1;
+                            continue;
+                        }
+                        let start = x;
+                        while x < w as u32 && alpha.get_pixel(x, y)[3] >= 128 {
+                            x += 1;
+                        }
+                        let run = CreateRectRgn(start as i32, y as i32, x as i32, y as i32 + 1);
+                        CombineRgn(all, all, run, RGN_OR);
+                        DeleteObject(run);
+                    }
+                }
+                all
+            }
+        };
+        SetWindowRgn(hwnd, region, 1);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_shape(_window: &Window, _shape: &crate::skin::Shape, _width: f32, _height: f32) {}
