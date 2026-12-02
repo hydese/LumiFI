@@ -40,8 +40,18 @@ pub fn parse_lrc(text: &str) -> Option<Vec<(Duration, String)>> {
             }
             rest = stripped[end + 1..].trim_start();
         }
+        // Word-by-word lyrics ("<00:40.45>Oh-oh, <00:40.89>dark"): a line with no [time] takes
+        // the time of its first word.
+        if times.is_empty()
+            && let Some(stripped) = rest.strip_prefix('<')
+            && let Some(end) = stripped.find('>')
+            && let Some(time) = parse_time(&stripped[..end])
+        {
+            times.push(time);
+        }
+        let text = strip_word_times(rest);
         for time in times {
-            lines.push((time, rest.trim().to_owned()));
+            lines.push((time, text.clone()));
         }
     }
     if lines.is_empty() {
@@ -49,6 +59,25 @@ pub fn parse_lrc(text: &str) -> Option<Vec<(Duration, String)>> {
     }
     lines.sort_by_key(|(t, _)| *t);
     Some(lines)
+}
+
+/// Removes the per-word times ("<01:00.32>") some lyrics carry, keeping the words.
+pub fn strip_word_times(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('>') {
+            Some(end) if parse_time(&after[..end]).is_some() => rest = &after[end + 1..],
+            _ => {
+                out.push('<');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn parse_time(tag: &str) -> Option<Duration> {
@@ -73,7 +102,13 @@ fn from_text(text: &str) -> Option<Lyrics> {
     }
     Some(match parse_lrc(text) {
         Some(lines) => Lyrics::Synced(lines),
-        None => Lyrics::Plain(text.trim().to_owned()),
+        None => Lyrics::Plain(
+            text.trim()
+                .lines()
+                .map(strip_word_times)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
     })
 }
 
@@ -254,6 +289,21 @@ impl LyricsModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_times_are_removed() {
+        let lines = parse_lrc(
+            "[00:40.45]<00:40.45>Oh-oh, <00:40.89><00:41.01>dark <00:42.14>grin<00:43.19>\n\
+             <00:43.35>He <00:43.56>can't<00:43.84>",
+        )
+        .unwrap();
+        assert_eq!(lines[0].1, "Oh-oh, dark grin");
+        assert_eq!(
+            lines[1],
+            (Duration::from_millis(43_350), "He can't".to_owned())
+        );
+        assert_eq!(strip_word_times("a <b> c"), "a <b> c");
+    }
 
     #[test]
     fn parses_lrc_with_metadata_and_repeated_tags() {

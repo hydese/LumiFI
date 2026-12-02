@@ -145,37 +145,36 @@ impl Theme {
 static FONTS: std::sync::OnceLock<(gpui::SharedString, gpui::SharedString)> =
     std::sync::OnceLock::new();
 
-/// Inter (SIL Open Font License, github.com/rsms/inter), cut to Latin, Greek and Cyrillic: the
-/// same modern font on every computer. Inter Display for the big titles. Characters it does not
-/// have (Japanese titles, say) come from the system's fonts.
-const INTER: [&[u8]; 7] = [
-    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
-    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Inter-Bold.ttf"),
-    include_bytes!("../assets/fonts/InterDisplay-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/InterDisplay-Bold.ttf"),
-    include_bytes!("../assets/fonts/InterDisplay-ExtraBold.ttf"),
+/// TeX Gyre Heros: a free (GUST Font License) font drawn after Helvetica. Regular for text,
+/// bold for titles.
+const HEROS: [&[u8]; 2] = [
+    include_bytes!("../assets/fonts/texgyreheros-regular.otf"),
+    include_bytes!("../assets/fonts/texgyreheros-bold.otf"),
 ];
 
-/// Loads Inter. If the system refuses it, the system's own font (Segoe UI, SF Pro).
+/// The Helvetica family: on macOS the system's Helvetica Neue, elsewhere TeX Gyre Heros. If the
+/// system refuses it, the system's own font.
 pub fn install_fonts(cx: &mut App) {
-    let fonts = INTER
-        .iter()
-        .map(|bytes| std::borrow::Cow::Borrowed(*bytes))
-        .collect();
-    let (text, display) = match cx.text_system().add_fonts(fonts) {
-        Ok(()) => ("Inter", "Inter Display"),
-        Err(error) => {
-            log::warn!("Inter not loaded: {error:#}");
-            if cfg!(target_os = "windows") {
-                ("Segoe UI", "Segoe UI")
-            } else {
-                (".SystemUIFont", ".SystemUIFont")
+    let name = if cfg!(target_os = "macos") {
+        "Helvetica Neue"
+    } else {
+        let fonts = HEROS
+            .iter()
+            .map(|bytes| std::borrow::Cow::Borrowed(*bytes))
+            .collect();
+        match cx.text_system().add_fonts(fonts) {
+            Ok(()) => "TeX Gyre Heros",
+            Err(error) => {
+                log::warn!("TeX Gyre Heros not loaded: {error:#}");
+                if cfg!(target_os = "windows") {
+                    "Arial"
+                } else {
+                    ".SystemUIFont"
+                }
             }
         }
     };
-    let _ = FONTS.set((text.into(), display.into()));
+    let _ = FONTS.set((name.into(), name.into()));
 }
 
 /// The interface font.
