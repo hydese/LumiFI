@@ -11,7 +11,7 @@ use gpui::{
     prelude::*, px, uniform_list,
 };
 
-use super::pages::{CARD_GAP, back_button, page_header, random_start};
+use super::pages::{CARD_GAP, back_button, page_header};
 use super::parts::{cover, play_dot, table_header, thousands};
 use super::{CONTENT_PAD, LibraryWindow, Page};
 use crate::queue_drag::TracksDrag;
@@ -100,6 +100,36 @@ pub(super) fn pill(
             14.,
             if main { theme.on_accent } else { theme.text },
         ))
+        .child(label)
+}
+
+/// A pill that stays lit while it is on (shuffle, as in Spotify).
+pub(super) fn toggle_pill(
+    id: &'static str,
+    label: &'static str,
+    icon_name: &'static str,
+    on: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    if !on {
+        return pill(id, label, icon_name, false, theme);
+    }
+    div()
+        .id(id)
+        .h(px(36.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(18.))
+        .cursor_pointer()
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .bg(theme.accent_soft)
+        .text_color(theme.accent_text)
+        .border_1()
+        .border_color(theme.accent)
+        .child(icon(icon_name, 14., theme.accent_text))
         .child(label)
 }
 
@@ -214,6 +244,7 @@ impl LibraryWindow {
         let can_go_back = !self.history.is_empty();
         let play = paths.clone();
         let shuffle = paths.clone();
+        let shuffle_on = self.playback.read(cx).is_shuffled();
         let in_playlist = header
             .playlist
             .as_ref()
@@ -326,34 +357,23 @@ impl LibraryWindow {
                                                 pill("sp-play", "Riproduci", "play", true, theme)
                                                     .on_click(cx.listener(
                                                         move |this, _: &ClickEvent, _, cx| {
-                                                            this.play_paths(
-                                                                play.clone(),
-                                                                0,
-                                                                false,
-                                                                cx,
-                                                            )
+                                                            this.play_list_as_set(play.clone(), cx)
                                                         },
                                                     )),
                                             )
                                         })
                                         .when(count > 0, |d| {
                                             d.child(
-                                                pill(
+                                                toggle_pill(
                                                     "sp-shuffle",
                                                     "Casuale",
                                                     "shuffle",
-                                                    false,
+                                                    shuffle_on,
                                                     theme,
                                                 )
                                                 .on_click(cx.listener(
                                                     move |this, _: &ClickEvent, _, cx| {
-                                                        let start = random_start(shuffle.len());
-                                                        this.play_paths(
-                                                            shuffle.clone(),
-                                                            start,
-                                                            true,
-                                                            cx,
-                                                        )
+                                                        this.shuffle_list(shuffle.clone(), cx)
                                                     },
                                                 )),
                                             )

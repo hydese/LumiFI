@@ -548,7 +548,7 @@ impl Spotify {
             if track.is_some() && !p.is_paused() && !p.is_loading() {
                 self.connect_claimed = true;
             }
-            if p.is_paused() && connect::remote_now().is_some() {
+            if p.is_paused() && connect::in_charge().is_some() {
                 self.connect_claimed = false;
             }
             let active = track.is_some() && self.connect_claimed;

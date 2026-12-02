@@ -75,6 +75,8 @@ pub struct Playback {
     /// A Spotify track being opened in the background: it starts when ready.
     pending: Option<PathBuf>,
     _pending: Option<Task<()>>,
+    /// Spotify tracks skipped in a row because they would not open (as Spotify skips them).
+    skipped: u8,
     _prefetch: Option<Task<()>>,
     executor: gpui::BackgroundExecutor,
     cover_ticks: u32,
@@ -130,6 +132,7 @@ impl Playback {
             saved_position: Duration::ZERO,
             pending: None,
             _pending: None,
+            skipped: 0,
             _prefetch: None,
             executor: cx.background_executor().clone(),
             cover_ticks: 0,
@@ -250,7 +253,7 @@ impl Playback {
                 .iter()
                 .filter_map(|t| crate::spotify::track_id(t).map(str::to_owned))
                 .collect();
-            if let Some((device, _)) = crate::spotify::connect::remote_now() {
+            if let Some((device, _)) = crate::spotify::connect::in_charge() {
                 if let Err(error) = crate::spotify::connect::remote_play(&device.id, &ids, start, 0)
                 {
                     log::warn!("spotify connect: {error:#}");
@@ -282,7 +285,7 @@ impl Playback {
     /// Another device is playing Spotify and LumiFi has no music of its own going: the buttons
     /// go to that device.
     pub fn controls_remote(&self) -> bool {
-        crate::spotify::connect::remote_now().is_some()
+        crate::spotify::connect::in_charge().is_some()
             && self
                 .current_path()
                 .is_none_or(|p| crate::spotify::is_spotify(p) && (self.paused || !self.loaded))
@@ -362,6 +365,20 @@ impl Playback {
                         Err(error) => {
                             log::warn!("cannot open {}: {error:#}", wanted.display());
                             this.error = Some(SharedString::from(format!("Spotify: {error}")));
+                            // While playing, a track that will not open is skipped, as Spotify
+                            // does (not when Spotify refuses the account: that goes through the
+                            // Spotify app). Ten in a row and it stops.
+                            let refused = crate::spotify::stream::KEY_REFUSED
+                                .load(std::sync::atomic::Ordering::Relaxed);
+                            if play && !refused && this.skipped < 10 {
+                                if let Some(next) = this.queue.skip_forward().map(Path::to_path_buf)
+                                {
+                                    this.skipped += 1;
+                                    this.load(&next, Duration::ZERO, true, cx);
+                                    return;
+                                }
+                            }
+                            this.skipped = 0;
                             this.paused = true;
                             cx.notify();
                         }
@@ -384,6 +401,7 @@ impl Playback {
                 self.loaded = true;
                 self.paused = !play;
                 self.error = None;
+                self.skipped = 0;
                 self.gapless_next = None;
                 self.heard_index = 0;
                 self.queue_gapless();
@@ -453,11 +471,10 @@ impl Playback {
         }
     }
 
-    /// With shuffle on, the music goes on after the album or playlist: when it is about to end,
-    /// 50 tracks drawn at random from the library (ones not already in the queue) join it.
+    /// The music goes on after the album or playlist (as Spotify's autoplay): when it is about to
+    /// end, 50 tracks drawn at random join it, liked songs for Spotify, the computer's for files.
     fn top_up(&mut self, cx: &mut Context<Self>) {
-        if !self.queue.is_shuffled()
-            || self.queue.repeat != Repeat::Off
+        if self.queue.repeat != Repeat::Off
             || self.queue.is_empty()
             || self.queue.remaining() > 1
         {
@@ -485,10 +502,14 @@ impl Playback {
         } else {
             Vec::new()
         };
-        let mut pool: Vec<&PathBuf> = data
-            .tracks
-            .iter()
-            .map(|t| &t.path)
+        // A Spotify queue goes on with liked songs, a computer one with the computer's tracks.
+        let local: Vec<&PathBuf> = if liked.is_empty() {
+            data.tracks.iter().map(|t| &t.path).collect()
+        } else {
+            Vec::new()
+        };
+        let mut pool: Vec<&PathBuf> = local
+            .into_iter()
             .chain(liked.iter())
             .filter(|p| !queued.contains(p.as_path()))
             .collect();
@@ -707,7 +728,7 @@ impl Playback {
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
         if self.controls_remote() {
-            let paused = crate::spotify::connect::remote_now().is_some_and(|(_, n)| n.paused);
+            let paused = crate::spotify::connect::in_charge().is_some_and(|(_, n)| n.paused);
             let sent = if paused {
                 crate::spotify::connect::remote_resume()
             } else {
@@ -858,7 +879,7 @@ impl Playback {
     /// Seeks to `fraction` (0 to 1) of the track.
     pub fn seek_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
         if self.controls_remote() {
-            if let Some((_, now)) = crate::spotify::connect::remote_now() {
+            if let Some((_, now)) = crate::spotify::connect::in_charge() {
                 let ms = now.duration_ms.max(0) as f32 * fraction.clamp(0.0, 1.0);
                 let _ = crate::spotify::connect::remote_seek(ms as u64);
             }

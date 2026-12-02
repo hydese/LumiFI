@@ -149,6 +149,8 @@ struct Shared {
     devices: Vec<Remote>,
     active: Option<String>,
     remote: Option<RemoteNow>,
+    /// The device the user sent the music to from LumiFi.
+    chosen: Option<String>,
     events: Vec<Event>,
     out: Option<mpsc::UnboundedSender<Out>>,
 }
@@ -250,6 +252,15 @@ pub fn remote_now() -> Option<(Remote, RemoteNow)> {
     Some((device, now))
 }
 
+/// The device LumiFi's buttons control: another device that is playing, or the one the user
+/// sent the music to. A device that is only paused somewhere (the phone from yesterday) does not
+/// take LumiFi's buttons.
+pub fn in_charge() -> Option<(Remote, RemoteNow)> {
+    let (device, now) = remote_now()?;
+    let chosen = shared().chosen.as_deref() == Some(device.id.as_str());
+    (!now.paused || chosen).then_some((device, now))
+}
+
 /// Moves playback to another device (or here, with `None`).
 pub fn transfer_to(target: Option<&str>) -> anyhow::Result<()> {
     let (me, active) = {
@@ -257,6 +268,7 @@ pub fn transfer_to(target: Option<&str>) -> anyhow::Result<()> {
         (s.me.clone(), s.active.clone())
     };
     let to = target.map(str::to_owned).unwrap_or_else(|| me.clone());
+    shared().chosen = target.map(str::to_owned);
     let from = active.unwrap_or_else(|| me.clone());
     if from == to {
         return Ok(());
@@ -283,7 +295,7 @@ fn command(endpoint: &str, extra: serde_json::Value) -> serde_json::Value {
 }
 
 fn to_remote(command: serde_json::Value) -> anyhow::Result<()> {
-    let to = remote_now()
+    let to = in_charge()
         .map(|(d, _)| d.id)
         .ok_or_else(|| anyhow!("nessun dispositivo sta suonando"))?;
     send(Out::Command { to, command })
@@ -317,7 +329,7 @@ pub fn remote_shuffle(on: bool) -> anyhow::Result<()> {
 }
 
 pub fn remote_volume(volume: f32) -> anyhow::Result<()> {
-    let to = remote_now()
+    let to = in_charge()
         .map(|(d, _)| d.id)
         .ok_or_else(|| anyhow!("nessun dispositivo sta suonando"))?;
     if let Some(d) = shared().devices.iter_mut().find(|d| d.id == to) {
@@ -366,6 +378,7 @@ pub fn remote_play(
         "seek_to": position_ms,
         "initially_paused": false,
     });
+    shared().chosen = Some(to.to_owned());
     send(Out::Command {
         to: to.to_owned(),
         command: play,

@@ -510,6 +510,34 @@ impl LibraryWindow {
         });
     }
 
+    /// "Riproduci" on a list: from the first track, or from a random one when shuffle is on (as
+    /// in Spotify, the shuffle button decides).
+    pub(super) fn play_list_as_set(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let shuffle = self.playback.read(cx).is_shuffled();
+        let start = if shuffle {
+            pages::random_start(paths.len())
+        } else {
+            0
+        };
+        self.play_paths(paths, start, shuffle, cx);
+    }
+
+    /// "Casuale" on a list: when the list is the one playing it turns shuffle on or off;
+    /// otherwise it plays the list shuffled.
+    pub(super) fn shuffle_list(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let playing_this = self
+            .playback
+            .read(cx)
+            .current_path()
+            .is_some_and(|p| paths.iter().any(|x| x == p));
+        if playing_this {
+            self.playback.update(cx, |p, cx| p.toggle_shuffle(cx));
+        } else {
+            let start = pages::random_start(paths.len());
+            self.play_paths(paths, start, true, cx);
+        }
+    }
+
     /// A click on a track: the one already loaded pauses or resumes, any other starts.
     fn click_track(
         &mut self,
@@ -1766,7 +1794,7 @@ impl LibraryWindow {
         // Another device is playing Spotify: the bar shows it and controls it.
         let remote = playback
             .controls_remote()
-            .then(crate::spotify::connect::remote_now)
+            .then(crate::spotify::connect::in_charge)
             .flatten();
         let now = playback.now().filter(|_| remote.is_none());
         let remote_total = remote
