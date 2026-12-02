@@ -60,6 +60,17 @@ pub fn changed() {
     CHANGES.fetch_add(1, Ordering::Relaxed);
 }
 
+/// LumiFi is playing this Spotify playlist: it goes to the top of the "recent" order.
+pub fn note_played(id: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    catalog::update(|c| {
+        c.played.insert(id.to_owned(), now);
+    });
+}
+
 /// Fetches what a track is (title, artists, cover) if it isn't known yet: for a track another
 /// device plays.
 pub fn ensure_track_known(id: &str) {
@@ -133,6 +144,8 @@ pub struct Spotify {
     /// What went wrong with the last change to a playlist (shown for a few seconds).
     pub notice: Option<String>,
     notice_count: u64,
+    /// The last searches' answers.
+    search_cache: Vec<Found>,
     /// What was last told to Spotify Connect, and when.
     connect_sent: Option<(connect::Mine, std::time::Instant)>,
     /// LumiFi has played Spotify since it started (or was told to): it is a playing device.
@@ -207,6 +220,7 @@ impl Spotify {
                 notice: None,
                 notice_count: 0,
                 connect_sent: None,
+                search_cache: Vec::new(),
                 connect_claimed: false,
                 searching: None,
                 seen_changes: 0,
@@ -384,10 +398,18 @@ impl Spotify {
         {
             return;
         }
+        // Asked a moment ago (typing, then deleting): the answer is still here.
+        if let Some(found) = self.search_cache.iter().find(|f| f.query == query).cloned() {
+            self.found = Some(found);
+            self.searching = None;
+            self._search = None;
+            cx.notify();
+            return;
+        }
         self.searching = Some(query.clone());
         self._search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(350))
+                .timer(Duration::from_millis(180))
                 .await;
             let q = query.clone();
             let result = cx
@@ -404,7 +426,13 @@ impl Spotify {
                 }
                 this.searching = None;
                 match result {
-                    Ok(found) => this.found = Some(found),
+                    Ok(found) => {
+                        this.search_cache.push(found.clone());
+                        if this.search_cache.len() > 30 {
+                            this.search_cache.remove(0);
+                        }
+                        this.found = Some(found)
+                    }
                     Err(error) => log::warn!("spotify search: {error:#}"),
                 }
                 cx.notify();

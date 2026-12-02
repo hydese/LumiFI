@@ -253,6 +253,7 @@ impl LibraryWindow {
             self.go(Page::SpPlaylist(id.to_owned()), cx);
             return;
         }
+        crate::spotify::note_played(id);
         let start = if shuffle {
             super::pages::random_start(tracks.len())
         } else {
@@ -274,16 +275,30 @@ impl LibraryWindow {
         {
             return self.render_spotify_sign_in(theme, cx);
         }
+        // The most recently played first; a search over the names shows them without folders.
+        let filter = crate::library::fold(self.sp_filter.read(cx).text());
+        let words: Vec<&str> = filter.split_whitespace().collect();
         let playlists: Vec<(String, String)> = catalog()
             .read()
             .map(|c| {
-                c.playlists
-                    .iter()
-                    .map(|p| (p.folder.clone(), p.id.clone()))
+                c.playlists_by_recent()
+                    .into_iter()
+                    .filter(|p| {
+                        let name = crate::library::fold(&p.name);
+                        words.iter().all(|w| name.contains(w))
+                    })
+                    .map(|p| {
+                        let folder = if words.is_empty() {
+                            p.folder.clone()
+                        } else {
+                            String::new()
+                        };
+                        (folder, p.id.clone())
+                    })
                     .collect()
             })
             .unwrap_or_default();
-        // Folders in the order Spotify has them; the playlists outside folders first.
+        // The playlists outside folders first, then the folders in Spotify's order.
         let mut groups: Vec<(String, Vec<String>)> = Vec::new();
         for (folder, id) in &playlists {
             match groups.iter_mut().find(|(f, _)| f == folder) {
@@ -313,12 +328,25 @@ impl LibraryWindow {
                     .child(
                         div()
                             .font_family(crate::theme::title_font())
-                            .text_size(px(30.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(34.))
+                            .font_weight(FontWeight::EXTRA_BOLD)
                             .child("Playlist Spotify"),
                     )
                     .child(div().text_color(theme.muted).child(thousands(count)))
                     .child(div().flex_1())
+                    .child(
+                        div()
+                            .w(px(240.))
+                            .h(px(34.))
+                            .px(px(14.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .rounded(px(17.))
+                            .bg(theme.hover)
+                            .child(crate::widgets::icon("search", 14., theme.muted))
+                            .child(div().flex_1().min_w_0().child(self.sp_filter.clone())),
+                    )
                     .child(
                         super::spotify_pages::pill("sp-new", "Nuova playlist", "plus", true, theme)
                             .on_click(cx.listener(|this, _, window, cx| {

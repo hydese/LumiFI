@@ -342,7 +342,10 @@ impl LibraryWindow {
             .map(|c| {
                 (
                     c.home.clone(),
-                    c.playlists.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+                    c.playlists_by_recent()
+                        .into_iter()
+                        .map(|p| p.id.clone())
+                        .collect::<Vec<_>>(),
                     c.saved_albums.clone(),
                     c.followed.clone(),
                 )
@@ -475,14 +478,7 @@ impl LibraryWindow {
         // The computer: all its tracks and its folders, as tiles.
         let data = self.library.read(cx).data();
         if !data.tracks.is_empty() {
-            let folders: Vec<std::path::PathBuf> = self
-                .settings
-                .read(cx)
-                .value
-                .folders
-                .iter()
-                .cloned()
-                .collect();
+            let folders: Vec<std::path::PathBuf> = self.settings.read(cx).value.folders.to_vec();
             let mut tiles: Vec<(SharedString, SharedString, &'static str, Page)> = vec![(
                 "Tutti i brani".into(),
                 format!("{} brani", super::thousands(data.tracks.len())).into(),

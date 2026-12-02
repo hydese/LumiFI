@@ -97,7 +97,12 @@ impl LibraryWindow {
                     .collect();
                 folders.sort_unstable();
                 folders.dedup();
-                let mosaic: Vec<Option<PathBuf>> = c.playlists.iter().take(4).map(cover).collect();
+                let mosaic: Vec<Option<PathBuf>> = c
+                    .playlists_by_recent()
+                    .into_iter()
+                    .take(4)
+                    .map(cover)
+                    .collect();
                 let pins: Vec<(String, String, Option<PathBuf>)> = pins_order
                     .iter()
                     .filter_map(|id| c.playlist(id))

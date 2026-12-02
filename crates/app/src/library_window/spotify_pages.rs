@@ -958,8 +958,45 @@ impl LibraryWindow {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let found = self.spotify.read(cx).found.clone()?;
-        if found.tracks.is_empty() && found.albums.is_empty() && found.artists.is_empty() {
+        // The user's own playlists whose name matches: at once, before Spotify answers.
+        let query = self.search.read(cx).text().to_owned();
+        let words: Vec<String> = crate::library::fold(&query)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        let mine: Vec<String> = if words.is_empty() {
+            Vec::new()
+        } else {
+            catalog()
+                .read()
+                .map(|c| {
+                    let mut lists: Vec<&crate::spotify::catalog::SpPlaylist> = c
+                        .playlists
+                        .iter()
+                        .filter(|p| {
+                            let name = crate::library::fold(&p.name);
+                            words.iter().all(|w| name.contains(w.as_str()))
+                        })
+                        .collect();
+                    lists.sort_by_key(|p| std::cmp::Reverse(c.played_at(&p.id)));
+                    lists.into_iter().map(|p| p.id.clone()).take(12).collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut found = self
+            .spotify
+            .read(cx)
+            .found
+            .clone()
+            .filter(|f| f.query.trim() == query.trim())
+            .unwrap_or_default();
+        found.playlists.retain(|p| !mine.contains(p));
+        if mine.is_empty()
+            && found.tracks.is_empty()
+            && found.albums.is_empty()
+            && found.artists.is_empty()
+            && found.playlists.is_empty()
+        {
             return None;
         }
         let this = cx.entity().downgrade();
@@ -998,7 +1035,18 @@ impl LibraryWindow {
                 .pb(px(10.))
                 .flex()
                 .flex_col()
-                .child(section("SU SPOTIFY · BRANI"))
+                .when(!mine.is_empty(), |d| {
+                    d.child(section("LE TUE PLAYLIST")).child(
+                        row("sp-found-mine").children(
+                            mine.iter().map(|id| {
+                                Self::sp_playlist_card(id, 120., &theme_copy, this.clone())
+                            }),
+                        ),
+                    )
+                })
+                .when(!tracks.is_empty(), |d| {
+                    d.child(section("SU SPOTIFY · BRANI"))
+                })
                 .children(tracks.iter().enumerate().take(6).map(|(i, path)| {
                     let info = super::parts::label(&data, path);
                     let list = list.clone();

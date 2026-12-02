@@ -86,6 +86,8 @@ enum Drag {
 pub struct LibraryWindow {
     /// The library's folders as a tree, for the sidebar (rebuilt when the library changes).
     folder_tree: spotify_nav::FolderTree,
+    /// The field that filters the "Playlist Spotify" page.
+    sp_filter: Entity<TextInput>,
     /// The Spotify playlist details window, while it is open.
     sp_editor: Option<sp_editor::SpEditor>,
     /// Holds the keyboard for the player keys (space, arrows…) whenever the search field does
@@ -155,7 +157,8 @@ impl LibraryWindow {
         let spotify = crate::spotify::spotify(cx);
         // Spotify comes first when it is in use.
         let start_page = Page::Home;
-        let search = cx.new(|cx| TextInput::new("Cerca brani, album, artisti", cx));
+        let search = cx.new(|cx| TextInput::new("Cerca brani, playlist, artisti", cx));
+        let sp_filter = cx.new(|cx| TextInput::new("Cerca tra le playlist", cx));
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
         // After an update, once: what changed (not on the very first launch).
@@ -201,6 +204,7 @@ impl LibraryWindow {
                 cx.notify();
             }),
             cx.subscribe_in(&search, window, Self::on_search_event),
+            cx.subscribe(&sp_filter, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&settings_page, |this, _, _: &BackToLibrary, cx| {
                 this.back(cx);
             }),
@@ -209,6 +213,7 @@ impl LibraryWindow {
         let mut this = Self {
             folder_tree: spotify_nav::FolderTree::default(),
             sp_editor: None,
+            sp_filter,
             body_focus,
             playback,
             library,
@@ -483,6 +488,10 @@ impl LibraryWindow {
         shuffle: bool,
         cx: &mut Context<Self>,
     ) {
+        // Played from a Spotify playlist's page: it becomes the most recent.
+        if let Page::SpPlaylist(id) = &self.page {
+            crate::spotify::note_played(id);
+        }
         self.playback.update(cx, |p, cx| {
             if p.is_shuffled() != shuffle {
                 p.toggle_shuffle(cx);
@@ -767,11 +776,13 @@ impl Render for LibraryWindow {
         let theme = Theme::current(window, cx);
         let compact = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
         // The search field follows the theme.
-        self.search.update(cx, |input, _| {
-            input.placeholder_color = theme.faint.into();
-            input.cursor_color = theme.accent.into();
-            input.selection_color = theme.accent_soft.into();
-        });
+        for field in [&self.search, &self.sp_filter] {
+            field.update(cx, |input, _| {
+                input.placeholder_color = theme.faint.into();
+                input.cursor_color = theme.accent.into();
+                input.selection_color = theme.accent_soft.into();
+            });
+        }
         let body = if self.page == Page::Settings {
             let page = self
                 .settings_page

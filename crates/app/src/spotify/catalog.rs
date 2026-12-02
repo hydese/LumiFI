@@ -102,6 +102,9 @@ pub struct Catalog {
     pub found_playlists: HashMap<String, SpPlaylist>,
     /// Spotify's Home for the account, as it was last fetched.
     pub home: Vec<HomeShelf>,
+    /// When each playlist was last played (ms since 1970), by Spotify's record of recent
+    /// listening and by LumiFi's own.
+    pub played: HashMap<String, i64>,
 }
 
 /// A row of Spotify's Home: a title and what is in it, as Spotify URIs (`spotify:album:…`).
@@ -115,6 +118,18 @@ pub struct HomeShelf {
 }
 
 impl Catalog {
+    /// When the playlist was last played (0: not known).
+    pub fn played_at(&self, id: &str) -> i64 {
+        self.played.get(id).copied().unwrap_or(0)
+    }
+
+    /// The user's playlists, the most recently played first; the others keep Spotify's order.
+    pub fn playlists_by_recent(&self) -> Vec<&SpPlaylist> {
+        let mut lists: Vec<&SpPlaylist> = self.playlists.iter().collect();
+        lists.sort_by_key(|p| std::cmp::Reverse(self.played_at(&p.id)));
+        lists
+    }
+
     pub fn playlist(&self, id: &str) -> Option<&SpPlaylist> {
         self.playlists
             .iter()

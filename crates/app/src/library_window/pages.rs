@@ -189,6 +189,7 @@ impl LibraryWindow {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn track_rows(
         &self,
         key: &str,

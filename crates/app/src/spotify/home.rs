@@ -324,9 +324,46 @@ async fn learn_cards(session: &Session, uris: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// When the user last played each playlist, as Spotify recorded it (the "Recenti" order of the
+/// Spotify app). Kept with LumiFi's own record: the later of the two wins.
+async fn recently_played(session: &Session) -> anyhow::Result<Vec<(String, i64)>> {
+    let path = format!(
+        "/recently-played/v3/user/{}/recently-played?format=json&offset=0&limit=50&filter=default%2Ccollection-new-episodes",
+        encode(&session.username())
+    );
+    let mut headers = http::HeaderMap::new();
+    headers.insert("Accept", http::HeaderValue::from_static("application/json"));
+    let data = session
+        .spclient()
+        .request(&http::Method::GET, &path, Some(headers), None)
+        .await?;
+    let json: serde_json::Value = serde_json::from_slice(&data)?;
+    Ok(json["playContexts"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| {
+                    let id = c["uri"].as_str()?.strip_prefix("spotify:playlist:")?;
+                    let at = c["lastPlayedTime"].as_i64()?;
+                    Some((id.to_owned(), at))
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 /// Fetches the account's Home and what is in it.
 pub fn load() -> anyhow::Result<()> {
     let session = core::session()?;
+    match run(recently_played(&session)) {
+        Ok(played) => catalog::update(|c| {
+            for (id, at) in played {
+                let known = c.played.entry(id).or_insert(0);
+                *known = (*known).max(at);
+            }
+        }),
+        Err(error) => log::warn!("spotify recently played: {error:#}"),
+    }
     let zone = iana_time_zone::get_timezone().unwrap_or_else(|_| "Europe/Rome".into());
     let shelves = run(async {
         let data = get(
@@ -397,9 +434,20 @@ fn id_of(uri: &str, kind: &str) -> Option<String> {
 /// Spotify's search, as in the Spotify app: tracks, albums, artists and playlists.
 pub fn search(query: &str) -> anyhow::Result<Found> {
     let session = core::session()?;
+    // All at once; the tracks' details are fetched as soon as the tracks are found, while the
+    // other kinds are still on their way.
     let (tracks, albums, artists, lists) = run(async {
+        let tracks = async {
+            let hits = search_kind(&session, query, "track", 30).await?;
+            let ids: Vec<String> = hits
+                .iter()
+                .filter_map(|hit| id_of(&text(hit, 1), "track"))
+                .collect();
+            learn_tracks(&session, &ids).await?;
+            anyhow::Ok(hits)
+        };
         let (t, a, r, p) = tokio::join!(
-            search_kind(&session, query, "track", 30),
+            tracks,
             search_kind(&session, query, "album", 12),
             search_kind(&session, query, "artist", 12),
             search_kind(&session, query, "playlist", 12),
@@ -468,7 +516,6 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
             ..Default::default()
         });
     }
-    run(learn_tracks(&session, &track_ids))?;
     let result = Found {
         query: query.to_owned(),
         tracks: track_ids,

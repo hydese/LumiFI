@@ -370,13 +370,14 @@ impl Playback {
                             // Spotify app). Ten in a row and it stops.
                             let refused = crate::spotify::stream::KEY_REFUSED
                                 .load(std::sync::atomic::Ordering::Relaxed);
-                            if play && !refused && this.skipped < 10 {
-                                if let Some(next) = this.queue.skip_forward().map(Path::to_path_buf)
-                                {
-                                    this.skipped += 1;
-                                    this.load(&next, Duration::ZERO, true, cx);
-                                    return;
-                                }
+                            if play
+                                && !refused
+                                && this.skipped < 10
+                                && let Some(next) = this.queue.skip_forward().map(Path::to_path_buf)
+                            {
+                                this.skipped += 1;
+                                this.load(&next, Duration::ZERO, true, cx);
+                                return;
                             }
                             this.skipped = 0;
                             this.paused = true;
