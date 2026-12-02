@@ -2,6 +2,20 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.10.0-beta",
+      "date": "2026-12-02",
+      "title": "LumiFi Beta 0.10",
+      "items": [
+        { "tag": "new", "title": "LumiFi rifatto", "text": "Nuovo aspetto: dietro la libreria c'è il colore della copertina che suona, il player è una pillola che galleggia in basso, le liste non hanno più righe e colonne, le pagine delle playlist hanno la copertina grande. Segue i temi." },
+        { "tag": "new", "title": "Carattere Inter", "text": "LumiFi usa Inter, uguale su ogni computer, al posto del vecchio Segoe UI di Windows 10." },
+        { "tag": "new", "title": "Barra laterale più pulita", "text": "«Playlist Spotify» contiene tutte le playlist e le cartelle di Spotify; sotto ci sono solo quelle che fissi, con la copertina. Il computer è Brani e cartelle: niente più album, artisti e playlist LumiFi, i preferiti sono i brani che ti piacciono di Spotify." },
+        { "tag": "new", "title": "Playlist per ultimo ascolto", "text": "Le playlist sono in ordine di ultimo ascolto, e nella pagina Playlist Spotify c'è la ricerca tra le playlist." },
+        { "tag": "better", "title": "Ricerca", "text": "Più veloce, e trova anche le tue playlist." },
+        { "tag": "fixed", "title": "Casuale e coda", "text": "Il tasto Casuale si accende come in Spotify, Riproduci lo rispetta e cliccare un brano non lo spegne. A fine playlist la musica continua, e un brano che non si apre viene saltato invece di fermare tutto." },
+        { "tag": "fixed", "title": "Spotify Connect", "text": "Un telefono rimasto in pausa non prende più i tasti di LumiFi: LumiFi comanda un altro dispositivo solo se sta suonando o se ci hai mandato tu la musica." }
+      ]
+    },
+    {
       "version": "0.9.0-beta",
       "date": "2026-12-02",
       "title": "LumiFi Beta 0.9",
