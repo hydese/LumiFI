@@ -769,7 +769,7 @@ impl LibraryWindow {
             return;
         }
         let paths = tracks.iter().map(|t| spotify::track_path(t)).collect();
-        self.play_paths(paths, 0, false, cx);
+        self.play_list_as_set(paths, cx);
     }
 
     pub(super) fn render_sp_albums(
@@ -1015,8 +1015,7 @@ impl LibraryWindow {
                     )
                     .on_click(move |_, _, cx| {
                         let list = list.clone();
-                        let _ = open
-                            .update(cx, |this, cx| this.play_paths(list.to_vec(), i, false, cx));
+                        let _ = open.update(cx, |this, cx| this.play_from(list.to_vec(), i, cx));
                     })
                     .into_any_element()
                 }))

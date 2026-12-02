@@ -118,6 +118,7 @@ impl Playlists {
         });
     }
 
+    #[cfg(test)]
     pub fn all(&self) -> &[Playlist] {
         &self.lists
     }
@@ -155,58 +156,6 @@ impl Playlists {
         } else {
             self.add(FAVORITES, vec![path.to_path_buf()], cx);
         }
-    }
-
-    /// Creates a playlist with a free name like "Nuova playlist 2" and returns the name.
-    pub fn create(&mut self, cx: &mut Context<Self>) -> String {
-        let mut n = 1;
-        let name = loop {
-            let candidate = if n == 1 {
-                "Nuova playlist".to_owned()
-            } else {
-                format!("Nuova playlist {n}")
-            };
-            if self.get(&candidate).is_none() {
-                break candidate;
-            }
-            n += 1;
-        };
-        let list = Playlist {
-            name: name.clone(),
-            tracks: Vec::new(),
-        };
-        self.save(&list);
-        self.lists.push(list);
-        self.sort();
-        cx.notify();
-        name
-    }
-
-    /// Renames a playlist; returns the name it ended up with (unchanged if taken or empty).
-    pub fn rename(&mut self, from: &str, to: &str, cx: &mut Context<Self>) -> String {
-        let to = to.trim();
-        if to.is_empty() || from == FAVORITES || to == FAVORITES || self.get(to).is_some() {
-            return from.to_owned();
-        }
-        let Some(list) = self.lists.iter_mut().find(|p| p.name == from) else {
-            return from.to_owned();
-        };
-        let _ = std::fs::remove_file(self.dir.join(file_name(from)));
-        list.name = to.to_owned();
-        let list = list.clone();
-        self.save(&list);
-        self.sort();
-        cx.notify();
-        to.to_owned()
-    }
-
-    pub fn delete(&mut self, name: &str, cx: &mut Context<Self>) {
-        if name == FAVORITES {
-            return;
-        }
-        self.lists.retain(|p| p.name != name);
-        let _ = std::fs::remove_file(self.dir.join(file_name(name)));
-        cx.notify();
     }
 
     pub fn add(&mut self, name: &str, tracks: Vec<PathBuf>, cx: &mut Context<Self>) {

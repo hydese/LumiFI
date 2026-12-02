@@ -474,10 +474,7 @@ impl Playback {
     /// The music goes on after the album or playlist (as Spotify's autoplay): when it is about to
     /// end, 50 tracks drawn at random join it, liked songs for Spotify, the computer's for files.
     fn top_up(&mut self, cx: &mut Context<Self>) {
-        if self.queue.repeat != Repeat::Off
-            || self.queue.is_empty()
-            || self.queue.remaining() > 1
-        {
+        if self.queue.repeat != Repeat::Off || self.queue.is_empty() || self.queue.remaining() > 1 {
             return;
         }
         let Some(library) = cx

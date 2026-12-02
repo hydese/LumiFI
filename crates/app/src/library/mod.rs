@@ -22,7 +22,6 @@ pub struct Track {
     pub title: SharedString,
     pub artist: SharedString,
     pub album: SharedString,
-    pub track_no: Option<u32>,
     pub duration: Option<Duration>,
     /// Index into `LibraryData::albums`.
     pub album_index: usize,
@@ -66,12 +65,6 @@ pub struct SearchResults {
     pub artists: Vec<usize>,
     pub albums: Vec<usize>,
     pub tracks: Vec<usize>,
-}
-
-impl SearchResults {
-    pub fn is_empty(&self) -> bool {
-        self.artists.is_empty() && self.albums.is_empty() && self.tracks.is_empty()
-    }
 }
 
 /// Lower case without accents, so "citta" finds "Città".
@@ -206,7 +199,6 @@ impl LibraryData {
                         .unwrap_or_else(|| draft.artist.clone())
                         .into(),
                     album: draft.title.clone().into(),
-                    track_no: row.track_no,
                     duration,
                     album_index,
                     path: row.path,
@@ -320,18 +312,6 @@ impl LibraryData {
             albums: ranked(albums, 60),
             tracks: ranked(tracks, 200),
         }
-    }
-
-    pub fn album_paths(&self, album: usize) -> Vec<PathBuf> {
-        self.albums
-            .get(album)
-            .map(|a| {
-                a.tracks
-                    .iter()
-                    .map(|&t| self.tracks[t].path.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
     }
 }
 
@@ -467,7 +447,7 @@ mod tests {
         assert_eq!(found.albums.len(), 1);
         assert!(data.search("faint park").artists.is_empty());
         assert_eq!(data.search("faint park").tracks.len(), 1);
-        assert!(data.search("  ").is_empty());
+        assert!(data.search("  ").tracks.is_empty());
         assert_eq!(
             data.by_path[std::path::Path::new("/m/b.flac")],
             data.search("faint").tracks[0]

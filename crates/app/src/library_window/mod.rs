@@ -8,6 +8,7 @@ mod overlays;
 mod pages;
 pub(crate) mod parts;
 mod queue_panel;
+mod sidebar;
 mod sp_editor;
 mod spotify_nav;
 mod spotify_pages;
@@ -28,16 +29,15 @@ use crate::library::{Library, library};
 use crate::lyrics::{LyricsModel, lyrics};
 use crate::platform;
 use crate::playback::{Playback, playback};
-use crate::playlists::{FAVORITES, Playlists, playlists};
+use crate::playlists::{Playlists, playlists};
 use crate::queue::Repeat;
-use crate::queue_drag::{PinDrag, TracksDrag};
 use crate::settings::{SettingsModel, settings};
 use crate::settings_page::{BackToLibrary, Section, SettingsPage};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::Theme;
 use crate::updates::{Updates, updates};
 use crate::widgets::{SlideEvent, icon, logo, slider};
-use parts::{Menu, MenuItem, knob_bar, plain_bar, thousands};
+use parts::{Menu, MenuItem, knob_bar, thousands};
 
 const HEADER_HEIGHT: f32 = 52.0;
 const SIDEBAR_WIDTH: f32 = 232.0;
@@ -51,18 +51,12 @@ const PLAYER_BAR_HEIGHT: f32 = 76.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchMore {
     Tracks,
-    Artists,
-    Collections,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Page {
-    Albums,
-    Album(usize),
-    Artists,
-    Artist(usize),
+    /// The computer's tracks.
     Tracks,
-    Playlist(String),
     /// The automatic playlist of one of the library's folders.
     Folder(PathBuf),
     Search,
@@ -131,7 +125,6 @@ pub struct LibraryWindow {
     queue_width_now: f32,
     menu: Option<Menu>,
     /// A playlist being renamed, with its name field.
-    renaming: Option<(String, Entity<TextInput>)>,
     /// Tracks picked with Ctrl/⌘+click or Shift+click, in the order they were picked.
     selection: Vec<PathBuf>,
     /// Where a Shift+click range starts, in the list on screen.
@@ -196,7 +189,7 @@ impl LibraryWindow {
                 // Just signed in: open on Spotify.
                 if !this.spotify_home_done
                     && spotify.read(cx).signed_in()
-                    && this.page == Page::Albums
+                    && this.page == Page::Tracks
                     && this.history.is_empty()
                 {
                     this.page = Page::Home;
@@ -245,7 +238,6 @@ impl LibraryWindow {
             selection: Vec::new(),
             select_anchor: None,
             menu: None,
-            renaming: None,
             welcome,
             whats_new,
             _subscriptions: subscriptions,
@@ -361,13 +353,6 @@ impl LibraryWindow {
         let data = self.library.read(cx).data();
         match &self.page {
             Page::Tracks => data.tracks.iter().map(|t| t.path.clone()).collect(),
-            Page::Album(index) => data.album_paths(*index),
-            Page::Playlist(name) => self
-                .playlists
-                .read(cx)
-                .get(name)
-                .map(|p| p.tracks.clone())
-                .unwrap_or_default(),
             Page::Folder(folder) => self.folder_list(folder, cx).tracks,
             Page::SpLiked => crate::spotify::liked_paths(),
             Page::SpPlaylist(id) => crate::spotify::catalog()
@@ -410,7 +395,7 @@ impl LibraryWindow {
             cx.notify();
             return;
         }
-        self.page = self.history.pop().unwrap_or(Page::Albums);
+        self.page = self.history.pop().unwrap_or(Page::Home);
         cx.notify();
     }
 
@@ -490,11 +475,6 @@ impl LibraryWindow {
 
     // Playing ---------------------------------------------------------------------------------
 
-    fn play_album(&mut self, album: usize, start: usize, shuffle: bool, cx: &mut Context<Self>) {
-        let paths = self.library.read(cx).data().album_paths(album);
-        self.play_paths(paths, start, shuffle, cx);
-    }
-
     fn play_paths(
         &mut self,
         paths: Vec<PathBuf>,
@@ -519,6 +499,12 @@ impl LibraryWindow {
         } else {
             0
         };
+        self.play_paths(paths, start, shuffle, cx);
+    }
+
+    /// A click on a track of a list: from that track, shuffle staying as it is.
+    pub(super) fn play_from(&mut self, paths: Vec<PathBuf>, start: usize, cx: &mut Context<Self>) {
+        let shuffle = self.playback.read(cx).is_shuffled();
         self.play_paths(paths, start, shuffle, cx);
     }
 
@@ -591,13 +577,6 @@ impl LibraryWindow {
         cx.notify();
     }
 
-    /// The album the playing track belongs to.
-    fn playing_album(&self, cx: &App) -> Option<usize> {
-        let path = self.playback.read(cx).current_path()?.to_path_buf();
-        let data = self.library.read(cx).data();
-        data.by_path.get(&path).map(|&i| data.tracks[i].album_index)
-    }
-
     // Menus -----------------------------------------------------------------------------------
 
     fn open_menu(&mut self, position: Point<Pixels>, items: Vec<MenuItem>, cx: &mut Context<Self>) {
@@ -648,63 +627,30 @@ impl LibraryWindow {
         let favorite = single.as_ref().is_some_and(|p| lists.is_favorite(p));
         let p = paths.clone();
         let all_spotify = paths.iter().all(|p| crate::spotify::is_spotify(p));
-        items.push(
-            MenuItem::new(
-                match (all_spotify, favorite) {
-                    (true, true) => "Togli da Brani che ti piacciono",
-                    (true, false) => "Aggiungi a Brani che ti piacciono",
-                    (false, true) => "Togli dai Preferiti",
-                    (false, false) => "Aggiungi ai Preferiti",
-                },
-                Some("heart"),
-                move |this, _, cx| {
-                    let p = p.clone();
-                    this.playlists.update(cx, |l, cx| {
-                        if all_spotify {
+        // The favourites are Spotify's liked songs.
+        if all_spotify {
+            items.push(
+                MenuItem::new(
+                    if favorite {
+                        "Togli da Brani che ti piacciono"
+                    } else {
+                        "Aggiungi a Brani che ti piacciono"
+                    },
+                    Some("heart"),
+                    move |this, _, cx| {
+                        let p = p.clone();
+                        this.playlists.update(cx, |l, cx| {
                             for path in &p {
                                 if l.is_favorite(path) == favorite {
                                     l.toggle_favorite(path, cx);
                                 }
                             }
-                        } else if favorite {
-                            for path in &p {
-                                l.remove_track(FAVORITES, path, cx);
-                            }
-                        } else {
-                            l.add(FAVORITES, p, cx);
-                        }
-                    });
-                },
-            )
-            .separated(),
-        );
-        for list in lists.all().iter().filter(|l| !l.is_favorites()) {
-            let name = list.name.clone();
-            let p = paths.clone();
-            items.push(MenuItem::new(
-                format!("Aggiungi a «{}»", list.name),
-                Some("playlist"),
-                move |this, _, cx| {
-                    let p = p.clone();
-                    this.playlists.update(cx, |l, cx| l.add(&name, p, cx));
-                },
-            ));
+                        });
+                    },
+                )
+                .separated(),
+            );
         }
-        let p = paths.clone();
-        items.push(MenuItem::new(
-            "Nuova playlist con questi brani",
-            Some("plus"),
-            move |this, window, cx| {
-                let p = p.clone();
-                let name = this.playlists.update(cx, |l, cx| {
-                    let name = l.create(cx);
-                    l.add(&name, p, cx);
-                    name
-                });
-                this.go(Page::Playlist(name.clone()), cx);
-                this.start_rename(name, window, cx);
-            },
-        ));
         // Spotify playlists the account can change: the pinned ones first.
         if all_spotify {
             let pins = self.settings.read(cx).value.spotify_pins.clone();
@@ -805,104 +751,8 @@ impl LibraryWindow {
                     items.push(if first { item.separated() } else { item });
                 }
             }
-        } else if let Some(path) = single {
-            let data = self.library.read(cx).data();
-            if let Some(&i) = data.by_path.get(&path) {
-                let album = data.tracks[i].album_index;
-                items.push(
-                    MenuItem::new("Vai all'album", Some("album"), move |this, _, cx| {
-                        this.go(Page::Album(album), cx)
-                    })
-                    .separated(),
-                );
-            }
         }
         self.open_menu(position, items, cx);
-    }
-
-    fn playlist_menu(&mut self, name: String, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let mut items = Vec::new();
-        let n = name.clone();
-        items.push(MenuItem::new(
-            "Riproduci",
-            Some("play"),
-            move |this, _, cx| {
-                let tracks = this
-                    .playlists
-                    .read(cx)
-                    .get(&n)
-                    .map(|p| p.tracks.clone())
-                    .unwrap_or_default();
-                this.play_paths(tracks, 0, false, cx);
-            },
-        ));
-        if name != FAVORITES {
-            let n = name.clone();
-            items.push(
-                MenuItem::new("Rinomina", Some("edit"), move |this, window, cx| {
-                    this.start_rename(n.clone(), window, cx)
-                })
-                .separated(),
-            );
-            let n = name.clone();
-            items.push(
-                MenuItem::new("Elimina playlist", Some("trash"), move |this, _, cx| {
-                    let n = n.clone();
-                    this.playlists.update(cx, |l, cx| l.delete(&n, cx));
-                    if this.page == Page::Playlist(n) {
-                        this.go_root(Page::Albums, cx);
-                    }
-                })
-                .danger(),
-            );
-        }
-        self.open_menu(position, items, cx);
-    }
-
-    fn start_rename(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new("Nome della playlist", cx);
-            input.set_text(name.clone(), cx);
-            input.select_all_text(cx);
-            input
-        });
-        let subscription =
-            cx.subscribe_in(
-                &input,
-                window,
-                |this, input, event, window, cx| match event {
-                    InputEvent::Submit => {
-                        if let Some((old, _)) = this.renaming.take() {
-                            let new_name = input.read(cx).text().to_owned();
-                            let name = this
-                                .playlists
-                                .update(cx, |l, cx| l.rename(&old, &new_name, cx));
-                            if this.page == Page::Playlist(old) {
-                                this.page = Page::Playlist(name);
-                            }
-                        }
-                        window.focus(&this.body_focus);
-                        cx.notify();
-                    }
-                    InputEvent::Cancel => {
-                        this.renaming = None;
-                        window.focus(&this.body_focus);
-                        cx.notify();
-                    }
-                    InputEvent::Changed => {}
-                },
-            );
-        self._subscriptions.push(subscription);
-        let focus = input.read(cx).focus_handle_ref().clone();
-        window.focus(&focus);
-        self.renaming = Some((name, input));
-        cx.notify();
-    }
-
-    fn new_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.playlists.update(cx, |l, cx| l.create(cx));
-        self.go(Page::Playlist(name.clone()), cx);
-        self.start_rename(name, window, cx);
     }
 }
 
@@ -935,12 +785,7 @@ impl Render for LibraryWindow {
         } else {
             let folder_rows = self.folder_rows(cx);
             let content = match self.page.clone() {
-                Page::Albums => self.render_albums(&theme, compact, window, cx),
-                Page::Album(index) => self.render_album(index, &theme, compact, cx),
-                Page::Artists => self.render_artists(&theme, cx),
-                Page::Artist(index) => self.render_artist(index, &theme, compact, window, cx),
                 Page::Tracks => self.render_tracks(&theme, compact, cx),
-                Page::Playlist(name) => self.render_playlist(&name, &theme, compact, cx),
                 Page::Folder(folder) => self.render_folder(&folder, &theme, compact, cx),
                 Page::Search => self.render_search(&theme, compact, window, cx),
                 Page::NowPlaying => self.render_now_playing(&theme, cx),
@@ -1319,465 +1164,6 @@ impl LibraryWindow {
                     }),
             )
     }
-
-    fn render_sidebar(
-        &self,
-        theme: &Theme,
-        compact: bool,
-        folder_rows: Vec<(PathBuf, usize, bool, bool)>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let _ = window;
-        let section = |label: &'static str| {
-            div()
-                .px(px(10.))
-                .pb(px(6.))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.faint)
-                .child(label)
-        };
-        let current = match &self.page {
-            Page::Album(_) => Page::Albums,
-            Page::Artist(_) => Page::Artists,
-            Page::SpAlbum(_) | Page::SpAlbums | Page::SpArtist(_) | Page::SpArtists => Page::Home,
-            Page::SpPlaylist(id) if !self.settings.read(cx).value.spotify_pins.contains(id) => {
-                Page::SpPlaylists
-            }
-            page => page.clone(),
-        };
-        let item = |id: SharedString, icon_name: &'static str, label: SharedString, page: Page| {
-            let active = current == page;
-            div()
-                .id(gpui::ElementId::Name(id))
-                .h(px(32.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .when(compact, |d| d.justify_center())
-                .gap(px(10.))
-                .rounded(px(7.))
-                .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(theme.accent_soft)
-                        .text_color(theme.accent_text)
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!active, |d| d.hover(|d| d.bg(theme.hover)))
-                .child(icon(
-                    icon_name,
-                    15.,
-                    if active {
-                        theme.accent_text
-                    } else {
-                        theme.text
-                    },
-                ))
-                .when(!compact, |d| {
-                    d.child(div().min_w_0().truncate().child(label))
-                })
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.go_root(page.clone(), cx)),
-                )
-        };
-        let library = self.library.read(cx);
-        let data = library.data();
-        let scan = library.scan_progress();
-        let lists: Vec<(String, bool)> = self
-            .playlists
-            .read(cx)
-            .all()
-            .iter()
-            .map(|p| (p.name.clone(), p.is_favorites()))
-            .collect();
-        let renaming = self.renaming.clone();
-        // Spotify, first: liked songs, albums, artists and the playlists with their covers.
-        let sp_status = self.spotify.read(cx).status.clone();
-        let sp_lists: Vec<(String, String, Option<PathBuf>)> = crate::spotify::catalog()
-            .read()
-            .map(|c| {
-                c.playlists
-                    .iter()
-                    .map(|p| {
-                        (
-                            p.id.clone(),
-                            p.name.clone(),
-                            p.image
-                                .as_deref()
-                                .and_then(crate::spotify::covers::cover_path),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let sp_known = sp_status == crate::spotify::Status::SignedIn
-            || sp_status == crate::spotify::Status::Connecting
-            || !sp_lists.is_empty();
-        let sp_playlist_item = |id: String, name: String, picture: Option<PathBuf>| {
-            let page = Page::SpPlaylist(id.clone());
-            let active = current == page;
-            div()
-                .id(gpui::ElementId::Name(format!("nav-sp-{id}").into()))
-                .h(px(30.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .when(compact, |d| d.justify_center())
-                .gap(px(10.))
-                .rounded(px(7.))
-                .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(theme.accent_soft)
-                        .text_color(theme.accent_text)
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!active, |d| d.hover(|d| d.bg(theme.hover)))
-                .child(parts::cover(picture.as_deref(), Some(16.), 3., theme))
-                .when(!compact, |d| {
-                    d.child(div().min_w_0().truncate().child(name))
-                })
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.go_root(page.clone(), cx)),
-                )
-        };
-        // Pinned Spotify playlists, in the order chosen; dragged to reorder.
-        let pins: Vec<(String, String, Option<PathBuf>)> = {
-            let order = self.settings.read(cx).value.spotify_pins.clone();
-            crate::spotify::catalog()
-                .read()
-                .map(|c| {
-                    order
-                        .iter()
-                        .filter_map(|id| c.playlist(id))
-                        .map(|p| {
-                            (
-                                p.id.clone(),
-                                p.name.clone(),
-                                p.image
-                                    .as_deref()
-                                    .and_then(crate::spotify::covers::cover_path),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let accent = theme.accent;
-        let accent_soft = theme.accent_soft;
-        let this_weak = cx.entity().downgrade();
-        let top = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(item("nav-home".into(), "home", "Home".into(), Page::Home))
-            .when(sp_known, |d| {
-                d.child(item(
-                    "nav-sp-liked".into(),
-                    "heart",
-                    "Brani che ti piacciono".into(),
-                    Page::SpLiked,
-                ))
-            })
-            .child(item(
-                "nav-search".into(),
-                "search",
-                "Cerca".into(),
-                Page::Search,
-            ))
-            .when(!sp_known && !compact, |d| {
-                d.child(
-                    div()
-                        .id("sp-connect")
-                        .mt(px(8.))
-                        .mx(px(4.))
-                        .p(px(10.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(theme.hairline_strong)
-                        .text_size(px(12.))
-                        .line_height(px(17.))
-                        .text_color(theme.muted)
-                        .cursor_pointer()
-                        .hover(|d| d.bg(theme.hover))
-                        .child(match &sp_status {
-                            crate::spotify::Status::SigningIn => crate::spotify::core::phase(),
-                            crate::spotify::Status::Failed(error) => {
-                                format!("Spotify non è collegato: {error}")
-                            }
-                            _ => "Accedi con Spotify Premium: le tue playlist compaiono qui."
-                                .to_owned(),
-                        })
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.go_root(Page::SpLiked, cx)
-                        })),
-                )
-            });
-        let sp_section = div().flex().flex_col().gap(px(2.)).when(sp_known, |d| {
-            d.when(!compact, |d| d.child(section("SPOTIFY")))
-                .child(item(
-                    "nav-sp-playlists".into(),
-                    "folder",
-                    "Playlist Spotify".into(),
-                    Page::SpPlaylists,
-                ))
-                .children(pins.into_iter().map(|(id, name, picture)| {
-                    let menu_id = id.clone();
-                    let drop_id = id.clone();
-                    let this = this_weak.clone();
-                    let drop_tracks = this_weak.clone();
-                    let tracks_target = id.clone();
-                    sp_playlist_item(id.clone(), name.clone(), picture)
-                        .on_drag(
-                            PinDrag {
-                                id: id.clone(),
-                                title: name.clone().into(),
-                            },
-                            |drag, _, _, cx| cx.new(|_| drag.clone()),
-                        )
-                        .drag_over::<PinDrag>(move |style, _, _, _| {
-                            style.border_t_2().border_color(accent)
-                        })
-                        .on_drop(move |drag: &PinDrag, _, cx| {
-                            let (from, to) = (drag.id.clone(), drop_id.clone());
-                            let _ = this.update(cx, |this, cx| this.move_pin(&from, &to, cx));
-                        })
-                        .drag_over::<TracksDrag>(move |style, _, _, _| style.bg(accent_soft))
-                        .on_drop(move |drag: &TracksDrag, _, cx| {
-                            let paths = drag.paths.clone();
-                            let target = tracks_target.clone();
-                            let _ = drop_tracks.update(cx, |this, cx| {
-                                this.add_to_spotify_playlist(&target, paths, cx)
-                            });
-                        })
-                        .on_mouse_up(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                                this.sp_playlist_menu(menu_id.clone(), event.position, cx)
-                            }),
-                        )
-                }))
-        });
-        div()
-            .id("sidebar")
-            .w(px(if compact {
-                SIDEBAR_COMPACT
-            } else {
-                SIDEBAR_WIDTH
-            }))
-            .h_full()
-            .flex_none()
-            .px(px(10.))
-            .py(px(16.))
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.hairline)
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .overflow_y_scroll()
-            .child(top)
-            .child(sp_section)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .when(!compact, |d| d.child(section("SUL COMPUTER")))
-                    .child(item(
-                        "nav-albums".into(),
-                        "grid",
-                        "Album".into(),
-                        Page::Albums,
-                    ))
-                    .child(item(
-                        "nav-artists".into(),
-                        "artist",
-                        "Artisti".into(),
-                        Page::Artists,
-                    ))
-                    .child(item(
-                        "nav-tracks".into(),
-                        "note",
-                        "Brani".into(),
-                        Page::Tracks,
-                    ))
-                    // One automatic playlist per library folder, and per subfolder.
-                    .children(folder_rows.into_iter().map(
-                        |(folder, depth, has_children, open)| {
-                            let name = pages::folder_name(&folder);
-                            let toggle = folder.clone();
-                            let page = Page::Folder(folder.clone());
-                            let active = current == page;
-                            div()
-                                .id(gpui::ElementId::Name(
-                                    format!("nav-folder-{}", folder.display()).into(),
-                                ))
-                                .h(px(30.))
-                                .pl(px(if compact {
-                                    10.
-                                } else {
-                                    4. + 14. * depth as f32
-                                }))
-                                .pr(px(10.))
-                                .flex()
-                                .items_center()
-                                .when(compact, |d| d.justify_center())
-                                .gap(px(6.))
-                                .rounded(px(7.))
-                                .cursor_pointer()
-                                .when(active, |d| {
-                                    d.bg(theme.accent_soft)
-                                        .text_color(theme.accent_text)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                })
-                                .when(!active, |d| d.hover(|d| d.bg(theme.hover)))
-                                .when(!compact, |d| {
-                                    d.child(
-                                        div()
-                                            .id(gpui::ElementId::Name(
-                                                format!("fold-{}", folder.display()).into(),
-                                            ))
-                                            .size(px(16.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(4.))
-                                            .when(has_children, |d| {
-                                                d.hover(|d| d.bg(theme.hover))
-                                                    .child(icon(
-                                                        if open {
-                                                            "chevron-down"
-                                                        } else {
-                                                            "chevron-right"
-                                                        },
-                                                        12.,
-                                                        theme.muted,
-                                                    ))
-                                                    .on_click(cx.listener(
-                                                        move |this, _: &ClickEvent, _, cx| {
-                                                            cx.stop_propagation();
-                                                            this.toggle_folder(&toggle, cx)
-                                                        },
-                                                    ))
-                                            }),
-                                    )
-                                })
-                                .child(icon(
-                                    "folder",
-                                    15.,
-                                    if active {
-                                        theme.accent_text
-                                    } else {
-                                        theme.text
-                                    },
-                                ))
-                                .when(!compact, |d| {
-                                    d.child(div().min_w_0().truncate().child(name))
-                                })
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.go_root(page.clone(), cx)
-                                }))
-                        },
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .when(!compact, |d| d.child(section("PLAYLIST LUMIFI")))
-                    .children(lists.into_iter().map(|(name, favorites)| {
-                        let editing = renaming
-                            .as_ref()
-                            .filter(|(n, _)| *n == name)
-                            .map(|(_, input)| input.clone());
-                        match editing {
-                            Some(input) if !compact => div()
-                                .h(px(32.))
-                                .px(px(10.))
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .rounded(px(7.))
-                                .bg(theme.field)
-                                .border_1()
-                                .border_color(theme.accent)
-                                .child(icon("playlist", 15., theme.text))
-                                .child(input)
-                                .into_any_element(),
-                            _ => {
-                                let menu_name = name.clone();
-                                item(
-                                    format!("nav-playlist-{name}").into(),
-                                    if favorites { "heart" } else { "playlist" },
-                                    name.clone().into(),
-                                    Page::Playlist(name.clone()),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                                        this.playlist_menu(menu_name.clone(), event.position, cx)
-                                    }),
-                                )
-                                .into_any_element()
-                            }
-                        }
-                    }))
-                    .child(
-                        div()
-                            .id("new-playlist")
-                            .h(px(32.))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .when(compact, |d| d.justify_center())
-                            .gap(px(10.))
-                            .rounded(px(7.))
-                            .text_color(theme.muted)
-                            .cursor_pointer()
-                            .hover(|d| d.bg(theme.hover))
-                            .child(icon("plus", 15., theme.muted))
-                            .when(!compact, |d| d.child("Nuova playlist"))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.new_playlist(window, cx)
-                            })),
-                    ),
-            )
-            .child(div().flex_1())
-            .when(!compact, |d| {
-                d.child(
-                    div()
-                        .px(px(10.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .text_size(px(11.5))
-                        .text_color(theme.muted)
-                        .child(format!(
-                            "{} brani · {} album",
-                            thousands(data.tracks.len()),
-                            thousands(data.albums.len())
-                        ))
-                        .when_some(scan, |d, (read, found)| {
-                            d.child(if found == 0 {
-                                "Cerco la musica…".to_string()
-                            } else {
-                                format!("Leggo la libreria: {read} di {found}")
-                            })
-                            .child(plain_bar(
-                                if found == 0 {
-                                    0.0
-                                } else {
-                                    read as f32 / found as f32
-                                },
-                                3.,
-                                theme,
-                            ))
-                        }),
-                )
-            })
-    }
 }
 
 // Player bar --------------------------------------------------------------------------------
@@ -2016,8 +1402,23 @@ impl LibraryWindow {
                                 )
                             })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                if let Some(album) = this.playing_album(cx) {
-                                    this.go(Page::Album(album), cx);
+                                // Spotify: the album of the track playing.
+                                let album = this
+                                    .playback
+                                    .read(cx)
+                                    .current_path()
+                                    .and_then(crate::spotify::track_id)
+                                    .and_then(|id| {
+                                        crate::spotify::catalog()
+                                            .read()
+                                            .ok()?
+                                            .tracks
+                                            .get(id)
+                                            .map(|t| t.album_id.clone())
+                                    })
+                                    .filter(|a| !a.is_empty());
+                                if let Some(album) = album {
+                                    this.go(Page::SpAlbum(album), cx);
                                 }
                             })),
                     )

@@ -6,15 +6,12 @@ use std::path::{Path, PathBuf};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseUpEvent, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, WeakEntity, Window, div, img, prelude::*, px, uniform_list,
+    StyledImage, Window, div, img, prelude::*, px, uniform_list,
 };
 use lumifi_engine::format_time;
 
-use super::parts::{
-    TrackRow, cover, label, play_dot, row_actions, table_header, thousands, track_row,
-};
-use super::{CONTENT_PAD, LibraryWindow, Page, SIDEBAR_COMPACT, SIDEBAR_WIDTH, SearchMore};
-use crate::library::LibraryData;
+use super::parts::{TrackRow, cover, label, row_actions, table_header, thousands, track_row};
+use super::{CONTENT_PAD, LibraryWindow, SIDEBAR_COMPACT, SIDEBAR_WIDTH, SearchMore};
 use crate::lyrics::{Lyrics, LyricsState, current_line};
 use crate::playlists::FAVORITES;
 use crate::queue_drag::TracksDrag;
@@ -192,140 +189,6 @@ impl LibraryWindow {
             .into_any_element()
     }
 
-    pub(super) fn album_card(
-        data: &LibraryData,
-        index: usize,
-        card: f32,
-        theme: &Theme,
-        this: WeakEntity<Self>,
-    ) -> AnyElement {
-        let album = &data.albums[index];
-        let group = SharedString::from(format!("album-card-{index}"));
-        let play = this.clone();
-        let menu = this.clone();
-        let paths = data.album_paths(index);
-        div()
-            .id(("album", index))
-            .group(group.clone())
-            .w(px(card))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .cursor_pointer()
-            .child(
-                div()
-                    .relative()
-                    .size(px(card))
-                    .child(cover(album.cover.as_deref(), Some(card), 8., theme))
-                    .child(
-                        div()
-                            .id(("album-play", index))
-                            .absolute()
-                            .right(px(8.))
-                            .bottom(px(8.))
-                            .opacity(0.)
-                            .group_hover(group, |s| s.opacity(1.))
-                            .child(play_dot(40., theme))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let _ = play
-                                    .update(cx, |this, cx| this.play_album(index, 0, false, cx));
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(album.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.muted)
-                            .truncate()
-                            .child(album.artist.clone()),
-                    ),
-            )
-            .on_click(move |_, _, cx| {
-                let _ = this.update(cx, |this, cx| this.go(Page::Album(index), cx));
-            })
-            .on_mouse_up(MouseButton::Right, move |event: &MouseUpEvent, _, cx| {
-                let paths = paths.clone();
-                let position = event.position;
-                let _ = menu.update(cx, |this, cx| this.track_menu(paths, position, None, cx));
-            })
-            .into_any_element()
-    }
-
-    pub(super) fn render_albums(
-        &self,
-        theme: &Theme,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let data = self.library.read(cx).data();
-        let header = page_header(
-            "Album",
-            Some(thousands(data.albums.len())),
-            false,
-            theme,
-            cx,
-        );
-        if data.albums.is_empty() {
-            return div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(header)
-                .child(self.empty_state(theme, cx))
-                .into_any_element();
-        }
-        let (columns, card) = self.grid_columns(window, compact);
-        let rows = data.albums.len().div_ceil(columns);
-        let this = cx.entity().downgrade();
-        let theme = *theme;
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(
-                uniform_list("albums", rows, move |range, _, _| {
-                    range
-                        .map(|row| {
-                            let start = row * columns;
-                            let end = (start + columns).min(data.albums.len());
-                            div()
-                                .px(px(CONTENT_PAD))
-                                .pb(px(22.))
-                                .flex()
-                                .gap(px(CARD_GAP))
-                                .children((start..end).map(|i| {
-                                    Self::album_card(&data, i, card, &theme, this.clone())
-                                }))
-                        })
-                        .collect()
-                })
-                .track_scroll(self.albums_scroll.clone())
-                .flex_1(),
-            )
-            .into_any_element()
-    }
-
-    /// A list of tracks as rows, with clicks (play or pause) and right-clicks (menu). `play`
-    /// receives the row's index in `paths`.
-    #[allow(clippy::too_many_arguments)]
     fn track_rows(
         &self,
         key: &str,
@@ -419,224 +282,6 @@ impl LibraryWindow {
             .collect()
     }
 
-    pub(super) fn render_album(
-        &self,
-        index: usize,
-        theme: &Theme,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let data = self.library.read(cx).data();
-        let Some(album) = data.albums.get(index).cloned() else {
-            return div().into_any_element();
-        };
-        let minutes = album.duration.as_secs().div_ceil(60);
-        let songs = album.tracks.len();
-        let summary = format!(
-            "{} · {} {} · {} min",
-            album.artist,
-            songs,
-            if songs == 1 { "brano" } else { "brani" },
-            minutes
-        );
-        let paths: Vec<PathBuf> = album
-            .tracks
-            .iter()
-            .map(|&t| data.tracks[t].path.clone())
-            .collect();
-        let numbers: Vec<String> = album
-            .tracks
-            .iter()
-            .enumerate()
-            .map(|(p, &t)| {
-                data.tracks[t]
-                    .track_no
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| (p + 1).to_string())
-            })
-            .collect();
-        let rows = self.track_rows(
-            "album-track",
-            &paths,
-            Some(numbers),
-            false,
-            false,
-            None,
-            compact,
-            theme,
-            cx,
-            move |this, i, cx| this.play_album(index, i, false, cx),
-        );
-        div()
-            .id("album-page")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .px(px(CONTENT_PAD))
-                    .pt(px(22.))
-                    .when(!self.history.is_empty(), |d| {
-                        d.child(div().mb(px(14.)).child(back_button(theme, cx)))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(px(22.))
-                            .child(cover(album.cover.as_deref(), Some(190.), 10., theme))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.muted)
-                                            .child("ALBUM"),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(crate::theme::title_font())
-                                            .text_size(px(30.))
-                                            .font_weight(FontWeight::BOLD)
-                                            .line_clamp(2)
-                                            .child(album.title.clone()),
-                                    )
-                                    .child(div().text_color(theme.muted).child(summary))
-                                    .child(
-                                        div()
-                                            .mt(px(10.))
-                                            .flex()
-                                            .gap(px(10.))
-                                            .items_center()
-                                            .child(play_round("album-play", theme).on_click(
-                                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                                    this.play_album(index, 0, false, cx)
-                                                }),
-                                            ))
-                                            .child(shuffle_icon("album-shuffle", theme).on_click(
-                                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                                    let len = this
-                                                        .library
-                                                        .read(cx)
-                                                        .data()
-                                                        .album_paths(index)
-                                                        .len();
-                                                    this.play_album(
-                                                        index,
-                                                        random_start(len),
-                                                        true,
-                                                        cx,
-                                                    )
-                                                }),
-                                            )),
-                                    ),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(CONTENT_PAD - 10.))
-                    .pt(px(24.))
-                    .pb(px(24.))
-                    .child(table_header(false, compact, theme))
-                    .children(rows),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn render_artists(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let data = self.library.read(cx).data();
-        let header = page_header(
-            "Artisti",
-            Some(thousands(data.artists.len())),
-            false,
-            theme,
-            cx,
-        );
-        if data.artists.is_empty() {
-            return div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(header)
-                .child(self.empty_state(theme, cx))
-                .into_any_element();
-        }
-        let this = cx.entity().downgrade();
-        let theme = *theme;
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(
-                uniform_list("artists", data.artists.len(), move |range, _, _| {
-                    range
-                        .map(|i| artist_row(&data, i, &theme, this.clone()))
-                        .collect()
-                })
-                .track_scroll(self.artists_scroll.clone())
-                .flex_1(),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn render_artist(
-        &self,
-        index: usize,
-        theme: &Theme,
-        compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let data = self.library.read(cx).data();
-        let Some(artist) = data.artists.get(index).cloned() else {
-            return div().into_any_element();
-        };
-        let (_, card) = self.grid_columns(window, compact);
-        let this = cx.entity().downgrade();
-        div()
-            .id("artist-page")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(page_header(
-                artist.name.clone(),
-                Some(format!(
-                    "{} album · {} brani",
-                    artist.albums.len(),
-                    artist.track_count
-                )),
-                !self.history.is_empty(),
-                theme,
-                cx,
-            ))
-            .child(
-                div()
-                    .px(px(CONTENT_PAD))
-                    .pb(px(24.))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(CARD_GAP))
-                    .children(
-                        artist
-                            .albums
-                            .iter()
-                            .map(|&a| Self::album_card(&data, a, card, theme, this.clone())),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// A long list of tracks drawn only where it shows (a playlist or a folder can hold
-    /// thousands): same rows and clicks as `track_rows`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn track_list(
         &self,
         key: &'static str,
@@ -746,7 +391,7 @@ impl LibraryWindow {
                                         return;
                                     }
                                     this.click_track(&path, cx, move |this, cx| {
-                                        this.play_paths(list.to_vec(), i, false, cx)
+                                        this.play_from(list.to_vec(), i, cx)
                                     });
                                 });
                             })
@@ -792,7 +437,7 @@ impl LibraryWindow {
                 d.child(play_round("tracks-play", theme).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         let paths = all_paths(this, cx);
-                        this.play_paths(paths, 0, false, cx)
+                        this.play_list_as_set(paths, cx)
                     },
                 )))
             })
@@ -813,8 +458,7 @@ impl LibraryWindow {
                 d.child(shuffle_icon("tracks-shuffle", theme).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         let paths = all_paths(this, cx);
-                        let start = random_start(paths.len());
-                        this.play_paths(paths, start, true, cx)
+                        this.shuffle_list(paths, cx)
                     },
                 )))
             });
@@ -917,7 +561,7 @@ impl LibraryWindow {
                                                 .iter()
                                                 .map(|t| t.path.clone())
                                                 .collect();
-                                            this.play_paths(paths, i, false, cx)
+                                            this.play_from(paths, i, cx)
                                         })
                                     });
                                 })
@@ -974,19 +618,6 @@ impl LibraryWindow {
         self.render_list(list, true, theme, compact, cx)
     }
 
-    pub(super) fn render_playlist(
-        &self,
-        name: &str,
-        theme: &Theme,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(list) = self.playlists.read(cx).get(name).cloned() else {
-            return div().into_any_element();
-        };
-        self.render_list(list, false, theme, compact, cx)
-    }
-
     /// A playlist page. `automatic`: a folder's playlist, which follows the folder and cannot
     /// be renamed or edited.
     fn render_list(
@@ -1002,11 +633,6 @@ impl LibraryWindow {
         let count = list.tracks.len();
         let paths = list.tracks.clone();
         let list_name = list.name.clone();
-        let renaming = self
-            .renaming
-            .as_ref()
-            .filter(|(n, _)| *n == list.name)
-            .map(|(_, input)| input.clone());
         let rows = self
             .track_list(
                 "playlist-track",
@@ -1068,39 +694,14 @@ impl LibraryWindow {
                                     .text_color(theme.muted)
                                     .child(if automatic { "CARTELLA" } else { "PLAYLIST" }),
                             )
-                            .map(|d| match renaming {
-                                Some(input) => d.child(
-                                    div()
-                                        .h(px(44.))
-                                        .px(px(10.))
-                                        .flex()
-                                        .items_center()
-                                        .rounded(px(8.))
-                                        .bg(theme.field)
-                                        .border_1()
-                                        .border_color(theme.accent)
-                                        .text_size(px(26.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(input),
-                                ),
-                                None => d.child(
-                                    div()
-                                        .id("playlist-title")
-                                        .font_family(crate::theme::title_font())
-                                        .text_size(px(30.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .truncate()
-                                        .when(!favorites && !automatic, |d| d.cursor_pointer())
-                                        .child(list.name.clone())
-                                        .on_click(cx.listener(
-                                            move |this, event: &ClickEvent, window, cx| {
-                                                if !favorites && !automatic && event.click_count() >= 2 {
-                                                    this.start_rename(list_name.clone(), window, cx)
-                                                }
-                                            },
-                                        )),
-                                ),
-                            })
+                            .child(
+                                div()
+                                    .font_family(crate::theme::title_font())
+                                    .text_size(px(30.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .truncate()
+                                    .child(list.name.clone()),
+                            )
                             .child(div().text_color(theme.muted).child(format!(
                                 "{count} {}",
                                 if count == 1 { "brano" } else { "brani" }
@@ -1116,7 +717,7 @@ impl LibraryWindow {
                                             play_round("playlist-play", theme)
                                                 .on_click(cx.listener(
                                                     move |this, _: &ClickEvent, _, cx| {
-                                                        this.play_paths(play_paths.clone(), 0, false, cx)
+                                                        this.play_list_as_set(play_paths.clone(), cx)
                                                     },
                                                 )),
                                         )
@@ -1124,13 +725,7 @@ impl LibraryWindow {
                                             shuffle_icon("playlist-shuffle", theme)
                                             .on_click(cx.listener(
                                                 move |this, _: &ClickEvent, _, cx| {
-                                                    let start = random_start(shuffle_paths.len());
-                                                    this.play_paths(
-                                                        shuffle_paths.clone(),
-                                                        start,
-                                                        true,
-                                                        cx,
-                                                    )
+                                                    this.shuffle_list(shuffle_paths.clone(), cx)
                                                 },
                                             )),
                                         ),
@@ -1172,32 +767,10 @@ impl LibraryWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         const TOP: usize = 5;
+        let _ = window;
         let query = self.search.read(cx).text().to_owned();
         let data = self.library.read(cx).data();
         let found = data.search(&query);
-        let words: Vec<String> = crate::library::fold(&query)
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        let playlists: Vec<(String, usize, Option<PathBuf>)> = self
-            .playlists
-            .read(cx)
-            .all()
-            .iter()
-            .filter(|p| {
-                let name = crate::library::fold(&p.name);
-                !words.is_empty() && words.iter().all(|w| name.contains(w.as_str()))
-            })
-            .map(|p| {
-                // The cover of the playlist's first track that has one.
-                let cover = p.tracks.iter().find_map(|t| {
-                    data.by_path
-                        .get(t)
-                        .and_then(|&i| data.albums[data.tracks[i].album_index].cover.clone())
-                });
-                (p.name.clone(), p.tracks.len(), cover)
-            })
-            .collect();
         let more = self.search_more;
         let header = page_header(
             format!("Risultati per «{}»", query.trim()),
@@ -1206,14 +779,14 @@ impl LibraryWindow {
             theme,
             cx,
         );
-        // Spotify first, then the computer.
+        // Spotify first, then the computer's tracks.
         let spotify_found = if more.is_none() {
             self.render_sp_found(theme, cx)
         } else {
             None
         };
         let searching_spotify = self.spotify.read(cx).signed_in();
-        if found.is_empty() && playlists.is_empty() && spotify_found.is_none() {
+        if found.tracks.is_empty() && spotify_found.is_none() {
             return div()
                 .flex_1()
                 .flex()
@@ -1221,30 +794,22 @@ impl LibraryWindow {
                 .child(header)
                 .child(div().px(px(CONTENT_PAD)).text_color(theme.muted).child(
                     if searching_spotify {
-                        "Cerco anche su Spotify…"
+                        "Cerco su Spotify…"
                     } else {
-                        "Nessun brano, artista, album o playlist corrisponde."
+                        "Nessun brano corrisponde."
                     },
                 ))
                 .into_any_element();
         }
-        let (_, card) = self.grid_columns(window, compact);
-        let card = card.min(150.);
-        let this = cx.entity().downgrade();
-        let show = |section: SearchMore, total: usize| -> usize {
-            match more {
-                Some(m) if m == section => total,
-                Some(_) => 0,
-                None => total.min(TOP),
-            }
-        };
-
         let all_tracks: Vec<PathBuf> = found
             .tracks
             .iter()
             .map(|&i| data.tracks[i].path.clone())
             .collect();
-        let shown_tracks = show(SearchMore::Tracks, all_tracks.len());
+        let shown_tracks = match more {
+            Some(SearchMore::Tracks) => all_tracks.len(),
+            None => all_tracks.len().min(TOP),
+        };
         let rows = self.track_rows(
             "search-track",
             &all_tracks[..shown_tracks],
@@ -1257,110 +822,10 @@ impl LibraryWindow {
             cx,
             {
                 let paths = all_tracks.clone();
-                move |this, i, cx| this.play_paths(paths.clone(), i, false, cx)
+                move |this, i, cx| this.play_from(paths.clone(), i, cx)
             },
         );
-        let section = |label: &'static str,
-                       id: &'static str,
-                       total: usize,
-                       target: SearchMore,
-                       cx: &mut Context<Self>| {
-            div()
-                .px(px(CONTENT_PAD))
-                .pt(px(8.))
-                .pb(px(10.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(label),
-                )
-                .when(more.is_none() && total > TOP, |d| {
-                    d.child(
-                        div()
-                            .id(id)
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.muted)
-                            .cursor_pointer()
-                            .hover(|d| d.text_color(theme.text))
-                            .child(format!("Mostra tutti ({total})"))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.search_more = Some(target);
-                                cx.notify();
-                            })),
-                    )
-                })
-        };
-
-        let shown_artists = show(SearchMore::Artists, found.artists.len());
-        let shown_albums = show(SearchMore::Collections, found.albums.len());
-        let shown_playlists = show(SearchMore::Collections, playlists.len());
-        let collections = found.albums.len() + playlists.len();
-        let playlist_card = |(name, count, cover_path): (String, usize, Option<PathBuf>)| {
-            let open = this.clone();
-            let target = name.clone();
-            let favorites = name == crate::playlists::FAVORITES;
-            div()
-                .id(SharedString::from(format!("search-playlist-{name}")))
-                .w(px(card))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .cursor_pointer()
-                .child(if favorites || cover_path.is_none() {
-                    div()
-                        .size(px(card))
-                        .rounded(px(8.))
-                        .bg(theme.accent_soft)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(
-                            if favorites {
-                                "heart-filled"
-                            } else {
-                                "playlist"
-                            },
-                            card * 0.3,
-                            theme.accent_text,
-                        ))
-                        .into_any_element()
-                } else {
-                    cover(cover_path.as_deref(), Some(card), 8., theme).into_any_element()
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme.muted)
-                                .truncate()
-                                .child(format!(
-                                    "Playlist · {count} {}",
-                                    if count == 1 { "brano" } else { "brani" }
-                                )),
-                        ),
-                )
-                .on_click(move |_, _, cx| {
-                    let target = target.clone();
-                    let _ = open.update(cx, |this, cx| this.go(Page::Playlist(target), cx));
-                })
-        };
-
+        let total = all_tracks.len();
         div()
             .id("search-page")
             .flex_1()
@@ -1370,64 +835,38 @@ impl LibraryWindow {
             .child(header)
             .children(spotify_found)
             .when(shown_tracks > 0, |d| {
-                d.child(section(
-                    "Brani sul computer",
-                    "more-tracks",
-                    all_tracks.len(),
-                    SearchMore::Tracks,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .px(px(CONTENT_PAD - 10.))
-                        .pb(px(14.))
-                        .child(table_header(true, compact, theme))
-                        .children(rows),
-                )
-            })
-            .when(shown_artists > 0, |d| {
-                d.child(section(
-                    "Artisti",
-                    "more-artists",
-                    found.artists.len(),
-                    SearchMore::Artists,
-                    cx,
-                ))
-                .child(
-                    div().pb(px(14.)).children(
-                        found.artists[..shown_artists]
-                            .iter()
-                            .map(|&i| artist_row(&data, i, theme, this.clone())),
-                    ),
-                )
-            })
-            .when(shown_albums + shown_playlists > 0, |d| {
-                d.child(section(
-                    "Album e playlist",
-                    "more-collections",
-                    collections,
-                    SearchMore::Collections,
-                    cx,
-                ))
-                .child(
+                d.child(
                     div()
                         .px(px(CONTENT_PAD))
-                        .pb(px(18.))
+                        .pt(px(8.))
+                        .pb(px(10.))
                         .flex()
-                        .flex_wrap()
-                        .gap(px(CARD_GAP))
-                        .children(
-                            found.albums[..shown_albums]
-                                .iter()
-                                .map(|&a| Self::album_card(&data, a, card, theme, this.clone())),
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::BOLD)
+                                .child("Brani sul computer"),
                         )
-                        .children(
-                            playlists
-                                .into_iter()
-                                .take(shown_playlists)
-                                .map(playlist_card),
-                        ),
+                        .when(more.is_none() && total > TOP, |d| {
+                            d.child(
+                                div()
+                                    .id("more-tracks")
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.muted)
+                                    .cursor_pointer()
+                                    .hover(|d| d.text_color(theme.text))
+                                    .child(format!("Mostra tutti ({total})"))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.search_more = Some(SearchMore::Tracks);
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
                 )
+                .child(div().px(px(CONTENT_PAD - 10.)).pb(px(14.)).children(rows))
             })
             .into_any_element()
     }
@@ -1638,55 +1077,6 @@ impl LibraryWindow {
     }
 }
 
-fn artist_row(
-    data: &LibraryData,
-    i: usize,
-    theme: &Theme,
-    this: WeakEntity<LibraryWindow>,
-) -> AnyElement {
-    let artist = &data.artists[i];
-    let albums = artist.albums.len();
-    div()
-        .px(px(CONTENT_PAD - 10.))
-        .child(
-            div()
-                .id(("artist", i))
-                .h(px(60.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .hover(|d| d.bg(theme.hover))
-                .child(cover(artist.cover.as_deref(), Some(44.), 22., theme))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(artist.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme.muted)
-                                .child(format!("{albums} album · {} brani", artist.track_count)),
-                        ),
-                )
-                .on_click(move |_, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.go(Page::Artist(i), cx));
-                }),
-        )
-        .into_any_element()
-}
-
-/// A folder's name as shown in the sidebar: its last part ("Musica"), or the whole path for a
-/// drive's root.
 pub(super) fn folder_name(folder: &std::path::Path) -> String {
     folder
         .file_name()
