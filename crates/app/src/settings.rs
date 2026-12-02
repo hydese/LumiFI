@@ -308,6 +308,9 @@ pub struct Settings {
     pub library_theme: String,
     /// The accent, by its name in the family palette; empty for LumiFi's red-orange.
     pub accent: String,
+    /// The colour of the cover playing behind the library and the mini player: 0 off,
+    /// 1 tenue, 2 normale, 3 forte.
+    pub cover_glow: u8,
 }
 
 impl Default for Settings {
@@ -342,6 +345,7 @@ impl Default for Settings {
             open_folders: Vec::new(),
             library_theme: String::new(),
             accent: String::new(),
+            cover_glow: 2,
         }
     }
 }

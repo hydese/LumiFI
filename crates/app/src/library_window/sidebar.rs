@@ -74,9 +74,13 @@ impl LibraryWindow {
                 .when(!compact, |d| {
                     d.child(div().min_w_0().truncate().child(text))
                 })
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.go_root(page.clone(), cx)),
-                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    // "Cerca" puts the cursor in the search field.
+                    if page == Page::Search {
+                        this.focus_search(window, cx);
+                    }
+                    this.go_root(page.clone(), cx)
+                }))
         };
 
         // Spotify.

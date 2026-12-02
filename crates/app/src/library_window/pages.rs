@@ -755,6 +755,82 @@ impl LibraryWindow {
             .into_any_element()
     }
 
+    /// "Cerca" with nothing written yet: what can be searched, and big tiles to browse.
+    fn render_search_start(
+        &self,
+        theme: &Theme,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let signed_in = self.spotify.read(cx).signed_in();
+        let hint = if signed_in {
+            "Scrivi nel campo qui sopra: brani, album, artisti e playlist di Spotify e i brani del computer."
+        } else {
+            "Scrivi nel campo qui sopra per cercare tra i brani del computer."
+        };
+        let colours = &crate::themes::FAMILY;
+        let mut tiles: Vec<(&'static str, &'static str, super::Page)> = Vec::new();
+        if signed_in {
+            tiles.push((
+                "search-liked",
+                "Brani che ti piacciono",
+                super::Page::SpLiked,
+            ));
+            tiles.push(("search-lists", "Playlist Spotify", super::Page::SpPlaylists));
+            tiles.push(("search-albums", "Album", super::Page::SpAlbums));
+            tiles.push(("search-artists", "Artisti", super::Page::SpArtists));
+        }
+        tiles.push(("search-tracks", "Brani sul computer", super::Page::Tracks));
+        let tile_size = if compact { 150. } else { 200. };
+        div()
+            .id("search-start")
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(CONTENT_PAD))
+            .pt(px(28.))
+            .pb(px(40.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(if compact { 38. } else { 56. }))
+                    .font_family(crate::theme::display_font(cx))
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .child("Cerca"),
+            )
+            .child(div().text_color(theme.muted).child(hint))
+            .child(
+                div()
+                    .mt(px(26.))
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Sfoglia"),
+            )
+            .child(div().mt(px(6.)).flex().flex_wrap().gap(px(16.)).children(
+                tiles.into_iter().enumerate().map(|(i, (id, label, page))| {
+                    let colour = &colours[(i * 3 + 1) % colours.len()];
+                    div()
+                        .id(id)
+                        .w(px(tile_size))
+                        .h(px(tile_size * 0.62))
+                        .p(px(16.))
+                        .rounded(px(18.))
+                        .bg(gpui::rgb(colour.fill))
+                        .text_color(gpui::rgb(colour.on))
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::BOLD)
+                        .cursor_pointer()
+                        .hover(|d| d.opacity(0.88))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.go_root(page.clone(), cx)
+                        }))
+                }),
+            ))
+            .into_any_element()
+    }
+
     pub(super) fn render_search(
         &self,
         theme: &Theme,
@@ -765,6 +841,9 @@ impl LibraryWindow {
         const TOP: usize = 5;
         let _ = window;
         let query = self.search.read(cx).text().to_owned();
+        if query.trim().is_empty() {
+            return self.render_search_start(theme, compact, cx);
+        }
         let data = self.library.read(cx).data();
         let found = data.search(&query);
         let more = self.search_more;

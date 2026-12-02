@@ -1068,6 +1068,29 @@ impl SettingsPage {
                         theme,
                     )
                     .into_any_element(),
+                    row(
+                        "Colore della copertina dietro la libreria",
+                        Some("Il colore della canzone in ascolto, anche nel mini player. Spento lascia i colori del tema."),
+                        {
+                            let level = value.cover_glow;
+                            let mut choices = segments(theme);
+                            for (id, label, l) in [
+                                ("glow-off", "Spento", 0u8),
+                                ("glow-soft", "Tenue", 1),
+                                ("glow-normal", "Normale", 2),
+                                ("glow-strong", "Forte", 3),
+                            ] {
+                                choices = choices.child(segment(id, label, level == l, theme).on_click(
+                                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.change(cx, |v| v.cover_glow = l)
+                                    }),
+                                ));
+                            }
+                            choices
+                        },
+                        theme,
+                    )
+                    .into_any_element(),
                 ],
             ))
             .child(self.themes_block(value, theme, cx))

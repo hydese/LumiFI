@@ -8,7 +8,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 
+use std::time::{Duration, Instant};
+
+use gpui::{AnyElement, IntoElement, ObjectFit, Styled, StyledImage, Window, img};
 use image::{Rgba, RgbaImage, imageops};
+
+use crate::playback::Playback;
 
 /// The picture's size; drawn larger, it stays soft.
 const WIDTH: u32 = 360;
@@ -19,6 +24,114 @@ static GLOWS: LazyLock<Mutex<HashMap<u64, Option<PathBuf>>>> = LazyLock::new(Mut
 
 fn folder() -> PathBuf {
     crate::settings::Paths::cache_dir().join("glow")
+}
+
+/// How long one song's colour takes to dissolve into the next.
+const DISSOLVE: Duration = Duration::from_millis(500);
+
+/// How strong the glow is drawn for the "Colore della copertina" setting (0 off, 1 tenue,
+/// 2 normale, 3 forte), in the dark and light themes.
+pub fn strength(level: u8, dark: bool) -> f32 {
+    match (level, dark) {
+        (0, _) => 0.0,
+        (1, true) => 0.32,
+        (1, false) => 0.18,
+        (3, true) => 0.75,
+        (3, false) => 0.45,
+        (_, true) => 0.5,
+        (_, false) => 0.3,
+    }
+}
+
+/// The song playing and its cover, for [`Fade::layers`].
+pub fn playing(
+    playback: &gpui::Entity<Playback>,
+    cx: &gpui::App,
+) -> Option<(PathBuf, std::sync::Arc<gpui::Image>)> {
+    let now = playback.read(cx).now()?;
+    Some((now.path.clone(), now.cover.clone()?))
+}
+
+/// The glow of the song playing, dissolving from the previous song's over half a second.
+#[derive(Default)]
+pub struct Fade {
+    current: Option<(u64, PathBuf)>,
+    previous: Option<PathBuf>,
+    since: Option<Instant>,
+    /// The strength it was last drawn at, for fading out when switched off.
+    shown: f32,
+}
+
+impl Fade {
+    /// The layers to put behind everything (at most two, only while dissolving).
+    pub fn layers(
+        &mut self,
+        now: Option<(PathBuf, std::sync::Arc<gpui::Image>)>,
+        strength: f32,
+        window: &mut Window,
+    ) -> Vec<AnyElement> {
+        let wanted = if strength > 0.0 {
+            now.map(|(path, image)| {
+                let key = {
+                    use std::hash::{BuildHasher, BuildHasherDefault};
+                    BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default()
+                        .hash_one(&path)
+                };
+                (key, for_cover(key, move || image.bytes.clone()))
+            })
+        } else {
+            None
+        };
+        match wanted {
+            // The new song's picture is ready: dissolve into it.
+            Some((key, Some(path))) if self.current.as_ref().is_none_or(|(k, _)| *k != key) => {
+                self.previous = self.current.take().map(|(_, p)| p);
+                self.current = Some((key, path));
+                self.since = Some(Instant::now());
+            }
+            // Still being made: keep the old one until it is.
+            Some((_, None)) | Some(_) => {}
+            // Nothing playing, no cover, or switched off: fade out.
+            None => {
+                if let Some((_, path)) = self.current.take() {
+                    self.previous = Some(path);
+                    self.since = Some(Instant::now());
+                }
+            }
+        }
+        let t = self
+            .since
+            .map(|since| (since.elapsed().as_secs_f32() / DISSOLVE.as_secs_f32()).min(1.0))
+            .unwrap_or(1.0);
+        if t < 1.0 {
+            window.request_animation_frame();
+        } else {
+            self.previous = None;
+            self.since = None;
+        }
+        if strength > 0.0 {
+            self.shown = strength;
+        }
+        // Ease in and out.
+        let t = t * t * (3.0 - 2.0 * t);
+        let layer = |path: &PathBuf, opacity: f32| {
+            img(path.clone())
+                .absolute()
+                .inset_0()
+                .size_full()
+                .object_fit(ObjectFit::Fill)
+                .opacity(opacity)
+                .into_any_element()
+        };
+        let mut layers = Vec::new();
+        if let Some(path) = &self.previous {
+            layers.push(layer(path, self.shown * (1.0 - t)));
+        }
+        if let Some((_, path)) = &self.current {
+            layers.push(layer(path, strength * t));
+        }
+        layers
+    }
 }
 
 /// The glow of a cover, made in the background the first time it is asked for.

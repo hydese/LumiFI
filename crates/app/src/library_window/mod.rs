@@ -3,7 +3,7 @@
 //! optional queue on the right, and a Spotify-style player bar along the bottom.
 
 mod devices_menu;
-mod glow;
+pub(crate) mod glow;
 mod home_page;
 mod overlays;
 mod pages;
@@ -91,6 +91,8 @@ enum Drag {
 }
 
 pub struct LibraryWindow {
+    /// The colour of the cover playing, dissolving between songs.
+    glow_fade: glow::Fade,
     /// The library's folders as a tree, for the sidebar (rebuilt when the library changes).
     folder_tree: spotify_nav::FolderTree,
     /// The field that filters the "Playlist Spotify" page.
@@ -220,6 +222,7 @@ impl LibraryWindow {
         ];
         let mut this = Self {
             folder_tree: spotify_nav::FolderTree::default(),
+            glow_fade: glow::Fade::default(),
             sp_editor: None,
             sp_filter,
             body_focus,
@@ -897,7 +900,7 @@ impl Render for LibraryWindow {
                     )
             })
             // The colour of the cover playing, behind everything.
-            .children(self.glow(&theme, cx))
+            .children(self.glow(&theme, window, cx))
             .child(self.render_header(&theme, window, cx))
             .child(
                 div()
@@ -922,24 +925,15 @@ impl Render for LibraryWindow {
 }
 
 impl LibraryWindow {
-    fn glow(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let now = self.playback.read(cx).now()?;
-        let image = now.cover.clone()?;
-        let key = {
-            use std::hash::{BuildHasher, BuildHasherDefault};
-            BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default()
-                .hash_one(&now.path)
-        };
-        let picture = glow::for_cover(key, move || image.bytes.clone())?;
-        Some(
-            img(picture)
-                .absolute()
-                .inset_0()
-                .size_full()
-                .object_fit(ObjectFit::Fill)
-                .opacity(if theme.dark { 0.5 } else { 0.3 })
-                .into_any_element(),
-        )
+    fn glow(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let strength = glow::strength(settings(cx).read(cx).value.cover_glow, theme.dark);
+        let now = glow::playing(&self.playback, cx);
+        self.glow_fade.layers(now, strength, window)
     }
 }
 
@@ -1087,7 +1081,13 @@ impl LibraryWindow {
                                 .items_center()
                                 .gap(px(8.))
                                 .rounded(px(17.))
-                                .bg(theme.hover)
+                                // Solid enough to read on any cover colour behind it.
+                                .bg(gpui::Rgba {
+                                    a: 0.94,
+                                    ..theme.raised
+                                })
+                                .border_1()
+                                .border_color(theme.hairline)
                                 .text_size(px(13.))
                                 .child(icon("search", 14., theme.muted))
                                 .child(div().flex_1().min_w_0().child(self.search.clone()))

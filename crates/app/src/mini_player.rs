@@ -99,6 +99,8 @@ enum Drag {
 }
 
 pub struct MiniPlayer {
+    /// The colour of the cover playing, dissolving between songs.
+    glow_fade: crate::library_window::glow::Fade,
     focus: FocusHandle,
     playback: Entity<Playback>,
     settings: Entity<SettingsModel>,
@@ -176,6 +178,7 @@ impl MiniPlayer {
             cx.defer_in(window, |this: &mut Self, window, cx| this.place(window, cx));
         }
         Self {
+            glow_fade: Default::default(),
             focus,
             playback,
             settings,
@@ -522,6 +525,16 @@ impl MiniPlayer {
             MiniStyle::Square if self.is_tiny() => self.render_tiny(&theme, cx),
             MiniStyle::Square => self.render_square(&theme, cx),
         };
+        let glow = if self.is_tiny() {
+            Vec::new()
+        } else {
+            let strength = crate::library_window::glow::strength(
+                crate::settings::settings(cx).read(cx).value.cover_glow,
+                theme.dark,
+            );
+            let now = crate::library_window::glow::playing(&self.playback, cx);
+            self.glow_fade.layers(now, strength, window)
+        };
         let radius = if self.style == MiniStyle::Strip {
             12.
         } else {
@@ -556,6 +569,8 @@ impl MiniPlayer {
                 }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::open_menu))
+            // The colour of the cover playing, as in the library.
+            .children(glow)
             // Behind everything: pressing on any empty spot moves the window. Buttons and sliders
             // sit above it and keep their clicks.
             .child(div().id("drag-layer").absolute().inset_0().on_mouse_down(
