@@ -49,6 +49,8 @@ pub fn set_playing(playing: bool) {
 }
 
 #[cfg(target_os = "windows")]
+// Talks to the Windows taskbar through COM and the window procedure.
+#[allow(unsafe_code)]
 mod win {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

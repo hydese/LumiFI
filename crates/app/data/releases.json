@@ -40,6 +40,11 @@
           "tag": "fixed",
           "title": "Testi con i tempi",
           "text": "I testi con il tempo di ogni parola non mostrano più i numeri tra le parole."
+        },
+        {
+          "tag": "fixed",
+          "title": "Spotify Connect e menu",
+          "text": "Con la musica su un altro dispositivo, la coda, il brano evidenziato e il clic sul titolo seguono quello che suona davvero. Il tasto destro funziona anche sui risultati della ricerca, sul titolo nel player e nella coda, per aggiungere un brano a una playlist."
         }
       ]
     },
