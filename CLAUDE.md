@@ -2,7 +2,10 @@
 
 Questo file è il passaggio di consegne completo: chi, cosa, come si lavora, com'è fatto il
 codice, a che punto siamo e cosa viene dopo. Le decisioni dettagliate (storia di ogni versione,
-roadmap, Jam, ecc.) sono nel documento del progetto claude.ai "LumiFi" → `claude/specifiche-v1.md`.
+roadmap, Jam, ecc.) sono in **`docs/SPECIFICHE.md`** (copia del documento del progetto claude.ai
+"LumiFi" → `claude/specifiche-v1.md`). Leggerlo prima di lavorare. Le note in fondo sono le più
+recenti; quelle più in alto sono la storia. Quando si decide qualcosa di nuovo con Leo, aggiungerlo
+lì.
 
 ## Chi
 
@@ -145,7 +148,7 @@ Design: canvas https://claude.ai/artifact/UM5qc9ZVQKbRKB7Dyq6f7y (revamp della l
 
 Dopo: **Jam** (ascoltare insieme, server Cloudflare), Mac (Isola sulla tacca, icona nella barra
 dei menu), altri servizi (YouTube Music, SoundCloud, Apple Music, Last.fm), modalità esclusiva,
-timer per dormire, testi sincronizzati a tap. Roadmap completa nelle specifiche del progetto.
+timer per dormire, testi sincronizzati a tap. Roadmap completa in `docs/SPECIFICHE.md`.
 
 ## Cose utili da sapere
 
