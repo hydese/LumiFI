@@ -44,8 +44,10 @@ pub fn cover(path: Option<&Path>, size: Option<f32>, radius: f32, theme: &Theme)
     match path {
         Some(path) => frame
             .child(
+                // The image itself takes the corners: the frame alone does not clip it.
                 img(path.to_path_buf())
                     .size_full()
+                    .rounded(px(radius))
                     .object_fit(ObjectFit::Cover),
             )
             .into_any_element(),

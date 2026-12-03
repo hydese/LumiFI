@@ -1164,10 +1164,8 @@ impl SettingsPage {
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.push(
             row(
-                crate::i18n::t("Nessuna skin"),
-                Some(crate::i18n::t(
-                    "Il mini player di LumiFi: la striscia o il quadrato scelti qui sopra.",
-                )),
+                crate::i18n::t("Striscia"),
+                Some(crate::i18n::t("Il mini player di LumiFi, senza skin.")),
                 div()
                     .id("skin-none")
                     .cursor_pointer()

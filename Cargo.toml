@@ -35,6 +35,15 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# Quick previews while working (Anteprima-LumiFi.cmd): optimized like a release, but without
+# link-time optimization and with incremental builds, so a change rebuilds in seconds.
+[profile.preview]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+strip = false
+
 # gpui 0.2.2 pulls xattr 0.2.3, which no longer builds on Linux with the libc that cpal needs.
 # See patches/README.md.
 [patch.crates-io]

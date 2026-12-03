@@ -61,8 +61,6 @@ pub enum Shape {
     Polygon(Vec<(f32, f32)>),
     /// A picture as big as the skin: where it is see-through, so is the window.
     Mask(PathBuf),
-    /// A rectangle with round corners of this radius, in points (LumiFi's own strip).
-    Round(f32),
 }
 
 #[derive(Clone, Debug)]

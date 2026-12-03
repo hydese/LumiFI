@@ -1,16 +1,18 @@
-//! The queue docked to the strip ("Pila" in the design): a second small window 6 points under
-//! the strip (above it when the strip sits at the bottom of the screen). The strip's queue
-//! button shows and hides it; it follows the strip when the strip moves.
+//! The queue docked to the strip: a second small window just under the strip (above it when the
+//! strip sits at the bottom of the screen), in the style of the library's queue: a rounded card
+//! of its own with the cover's colour behind, "Coda" and "Cronologia" tabs and round 56-point
+//! rows. The triangle under the strip's repeat button opens it, its own triangle closes it; it
+//! follows the strip when the strip moves.
 
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Rems, Render,
-    SharedString, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
-    prelude::*, rems, uniform_list,
+    AnyElement, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Rems, Render, SharedString, StatefulInteractiveElement, Styled,
+    UniformListScrollHandle, Window, div, prelude::*, rems, uniform_list,
 };
 
-use crate::library::{Library, library};
+use crate::library::{Library, LibraryData, library};
 use crate::library_window::parts::{cover, label};
 use crate::playback::{Playback, playback};
 use crate::queue_drag::QueueDrag;
@@ -20,29 +22,45 @@ use crate::widgets::icon;
 
 /// The queue window's height in design points at 100% (it is as wide as the strip), and its
 /// distance from the strip.
-pub const HEIGHT: f32 = 268.0;
-pub const GAP: f32 = 6.0;
-const ROW: f32 = 44.0;
+pub const HEIGHT: f32 = 316.0;
+pub const GAP: f32 = 8.0;
+const ROW: f32 = 56.0;
+const RADIUS: f32 = 24.0;
 
 fn u(points: f32) -> Rems {
     rems(points / 16.0)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Next,
+    History,
+}
+
 pub struct StripQueue {
     /// The queue sits above the strip (the strip is docked at the bottom of the screen).
     above: bool,
+    tab: Tab,
     playback: Entity<Playback>,
     library: Entity<Library>,
     scroll: UniformListScrollHandle,
+    /// The cover's colour behind, dissolving between songs as in the library.
+    glow: crate::library_window::glow::Fade,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl StripQueue {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::platform::no_system_frame(window);
         let playback = playback(cx);
         let library = library(cx);
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            // Dragged by its header: the strip comes along.
+            cx.observe_window_bounds(window, |_, window, cx| {
+                let queue = crate::platform::frame(window);
+                cx.defer(move |cx| crate::windows::strip_follows_queue(queue, cx));
+            }),
             cx.observe(&playback, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&settings(cx), |this, settings, cx| {
@@ -53,12 +71,24 @@ impl StripQueue {
         let above = settings(cx).read(cx).value.mini_dock == crate::settings::Dock::Bottom;
         Self {
             above,
+            tab: Tab::Next,
             playback,
             library,
             scroll: UniformListScrollHandle::new(),
+            glow: Default::default(),
             _subscriptions: subscriptions,
         }
     }
+}
+
+/// How long a track lasts, local or Spotify.
+fn duration_of(data: &LibraryData, path: &std::path::Path) -> Option<Duration> {
+    if let Some(d) = crate::spotify::describe(path) {
+        return d.duration;
+    }
+    data.by_path
+        .get(path)
+        .and_then(|&i| data.tracks[i].duration)
 }
 
 /// "12 brani · 48 min"
@@ -77,6 +107,123 @@ impl Render for StripQueue {
         let scale = settings(cx).read(cx).value.mini_scale;
         window.set_rem_size(gpui::px(16.0 * scale));
         let theme = Theme::current(window, cx);
+        let strength = crate::library_window::glow::strength(
+            settings(cx).read(cx).value.cover_glow,
+            theme.dark,
+        );
+        let now = crate::library_window::glow::playing(&self.playback, cx);
+        self.glow.radius = RADIUS * scale;
+        let glow = self.glow.layers(now, strength, window);
+
+        let body = match self.tab {
+            Tab::Next => self.render_next(&theme, scale, cx),
+            Tab::History => self.render_history(&theme, scale, cx),
+        };
+
+        // The tabs, as in the library's queue.
+        let tabs = div()
+            .p(u(3.))
+            .flex()
+            .gap(u(2.))
+            .rounded(u(12.))
+            .bg(theme.hover)
+            .children(
+                [
+                    (Tab::Next, crate::i18n::t("Coda")),
+                    (Tab::History, crate::i18n::t("Cronologia")),
+                ]
+                .map(|(tab, text)| {
+                    let on = self.tab == tab;
+                    div()
+                        .id(text)
+                        .h(u(26.))
+                        .px(u(12.))
+                        .flex()
+                        .items_center()
+                        .rounded(u(9.))
+                        .cursor_pointer()
+                        .text_size(u(12.5))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(on, |d| {
+                            d.bg(theme.raised)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                        })
+                        .when(!on, |d| {
+                            d.text_color(theme.muted)
+                                .hover(|d| d.text_color(theme.text))
+                        })
+                        .child(text)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.tab = tab;
+                            cx.notify();
+                        }))
+                }),
+            );
+        let close = div()
+            .id("strip-queue-close")
+            .size(u(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .opacity(0.7)
+            .hover(|d| d.opacity(1.).bg(theme.hover))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // A triangle pointing back at the strip: the queue goes back into it.
+            .child(icon(
+                if self.above {
+                    "triangle-down"
+                } else {
+                    "triangle-up"
+                },
+                8.,
+                theme.text,
+            ))
+            .on_click(|_, _, cx| {
+                let settings = settings(cx);
+                settings.update(cx, |s, cx| s.update(cx, |v| v.strip_queue = false));
+            });
+
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(u(RADIUS))
+            .border_1()
+            .border_color(theme.hairline)
+            .bg(theme.surface)
+            .text_color(theme.text)
+            .font_family(crate::theme::ui_font(cx))
+            .children(glow)
+            .child(
+                div()
+                    .h(u(52.))
+                    .flex_none()
+                    .pl(u(12.))
+                    .pr(u(12.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    // The header moves the queue, and the strip with it.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        crate::platform::start_drag(window)
+                    })
+                    .child(tabs)
+                    .child(close),
+            )
+            .child(body)
+    }
+}
+
+impl StripQueue {
+    /// "Coda": the track playing and what comes after it. Click to jump, drag to move, × to
+    /// remove.
+    fn render_next(&self, theme: &Theme, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *theme;
         let (queue, at) = self.playback.read(cx).upcoming();
         let playing = !self.playback.read(cx).is_paused();
         let data = self.library.read(cx).data();
@@ -84,9 +231,18 @@ impl Render for StripQueue {
         let rest: Vec<_> = queue.iter().skip(at).cloned().collect();
         let total = rest
             .iter()
-            .filter_map(|p| data.by_path.get(p).and_then(|&i| data.tracks[i].duration))
+            .filter_map(|p| duration_of(&data, p))
             .sum::<Duration>();
         let count = rest.len();
+        if count == 0 {
+            return div()
+                .px(u(18.))
+                .pt(u(4.))
+                .text_size(u(12.5))
+                .text_color(theme.muted)
+                .child(crate::i18n::t("La coda è vuota."))
+                .into_any_element();
+        }
         let this = cx.entity().downgrade();
         let accent = theme.accent;
         let list = uniform_list("strip-queue", count, move |range, _, _| {
@@ -95,59 +251,106 @@ impl Render for StripQueue {
                     let position = at + row;
                     let info = label(&data, &rest[row]);
                     let current = row == 0;
+                    let group = SharedString::from(format!("strip-queue-{position}"));
                     let jump = this.clone();
                     let drop_on = this.clone();
+                    let remove = this.clone();
                     let title: SharedString = info.title.clone();
                     div()
                         .id(("strip-queue-row", position))
+                        .group(group.clone())
                         .w_full()
                         .h(u(ROW))
                         .px(u(8.))
                         .flex()
                         .items_center()
-                        .gap(u(10.))
-                        .rounded(u(6.))
+                        .gap(u(12.))
+                        .rounded(u(14.))
                         .cursor_pointer()
                         .when(current, |d| d.bg(theme.accent_soft))
                         .when(!current, |d| d.hover(|d| d.bg(theme.hover)))
-                        .child(
-                            div()
-                                .w(u(12.))
-                                .flex()
-                                .justify_center()
-                                .when(!current, |d| d.child(icon("grip", 12., theme.faint))),
-                        )
-                        .child(cover(info.cover.as_deref(), Some(30.0 * scale), 4., &theme))
+                        .child(cover(
+                            info.cover.as_deref(),
+                            Some(40.0 * scale),
+                            10. * scale,
+                            &theme,
+                        ))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
+                                .gap(u(2.))
                                 .child(
                                     div()
-                                        .text_size(u(12.5))
+                                        .text_size(u(13.5))
                                         .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .when(current, |d| d.text_color(theme.accent_text))
+                                        .when(current, |d| {
+                                            d.text_color(theme.accent_text)
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                        })
                                         .child(info.title),
                                 )
                                 .child(
                                     div()
-                                        .text_size(u(11.))
+                                        .text_size(u(12.))
                                         .text_color(theme.muted)
                                         .truncate()
                                         .child(info.artist),
                                 ),
                         )
                         .child(if current {
-                            icon(if playing { "waves" } else { "pause" }, 18., theme.accent)
+                            div()
+                                .flex_none()
+                                .pr(u(6.))
+                                .child(icon(if playing { "waves" } else { "pause" }, 20., accent))
                                 .into_any_element()
                         } else {
+                            // The length; under the mouse, × in its place.
                             div()
-                                .text_size(u(11.))
-                                .text_color(theme.faint)
-                                .children(info.duration)
+                                .flex_none()
+                                .relative()
+                                .w(u(36.))
+                                .h(u(28.))
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .child(
+                                    div()
+                                        .pr(u(6.))
+                                        .text_size(u(11.5))
+                                        .text_color(theme.faint)
+                                        .group_hover(group.clone(), |s| s.opacity(0.))
+                                        .children(info.duration),
+                                )
+                                .child(
+                                    div()
+                                        .id(("strip-queue-remove", position))
+                                        .absolute()
+                                        .right_0()
+                                        .top_0()
+                                        .size(u(28.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .opacity(0.)
+                                        .group_hover(group, |s| s.opacity(1.))
+                                        .hover(|d| d.bg(theme.hover))
+                                        .child(icon("close", 12., theme.muted))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = remove.update(cx, |this, cx| {
+                                                this.playback.update(cx, |p, cx| {
+                                                    p.remove_from_queue(position, cx)
+                                                })
+                                            });
+                                        }),
+                                )
                                 .into_any_element()
                         })
                         .when(!current, |d| {
@@ -182,106 +385,130 @@ impl Render for StripQueue {
                 .collect()
         })
         .track_scroll(self.scroll.clone())
-        .size_full();
+        .flex_1()
+        .w_full()
+        .px(u(8.))
+        .pb(u(8.));
 
         div()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .when(cfg!(target_os = "macos"), |d| {
-                d.rounded(u(12.)).border_1().border_color(theme.hairline)
-            })
-            .bg(theme.surface)
-            .text_color(theme.text)
-            .font_family(crate::theme::ui_font(cx))
             .child(
+                // "14 brani · 52 min · Svuota"; it moves the window like the header.
                 div()
-                    .id("strip-queue-header")
-                    .h(u(40.))
                     .flex_none()
-                    .pl(u(14.))
-                    .pr(u(8.))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        crate::platform::start_drag(window)
+                    })
+                    .px(u(18.))
+                    .pb(u(6.))
                     .flex()
                     .items_center()
-                    .gap(u(8.))
-                    .child(
-                        div()
-                            .text_size(u(13.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(crate::i18n::t("Coda")),
-                    )
-                    .child(
-                        div()
-                            .text_size(u(11.5))
-                            .text_color(theme.muted)
-                            .child(summary(count, total)),
-                    )
+                    .gap(u(6.))
+                    .text_size(u(11.5))
+                    .text_color(theme.faint)
+                    .child(summary(count, total))
                     .when(count > 1, |d| {
-                        d.child(div().text_size(u(11.5)).text_color(theme.faint).child("·"))
-                            .child(
-                                div()
-                                    .id("strip-queue-clear")
-                                    .text_size(u(11.5))
-                                    .text_color(theme.muted)
-                                    .cursor_pointer()
-                                    .hover(|d| d.text_color(theme.accent_text))
-                                    .child(crate::i18n::t("Svuota"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.playback.update(cx, |p, cx| p.clear_upcoming(cx))
-                                    })),
-                            )
-                    })
-                    .child(div().flex_1())
-                    // The triangle that closes the queue, pointing back at the strip.
-                    .child(
-                        div()
-                            .id("strip-queue-close")
-                            .size(u(24.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(u(6.))
-                            .cursor_pointer()
-                            .opacity(0.7)
-                            .hover(|d| d.opacity(1.).bg(theme.hover))
-                            .child(icon(
-                                if self.above {
-                                    "triangle-down"
-                                } else {
-                                    "triangle-up"
-                                },
-                                9.,
-                                theme.text,
-                            ))
-                            .on_click(|_, _, cx| {
-                                let settings = settings(cx);
-                                settings
-                                    .update(cx, |s, cx| s.update(cx, |v| v.strip_queue = false));
-                            }),
-                    ),
+                        d.child("·").child(
+                            div()
+                                .id("strip-queue-clear")
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .text_color(theme.muted)
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(theme.text))
+                                .child(crate::i18n::t("Svuota"))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.playback.update(cx, |p, cx| p.clear_upcoming(cx))
+                                })),
+                        )
+                    }),
             )
-            .child(div().h_px().flex_none().bg(theme.hairline))
-            .when(count == 0, |d| {
-                d.child(
+            .child(list)
+            .into_any_element()
+    }
+
+    /// "Cronologia": what played, newest first. A click plays it again, right now.
+    fn render_history(&self, theme: &Theme, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *theme;
+        let played = crate::history::list();
+        if played.is_empty() {
+            return div()
+                .px(u(18.))
+                .pt(u(4.))
+                .text_size(u(12.5))
+                .text_color(theme.muted)
+                .child(crate::i18n::t("Qui compaiono i brani che ascolti."))
+                .into_any_element();
+        }
+        let data = self.library.read(cx).data();
+        let this = cx.entity().downgrade();
+        uniform_list("strip-history", played.len(), move |range, _, _| {
+            range
+                .map(|row| {
+                    let item = &played[row];
+                    let info = label(&data, &item.path);
+                    let path = item.path.clone();
+                    let replay = this.clone();
                     div()
-                        .p(u(14.))
-                        .text_size(u(12.))
-                        .text_color(theme.muted)
-                        .child(crate::i18n::t("La coda è vuota.")),
-                )
-            })
-            .when(count > 0, |d| {
-                d.child(
-                    div()
-                        .pt(u(4.))
-                        .flex_1()
-                        .min_h_0()
+                        .id(("strip-history-row", row))
+                        .w_full()
+                        .h(u(ROW))
+                        .px(u(8.))
                         .flex()
-                        .flex_col()
-                        .child(list),
-                )
-            })
+                        .items_center()
+                        .gap(u(12.))
+                        .rounded(u(14.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.hover))
+                        .child(cover(
+                            info.cover.as_deref(),
+                            Some(40.0 * scale),
+                            10. * scale,
+                            &theme,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(u(2.))
+                                .child(div().text_size(u(13.5)).truncate().child(info.title))
+                                .child(
+                                    div()
+                                        .text_size(u(12.))
+                                        .text_color(theme.muted)
+                                        .truncate()
+                                        .child(info.artist),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .pr(u(6.))
+                                .text_size(u(11.5))
+                                .text_color(theme.faint)
+                                .child(crate::history::ago(item.at)),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let path = path.clone();
+                            let _ = replay.update(cx, |this, cx| {
+                                this.playback.update(cx, |p, cx| {
+                                    p.play_next(vec![path], cx);
+                                    p.next(cx);
+                                })
+                            });
+                        })
+                })
+                .collect()
+        })
+        .flex_1()
+        .w_full()
+        .px(u(8.))
+        .pb(u(8.))
+        .into_any_element()
     }
 }
 

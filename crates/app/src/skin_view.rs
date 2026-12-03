@@ -77,7 +77,15 @@ impl MiniPlayer {
             })
             .text_color(theme.text)
             .font_family(font)
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(*hovered, cx)))
+            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                this.set_hovered(*hovered, window, cx)
+            }))
+            // Back over the window after a leave gpui did not hear: no hover event comes.
+            .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, window, cx| {
+                if !this.hovered {
+                    this.set_hovered(true, window, cx)
+                }
+            }))
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
                 let delta = event.delta;
                 this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));
@@ -561,9 +569,7 @@ impl MiniPlayer {
                 let at = window.bounds().origin + event.position();
                 let area =
                     platform::work_area(window).or_else(|| window.display(cx).map(|d| d.bounds()));
-                cx.defer(move |cx| {
-                    crate::mini_menu::open(at, area, crate::mini_menu::Kind::Full, cx)
-                });
+                cx.defer(move |cx| crate::mini_menu::open(at, area, cx));
             }
         }
     }

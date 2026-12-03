@@ -28,10 +28,107 @@ mod skin_view;
 /// Height of the square's extra controls (times, buttons, volume) when they are up.
 const SQUARE_EXTRA: f32 = 100.0;
 
+// The strip's layout, in design points (560 × 72): cover, text, the speaker beside the bar it
+// turns into the volume, then shuffle, previous, play, next, repeat. It is symmetric: the
+// cover's centre is as far from the left end (24 + 48 / 2 = 48) as repeat's centre from the
+// right end (33 + 30 / 2). Nothing appears, vanishes or moves: every button stays in its place.
+// Under repeat, a small triangle opens and closes the docked queue.
+const STRIP_WIDTH: f32 = 560.0;
+/// The cover: 12 from top and bottom, and 24 from the left end, so its round corners (12) sit
+/// concentric with the pill's round end (36 = 24 + 12) instead of crowding it.
+const STRIP_COVER: f32 = 48.0;
+const STRIP_PAD_LEFT: f32 = 24.0;
+const STRIP_PAD_RIGHT: f32 = 33.0;
+const STRIP_COVER_GAP: f32 = 12.0;
+/// Between the text and the first button.
+const STRIP_TEXT_GAP: f32 = 14.0;
+/// Every round button but play.
+const STRIP_BUTTON: f32 = 30.0;
+const STRIP_PLAY: f32 = 40.0;
+const STRIP_PLAY_MARGIN: f32 = 4.0;
+/// Between the speaker and the playing group.
+const STRIP_GROUP_GAP: f32 = 10.0;
+/// How long the volume stays on the bar after the mouse leaves the speaker and the bar.
+const VOLUME_LINGER: Duration = Duration::from_millis(700);
+/// The text's room: the strip minus paddings, cover, gaps and the six buttons.
+const STRIP_TEXT_ROOM: f32 = STRIP_WIDTH
+    - STRIP_PAD_LEFT
+    - STRIP_COVER
+    - STRIP_COVER_GAP
+    - STRIP_TEXT_GAP
+    - (5.0 * STRIP_BUTTON + STRIP_PLAY + 2.0 * STRIP_PLAY_MARGIN + STRIP_GROUP_GAP)
+    - STRIP_PAD_RIGHT;
+/// The cover's glow: how strong behind the cover, and where (0–1 of the width) it is gone.
+const STRIP_GLOW_ALPHA: f32 = 0.5;
+const STRIP_GLOW_END: f32 = 0.62;
+
+/// Fast start, soft landing: the strip's hover moves use it both ways.
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// `base` with `over` laid on it at `alpha`.
+fn mix(base: Rgba, over: Rgba, alpha: f32) -> Rgba {
+    Rgba {
+        r: base.r + (over.r - base.r) * alpha,
+        g: base.g + (over.g - base.g) * alpha,
+        b: base.b + (over.b - base.b) * alpha,
+        a: base.a,
+    }
+}
+
+/// The strip's cover colour, dissolving from one song's to the next over half a second (as the
+/// library's glow does): the colour slides across, and fades in or out when there is none.
+#[derive(Default)]
+struct StripGlow {
+    from: Option<Rgba>,
+    to: Option<Rgba>,
+    since: Option<std::time::Instant>,
+}
+
+impl StripGlow {
+    const DISSOLVE: Duration = Duration::from_millis(500);
+
+    /// The colour to draw now and how strongly (0–1), for the colour `wanted`.
+    fn at(&mut self, wanted: Option<Rgba>, window: &mut Window) -> Option<(Rgba, f32)> {
+        if wanted != self.to {
+            // Start from wherever the last dissolve had got to.
+            self.from = self.current().map(|(c, k)| Rgba { a: k, ..c });
+            self.to = wanted;
+            self.since = Some(std::time::Instant::now());
+        }
+        let shown = self.current();
+        if self.since.is_some() {
+            window.request_animation_frame();
+        }
+        shown
+    }
+
+    fn current(&mut self) -> Option<(Rgba, f32)> {
+        let t = self
+            .since
+            .map(|since| (since.elapsed().as_secs_f32() / Self::DISSOLVE.as_secs_f32()).min(1.0))
+            .unwrap_or(1.0);
+        if t >= 1.0 {
+            self.since = None;
+            self.from = None;
+        }
+        let t = t * t * (3.0 - 2.0 * t);
+        // `a` of `from` carries how strong it was when this dissolve began.
+        match (self.from, self.to) {
+            (Some(from), Some(to)) => Some((mix(from, to, t), from.a + (1.0 - from.a) * t)),
+            (None, Some(to)) => Some((to, t)),
+            (Some(from), None) => Some((from, from.a * (1.0 - t))),
+            (None, None) => None,
+        }
+        .filter(|(_, k)| *k > 0.0)
+    }
+}
+
 /// The design's size of each shape, in points at 100%.
 pub fn base_size(style: MiniStyle) -> (f32, f32) {
     match style {
-        MiniStyle::Strip => (500.0, 72.0),
+        MiniStyle::Strip => (STRIP_WIDTH, 72.0),
         MiniStyle::Square => (280.0, 280.0),
     }
 }
@@ -90,6 +187,15 @@ fn icon(name: &str, points: f32, color: Rgba) -> gpui::Svg {
         .text_color(color)
 }
 
+/// What a press without moving is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    /// The cover: back to the library.
+    Cover,
+    /// The strip's title and artist: open or close the docked queue.
+    Title,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Drag {
     None,
@@ -101,6 +207,8 @@ enum Drag {
 pub struct MiniPlayer {
     /// The colour of the cover playing, dissolving between songs.
     glow_fade: crate::library_window::glow::Fade,
+    /// The strip's cover colour, dissolving between songs.
+    strip_glow: StripGlow,
     focus: FocusHandle,
     playback: Entity<Playback>,
     settings: Entity<SettingsModel>,
@@ -113,9 +221,9 @@ pub struct MiniPlayer {
     /// The square's controls are up; `epoch` restarts the animation at each change.
     expanded: bool,
     epoch: usize,
-    /// Where the mouse went down on the cover: a release without moving goes back to the
-    /// library, moving drags the window.
-    press: Option<Point<Pixels>>,
+    /// Where the mouse went down on the cover or the strip's title, and which: a release
+    /// without moving does what it does there, moving drags the window.
+    press: Option<(Point<Pixels>, Press)>,
     /// The strip shows the time left instead of the time gone (a click on the time swaps).
     remaining: bool,
     /// Counts the times the mouse came over the strip: each time the title starts gliding anew.
@@ -130,6 +238,18 @@ pub struct MiniPlayer {
     spectrum: Vec<f32>,
     _spectrum: Option<Task<()>>,
     _hide: Option<Task<()>>,
+    /// Watches for the mouse leaving while it is over the window (see `set_hovered`).
+    _leave: Option<Task<()>>,
+    /// The strip's bar shows the volume instead of the progress; `volume_epoch` restarts its
+    /// fade at each swap. It stays while the mouse is on the speaker or the bar.
+    volume_shown: bool,
+    volume_epoch: usize,
+    over_speaker: bool,
+    over_bar: bool,
+    /// The mouse is over the strip's title and artist (lit as a button). Kept here, not as a
+    /// hover style, so it goes out when the mouse leaves the window even where gpui misses it.
+    over_titles: bool,
+    _volume_hide: Option<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -142,6 +262,7 @@ impl MiniPlayer {
         let settings = settings(cx);
         let value = settings.read(cx).value.clone();
         platform::keep_on_top(window, value.always_on_top);
+        platform::no_system_frame(window);
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe(&playback, |_, _, cx| cx.notify()),
@@ -180,6 +301,7 @@ impl MiniPlayer {
         }
         Self {
             glow_fade: Default::default(),
+            strip_glow: StripGlow::default(),
             focus,
             playback,
             settings,
@@ -200,6 +322,13 @@ impl MiniPlayer {
             spectrum: Vec::new(),
             _spectrum: None,
             _hide: None,
+            _leave: None,
+            volume_shown: false,
+            volume_epoch: 0,
+            over_speaker: false,
+            over_bar: false,
+            over_titles: false,
+            _volume_hide: None,
             _subscriptions: subscriptions,
         }
     }
@@ -326,17 +455,27 @@ impl MiniPlayer {
         element: gpui::Stateful<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.press_or_drag(element, Press::Cover, cx)
+    }
+
+    /// Press and move to drag the window; press and release for `what`.
+    fn press_or_drag(
+        &self,
+        element: gpui::Stateful<gpui::Div>,
+        what: Press,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         element
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    this.press = Some(e.position);
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.press = Some((e.position, what));
                     cx.stop_propagation();
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, _| {
-                if let Some(start) = this.press {
+                if let Some((start, _)) = this.press {
                     if e.pressed_button != Some(MouseButton::Left) {
                         this.press = None;
                         return;
@@ -351,9 +490,15 @@ impl MiniPlayer {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseUpEvent, window, cx| {
-                    if this.press.take().is_some() {
-                        window.dispatch_action(Box::new(ToggleLibrary), cx);
+                cx.listener(move |this, _: &gpui::MouseUpEvent, window, cx| {
+                    match this.press.take() {
+                        Some((_, Press::Cover)) if what == Press::Cover => {
+                            window.dispatch_action(Box::new(ToggleLibrary), cx)
+                        }
+                        Some((_, Press::Title)) if what == Press::Title => this
+                            .settings
+                            .update(cx, |s, cx| s.update(cx, |v| v.strip_queue = !v.strip_queue)),
+                        _ => {}
                     }
                 }),
             )
@@ -405,14 +550,44 @@ impl MiniPlayer {
         }
     }
 
-    fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+    fn set_hovered(&mut self, hovered: bool, window: &mut Window, cx: &mut Context<Self>) {
         if hovered && !self.hovered {
             self.hover_epoch += 1;
         }
         self.hovered = hovered;
+        if !hovered {
+            self.over_titles = false;
+        }
         if hovered {
             self._hide = None;
             self.set_expanded(true, cx);
+            // gpui on Windows does not always hear the mouse leave: look where it is.
+            if self._leave.is_none() && platform::cursor_inside(window).is_some() {
+                self._leave = Some(cx.spawn_in(window, async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(150))
+                            .await;
+                        let Ok(watching) = this.update_in(cx, |this, window, cx| {
+                            if !this.hovered {
+                                this._leave = None;
+                                return false;
+                            }
+                            if platform::cursor_inside(window) == Some(false) {
+                                this._leave = None;
+                                this.set_hovered(false, window, cx);
+                                return false;
+                            }
+                            true
+                        }) else {
+                            break;
+                        };
+                        if !watching {
+                            break;
+                        }
+                    }
+                }));
+            }
             return;
         }
         // A moment before lowering, so brushing the edge does not make it jump.
@@ -423,6 +598,35 @@ impl MiniPlayer {
             let _ = this.update(cx, |this, cx| {
                 if !this.hovered {
                     this.set_expanded(false, cx);
+                }
+            });
+        }));
+    }
+
+    /// The strip's bar shows the volume.
+    fn show_volume(&mut self, cx: &mut Context<Self>) {
+        self._volume_hide = None;
+        if !self.volume_shown {
+            self.volume_shown = true;
+            self.volume_epoch += 1;
+            cx.notify();
+        }
+    }
+
+    /// Back to the progress after `delay`, unless by then the mouse is on the speaker or the
+    /// bar, or the volume is being dragged.
+    fn hide_volume_later(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if !self.volume_shown {
+            return;
+        }
+        self._volume_hide = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                let busy = this.over_speaker || this.over_bar || this.drag == Drag::Volume;
+                if !busy && this.volume_shown {
+                    this.volume_shown = false;
+                    this.volume_epoch += 1;
+                    cx.notify();
                 }
             });
         }));
@@ -452,6 +656,7 @@ impl MiniPlayer {
         self.playback.update(cx, |p, cx| p.set_volume(at, cx));
         if matches!(event, SlideEvent::End(_)) {
             save_volume(cx);
+            self.hide_volume_later(VOLUME_LINGER, cx);
         }
         cx.notify();
     }
@@ -479,7 +684,7 @@ impl MiniPlayer {
     fn open_menu(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let at = window.bounds().origin + event.position;
         let area = platform::work_area(window).or_else(|| window.display(cx).map(|d| d.bounds()));
-        cx.defer(move |cx| mini_menu::open(at, area, crate::mini_menu::Kind::Full, cx));
+        cx.defer(move |cx| mini_menu::open(at, area, cx));
     }
 }
 
@@ -490,10 +695,8 @@ impl Render for MiniPlayer {
         let theme = Theme::current(window, cx);
         let shape = match &self.skin {
             Some(skin) => skin.shape.clone(),
-            // LumiFi's strip is a pill: on Windows the window takes its shape.
-            None if self.style == MiniStyle::Strip => {
-                crate::skin::Shape::Round(base_size(MiniStyle::Strip).1 / 2.0)
-            }
+            // LumiFi's strip is a pill drawn in a transparent window, with smooth edges: no
+            // cut-out shape (Windows cuts with hard, pixelated edges).
             None => crate::skin::Shape::Rect,
         };
         let size = window.bounds().size;
@@ -553,20 +756,36 @@ impl MiniPlayer {
             .size_full()
             .relative()
             .overflow_hidden()
-            // Rounded corners only where the window can be transparent (macOS); elsewhere they
-            // would leave dark corners.
-            .when(cfg!(target_os = "macos"), |root| root.rounded(u(radius)))
+            // The window is transparent: the rounded corners are drawn, smooth. The square keeps
+            // straight corners off macOS, as before.
+            .when(
+                cfg!(target_os = "macos") || self.style == MiniStyle::Strip,
+                |root| root.rounded(u(radius)),
+            )
             .bg(match self.style {
                 MiniStyle::Strip => theme.surface,
                 MiniStyle::Square => theme.ground,
             })
             .text_color(theme.text)
             .font_family(crate::theme::ui_font(cx))
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_hovered(*hovered, cx)))
+            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                this.set_hovered(*hovered, window, cx)
+            }))
+            // Back over the window after a leave gpui did not hear: no hover event comes.
+            .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, window, cx| {
+                if !this.hovered {
+                    this.set_hovered(true, window, cx)
+                }
+            }))
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
                 let delta = event.delta;
                 this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));
                 save_volume(cx);
+                // The strip shows the level on its bar for a moment.
+                if this.style == MiniStyle::Strip {
+                    this.show_volume(cx);
+                    this.hide_volume_later(Duration::from_millis(1200), cx);
+                }
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 let paths = paths.paths().to_vec();
@@ -767,20 +986,23 @@ impl MiniPlayer {
     // The strip -------------------------------------------------------------------------------
 
     fn render_strip(
-        &self,
+        &mut self,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The pill (approved 2/12, "C2"), 500 × 72 points: the cover's colours behind, the round
-        // cover (click: the library; drag: move), title over "artist · time", then shuffle,
-        // previous, play, next, repeat and "⋯" (equalizer, queue). The progress runs along the
-        // bottom edge.
+        // The pill "N2" (approved 3/12), 560 × 72 points: the theme's surface with the cover's
+        // colour as a glow from behind the cover; a square cover with round corners; title,
+        // artist and a real progress bar with the time; the speaker; then shuffle, previous,
+        // play, next and repeat, always in the same place. Over the speaker (or with the wheel)
+        // the bar beside it becomes the volume's. A small triangle under repeat opens the queue.
         let (title, artist) = self.titles(cx);
         let playback = self.playback.read(cx);
         let paused = playback.is_paused();
         let shuffled = playback.is_shuffled();
         let repeat = playback.repeat();
+        let muted = playback.is_muted();
+        let volume = if muted { 0.0 } else { playback.volume() };
         let progress = match self.drag {
             Drag::Seek(at) => at,
             _ => self.progress(cx),
@@ -791,35 +1013,50 @@ impl MiniPlayer {
             _ => playback.position(),
         };
         let time_label: SharedString = match (self.remaining, total) {
-            (true, Some(total)) => format!(
-                "−{} / {}",
-                format_time(total.saturating_sub(gone)),
-                format_time(total)
-            )
-            .into(),
-            (false, Some(total)) => {
-                format!("{} / {}", format_time(gone), format_time(total)).into()
-            }
+            (true, Some(total)) => format!("−{}", format_time(total.saturating_sub(gone))).into(),
             _ => format_time(gone).into(),
         };
-        // The cover's colours, when the setting is on and they are known.
+        // The cover's colour, when the setting is on and it is known.
         let glow_on = self.settings.read(cx).value.cover_glow > 0;
-        let colours = playback.now().filter(|_| glow_on).and_then(|now| {
-            let cover = now.cover.clone()?;
-            crate::library_window::glow::colours(
-                crate::library_window::glow::key_of(&now.path),
-                move || cover.bytes.clone(),
-            )
-        });
-        let vivid = colours.is_some();
-        let white = gpui::rgb(0xffffff);
-        let (text, soft, dim) = if vivid {
-            (white, gpui::rgba(0xffffffb8), gpui::rgba(0xffffff99))
-        } else {
-            (theme.text, theme.muted, theme.muted)
+        let glow = playback
+            .now()
+            .filter(|_| glow_on)
+            .and_then(|now| {
+                let cover = now.cover.clone()?;
+                crate::library_window::glow::colours(
+                    crate::library_window::glow::key_of(&now.path),
+                    move || cover.bytes.clone(),
+                )
+            })
+            .map(|[a, _]| Rgba::from(a));
+        // It dissolves from the last song's colour: `strength` scales the glow while it fades.
+        let glow = self.strip_glow.at(glow, window);
+        let cover_image = playback.now().and_then(|n| n.cover.clone());
+        // What is under a point of the strip, `x` points from the left: the surface with the glow
+        // fading over it. The title's soft edges are painted in this colour.
+        let ground_at = |x: f32| match glow {
+            Some((glow, strength)) => {
+                let alpha = strength
+                    * STRIP_GLOW_ALPHA
+                    * (1.0 - x / (STRIP_GLOW_END * STRIP_WIDTH)).max(0.0);
+                mix(theme.surface, glow, alpha)
+            }
+            None => theme.surface,
         };
+        let (text, soft) = (theme.text, theme.muted);
 
-        // The title glides like a ticker when it does not fit its room.
+        // Hover: every moving part follows `shown`, 0 (resting) to 1 (under the mouse).
+        let expanded = self.expanded;
+        let settled = self.epoch == 0;
+        let shown = move |t: f32| match (settled, expanded) {
+            (true, _) => 0.0,
+            (false, true) => t,
+            (false, false) => 1.0 - t,
+        };
+        let motion = || Animation::new(Duration::from_millis(280)).with_easing(ease_out);
+        let epoch = self.epoch;
+
+        // The title glides like a ticker when it does not fit its room, with soft edges.
         let font_size = px(14.0 * self.scale);
         let ui = gpui::font(crate::theme::text_font());
         let runs = [gpui::TextRun {
@@ -839,9 +1076,9 @@ impl MiniPlayer {
                 .shape_line(title.clone(), font_size, &runs, None)
                 .width,
         );
-        let room_points = 196.0;
+        let room_points = STRIP_TEXT_ROOM;
         let room = room_points * self.scale;
-        let overflow = (text_width - room).max(0.0);
+        let overflow = text_width - room > 0.5;
         let title_line = || {
             div()
                 .flex_none()
@@ -849,11 +1086,11 @@ impl MiniPlayer {
                 .font_weight(FontWeight::BOLD)
                 .child(title.clone())
         };
-        let title_view = if overflow > 0.5 {
+        let title_view = if overflow {
             let gap = 40.0 * self.scale;
             let cycle = text_width + gap;
-            let pause = 1.5;
-            let glide = cycle / (30.0 * self.scale);
+            let pause = 1.6;
+            let glide = cycle / (32.0 * self.scale);
             let total_s = pause + glide;
             let animation = Animation::new(Duration::from_secs_f32(total_s));
             let animation = if self.hovered {
@@ -869,24 +1106,52 @@ impl MiniPlayer {
                 .child(div().flex_none().w(px(gap)))
                 .child(title_line())
                 .with_animation(
-                    SharedString::from(format!("marquee-{title}-{}", self.hover_epoch)),
+                    SharedString::from(format!(
+                        "marquee-{title}-{}-{room_points}",
+                        self.hover_epoch
+                    )),
                     animation,
                     move |el, t| {
-                        let moved = ((t - start) / (1.0 - start)).clamp(0.0, 1.0);
-                        el.left(px(-cycle * moved))
+                        // Smooth start and stop, steady in the middle.
+                        let m = ((t - start) / (1.0 - start)).clamp(0.0, 1.0);
+                        let m = m * m * (3.0 - 2.0 * m);
+                        el.left(px(-cycle * m))
                     },
                 )
                 .into_any_element()
         } else {
             title_line().into_any_element()
         };
+        let text_left = STRIP_PAD_LEFT + STRIP_COVER + STRIP_COVER_GAP;
+        let edge = |left: bool| {
+            let at = if left {
+                ground_at(text_left)
+            } else {
+                ground_at(text_left + room_points)
+            };
+            let clear = Rgba { a: 0.0, ..at };
+            let (from, to) = if left { (at, clear) } else { (clear, at) };
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(u(12.))
+                .map(|d| if left { d.left_0() } else { d.right_0() })
+                .bg(gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(from, 0.),
+                    gpui::linear_color_stop(to, 1.),
+                ))
+        };
 
         // A round icon button; lit ones (shuffle, repeat on) are bright with a dot under.
-        let round = |id: &'static str, name: &'static str, lit: Option<bool>| {
+        let hover_bg = theme.hover;
+        let round = move |id: &'static str, name: &'static str, width: f32, lit: Option<bool>| {
             let on = lit.unwrap_or(true);
             div()
                 .id(id)
-                .size(u(30.))
+                .w(u(width))
+                .h(u(30.))
                 .flex_none()
                 .relative()
                 .flex()
@@ -894,14 +1159,14 @@ impl MiniPlayer {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .hover(|d| d.bg(gpui::rgba(0xffffff1a)))
-                .child(icon(name, 15., if on { text } else { dim }))
+                .hover(move |d| d.bg(hover_bg))
+                .child(icon(name, 15., if on { text } else { soft }))
                 .when(lit == Some(true), |d| {
                     d.child(
                         div()
                             .absolute()
                             .bottom(u(2.))
-                            .left(u(13.))
+                            .left(u(width / 2. - 2.))
                             .size(u(4.))
                             .rounded_full()
                             .bg(text),
@@ -914,59 +1179,186 @@ impl MiniPlayer {
         } else {
             "repeat"
         };
-        let (play_bg, play_fg) = if vivid {
-            (white, gpui::rgb(0x111111))
-        } else {
-            (theme.accent, theme.on_accent)
-        };
         let cover_group = SharedString::from("strip-cover");
 
+        // The progress: a real bar under the title, with a knob under the mouse. Drag to seek.
         let this = cx.entity().downgrade();
         let seek = slider(
             "progress",
             matches!(self.drag, Drag::Seek(_)),
-            div().h(u(8.)).flex().items_end().child(
+            div().h(u(12.)).flex().items_center().child(
                 div()
                     .w_full()
-                    .h(u(2.))
-                    .bg(if vivid {
-                        gpui::rgba(0xffffff29)
-                    } else {
-                        theme.track
-                    })
-                    .child(div().h_full().w(gpui::relative(progress)).bg(if vivid {
-                        white
-                    } else {
-                        theme.accent
-                    })),
+                    .h(u(3.))
+                    .rounded(u(1.5))
+                    .bg(Rgba { a: 0.16, ..text })
+                    .relative()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(progress.clamp(0.0, 1.0)))
+                            .rounded(u(1.5))
+                            .bg(text),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(u(1.5))
+                            .left(gpui::relative(progress.clamp(0.0, 1.0)))
+                            .rounded_full()
+                            .bg(text)
+                            .with_animation(("strip-knob", epoch), motion(), move |el, t| {
+                                let size = 9. * shown(t);
+                                el.size(u(size)).mt(u(-size / 2.)).ml(u(-size / 2.))
+                            }),
+                    ),
             ),
             move |event, _, cx| {
                 let _ = this.update(cx, |this, cx| this.slide_seek(event, cx));
             },
         );
 
-        div()
+        // The volume: the speaker (a click mutes). Over it, or turning the wheel, the bar under
+        // the title becomes the volume's, with the level in place of the time.
+        let this = cx.entity().downgrade();
+        let volume_bar = slider(
+            "volume",
+            self.drag == Drag::Volume,
+            div().h(u(12.)).flex().items_center().child(
+                div()
+                    .w_full()
+                    .h(u(3.))
+                    .rounded(u(1.5))
+                    .bg(Rgba { a: 0.16, ..text })
+                    .relative()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(volume.clamp(0.0, 1.0)))
+                            .rounded(u(1.5))
+                            .bg(text),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(u(1.5))
+                            .left(gpui::relative(volume.clamp(0.0, 1.0)))
+                            .size(u(9.))
+                            .mt(u(-4.5))
+                            .ml(u(-4.5))
+                            .rounded_full()
+                            .bg(text),
+                    ),
+            ),
+            move |event, _, cx| {
+                let _ = this.update(cx, |this, cx| this.slide_volume(event, cx));
+            },
+        );
+        let volume_label: SharedString = if muted {
+            crate::i18n::t("Muto").into()
+        } else {
+            format!("{}%", (volume * 100.0).round() as u32).into()
+        };
+        let speaker = round(
+            "mute",
+            if muted { "volume-off" } else { "volume" },
+            30.,
+            None,
+        )
+        .on_hover(cx.listener(|this, over: &bool, _, cx| {
+            this.over_speaker = *over;
+            if *over {
+                this.show_volume(cx);
+            } else {
+                this.hide_volume_later(VOLUME_LINGER, cx);
+            }
+        }))
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleMute), cx));
+        // The row under the artist: progress, or the volume while it is asked for. The new one
+        // fades in.
+        let volume_mode = self.volume_shown;
+        let first_row = self.volume_epoch == 0;
+        let bar_row = div()
+            .id("strip-bar-row")
+            .mt(u(3.))
+            .flex()
+            .items_center()
+            .gap(u(7.))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                this.over_bar = *over;
+                if !*over {
+                    this.hide_volume_later(VOLUME_LINGER, cx);
+                }
+            }))
+            .map(|row| {
+                if volume_mode {
+                    row.child(div().flex_1().min_w_0().child(volume_bar)).child(
+                        div()
+                            .flex_none()
+                            .min_w(u(26.))
+                            .flex()
+                            .justify_end()
+                            .text_size(u(10.5))
+                            .text_color(soft)
+                            .child(volume_label),
+                    )
+                } else {
+                    row.child(div().flex_1().min_w_0().child(seek)).child(
+                        // A click swaps time gone and time left.
+                        div()
+                            .id("strip-time")
+                            .flex_none()
+                            .min_w(u(26.))
+                            .flex()
+                            .justify_end()
+                            .text_size(u(10.5))
+                            .text_color(soft)
+                            .cursor_pointer()
+                            .child(time_label)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                this.remaining = !this.remaining;
+                                cx.notify();
+                            })),
+                    )
+                }
+            })
+            .with_animation(
+                ("strip-bar-row", self.volume_epoch),
+                Animation::new(Duration::from_millis(180)).with_easing(ease_out),
+                move |el, t| el.opacity(if first_row { 1.0 } else { t }),
+            );
+
+        let mut strip = div()
             .absolute()
             .inset_0()
             .rounded(u(36.))
             .overflow_hidden()
-            .map(|d| match colours {
-                Some([a, b]) => d.bg(gpui::linear_gradient(
-                    100.,
-                    gpui::linear_color_stop(a, 0.),
-                    gpui::linear_color_stop(b, 1.),
-                )),
-                None => d,
-            })
-            .when(cfg!(target_os = "macos"), |d| {
-                d.border_1().border_color(theme.hairline)
-            })
+            .border_1()
+            .border_color(theme.hairline)
             .flex()
             .items_center()
-            .gap(u(4.))
-            .pl(u(10.))
-            .pr(u(12.))
-            // The cover: round; under the mouse it shows the way back to the library.
+            .pl(u(STRIP_PAD_LEFT))
+            .pr(u(STRIP_PAD_RIGHT));
+        // The glow, from behind the cover.
+        if let Some((glow, strength)) = glow {
+            strip = strip.child(div().absolute().inset_0().rounded(u(36.)).bg(
+                gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(
+                        Rgba {
+                            a: STRIP_GLOW_ALPHA * strength,
+                            ..glow
+                        },
+                        0.,
+                    ),
+                    gpui::linear_color_stop(Rgba { a: 0.0, ..glow }, STRIP_GLOW_END),
+                ),
+            ));
+        }
+        strip
+            // The cover: square with round corners; under the mouse it shows the way back to
+            // the library (click), and dragging it moves the window.
             .child(
                 self.cover_press(
                     div()
@@ -974,120 +1366,132 @@ impl MiniPlayer {
                         .group(cover_group.clone())
                         .relative()
                         .flex_none()
-                        .size(u(52.))
-                        .mr(u(8.))
-                        .rounded_full()
+                        .size(u(STRIP_COVER))
+                        .mr(u(STRIP_COVER_GAP))
+                        .rounded(u(12.))
                         .overflow_hidden()
-                        .child(self.cover(theme, cx))
+                        .shadow_md()
+                        .child(match cover_image {
+                            // The image itself takes the corners: the box alone does not clip it.
+                            Some(cover) => img(cover)
+                                .size_full()
+                                .rounded(u(12.))
+                                .object_fit(ObjectFit::Cover)
+                                .into_any_element(),
+                            None => div()
+                                .size_full()
+                                .rounded(u(12.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(theme.accent)
+                                .child(icon("waves", 26., theme.on_accent))
+                                .into_any_element(),
+                        })
                         .child(
                             div()
                                 .absolute()
                                 .inset_0()
+                                .rounded(u(12.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .bg(gpui::rgba(0x00000080))
                                 .opacity(0.)
                                 .group_hover(cover_group, |s| s.opacity(1.))
-                                .child(icon("expand", 18., white)),
+                                .child(icon("expand", 18., gpui::rgb(0xffffff))),
                         ),
                     cx,
                 ),
             )
+            // Title, artist, progress.
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    // Title and artist: a click opens the queue docked under the strip (and
+                    // closes it); pressing and moving still drags the window.
                     .child(
-                        div()
-                            .w(u(room_points))
-                            .h(u(19.))
-                            .overflow_hidden()
-                            .text_size(u(14.))
-                            .line_height(u(19.))
-                            .text_color(text)
-                            .child(title_view),
+                        self.press_or_drag(
+                            div()
+                                .id("strip-titles")
+                                .mx(u(-6.))
+                                .px(u(6.))
+                                .rounded(u(8.))
+                                .when(self.over_titles && self.hovered, |d| d.bg(hover_bg))
+                                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                                    this.over_titles = *over;
+                                    cx.notify();
+                                }))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    // Two points lower than its box: closer to the artist, centred by eye.
+                                    div()
+                                        .w_full()
+                                        .h(u(19.))
+                                        .relative()
+                                        .top(u(2.))
+                                        .overflow_hidden()
+                                        .text_size(u(14.))
+                                        .line_height(u(19.))
+                                        .text_color(text)
+                                        .child(title_view)
+                                        .when(overflow, |d| d.child(edge(true)).child(edge(false))),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(u(12.))
+                                        .line_height(u(16.))
+                                        .text_color(soft)
+                                        .truncate()
+                                        .child(artist),
+                                ),
+                            Press::Title,
+                            cx,
+                        ),
                     )
-                    .child(
-                        div()
-                            .id("strip-time")
-                            .flex()
-                            .text_size(u(12.))
-                            .line_height(u(17.))
-                            .text_color(soft)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .flex_shrink()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .child(artist),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .cursor_pointer()
-                                    .child(SharedString::from(format!(" · {time_label}"))),
-                            )
-                            // A click swaps time gone and time left.
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.remaining = !this.remaining;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(bar_row),
             )
+            // Two groups that never change: the speaker, by the bar it turns into the volume;
+            // then playing (shuffle, previous, play, next, repeat). Buttons touch inside a group.
+            .child(div().flex_none().w(u(STRIP_TEXT_GAP)))
+            .child(speaker)
+            .child(div().flex_none().w(u(STRIP_GROUP_GAP)))
             .child(
-                round("shuffle", "shuffle", Some(shuffled))
+                round("shuffle", "shuffle", STRIP_BUTTON, Some(shuffled))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleShuffle), cx)),
             )
             .child(
-                round("previous", "previous", None)
+                round("previous", "previous", STRIP_BUTTON, None)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(Previous), cx)),
             )
             .child(
                 button(
                     "play",
-                    40.,
-                    40.,
-                    icon(if paused { "play" } else { "pause" }, 15., play_fg),
+                    STRIP_PLAY,
+                    STRIP_PLAY,
+                    icon(if paused { "play" } else { "pause" }, 15., theme.surface),
                     TogglePlay,
                 )
+                .mx(u(STRIP_PLAY_MARGIN))
                 .rounded_full()
-                .bg(play_bg),
+                .bg(text),
             )
             .child(
-                round("next", "next", None)
+                round("next", "next", STRIP_BUTTON, None)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(Next), cx)),
             )
             .child(
-                round("repeat", repeat_icon, Some(repeat != Repeat::Off))
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(CycleRepeat), cx)),
-            )
-            .child(div().flex_none().w(u(1.)).h(u(26.)).mx(u(2.)).bg(if vivid {
-                gpui::rgba(0xffffff29)
-            } else {
-                theme.hairline
-            }))
-            .child(round("more", "more", Some(false)).on_click(cx.listener(
-                |_, event: &gpui::ClickEvent, window, cx| {
-                    let at = window.bounds().origin + event.position();
-                    let area = platform::work_area(window)
-                        .or_else(|| window.display(cx).map(|d| d.bounds()));
-                    cx.defer(move |cx| mini_menu::open(at, area, mini_menu::Kind::More, cx));
-                },
-            )))
-            // The progress, along the bottom edge; drag it to seek.
-            .child(
-                div()
-                    .absolute()
-                    .left(u(36.))
-                    .right(u(36.))
-                    .bottom(u(0.))
-                    .child(seek),
+                round(
+                    "repeat",
+                    repeat_icon,
+                    STRIP_BUTTON,
+                    Some(repeat != Repeat::Off),
+                )
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(CycleRepeat), cx)),
             )
             .into_any_element()
     }

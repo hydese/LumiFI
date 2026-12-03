@@ -82,13 +82,9 @@ pub fn open_mini(cx: &mut App) {
         // Sizes come from the right-click menu: a fixed window cannot be snapped or stretched.
         is_resizable: false,
         is_minimizable: true,
-        // Transparent only on macOS, for the rounded corners. On Windows a transparent window
-        // goes through another drawing path that does not follow size changes well.
-        window_background: if cfg!(target_os = "macos") {
-            WindowBackgroundAppearance::Transparent
-        } else {
-            WindowBackgroundAppearance::Opaque
-        },
+        // Transparent everywhere: the strip draws its pill with smooth round ends, which a
+        // cut-out window shape on Windows cannot do.
+        window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(gpui::WindowDecorations::Client),
         app_id: Some("lumifi".into()),
         ..Default::default()
@@ -247,6 +243,30 @@ fn strip_queue_bounds(strip: Bounds<Pixels>, scale: f32, above: bool) -> Bounds<
     Bounds::new(point(strip.origin.x, y), size)
 }
 
+/// The strip follows its docked queue when the queue is dragged: it goes back to where the
+/// queue says it is (just above it, or under it when the queue opens above the strip).
+pub fn strip_follows_queue(queue: Bounds<Pixels>, cx: &mut App) {
+    let Some(mini) = windows(cx).mini else {
+        return;
+    };
+    let value = settings(cx).read(cx).value.clone();
+    let above = value.mini_dock == crate::settings::Dock::Bottom;
+    let gap = px((crate::strip_queue::GAP * value.mini_scale).round());
+    let _ = mini.update(cx, |_, window, _| {
+        let strip = crate::platform::frame(window);
+        let y = if above {
+            queue.origin.y + queue.size.height + gap
+        } else {
+            queue.origin.y - gap - strip.size.height
+        };
+        let target = Bounds::new(point(queue.origin.x, y), strip.size);
+        let off = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() > 0.5;
+        if off(strip.origin.x, target.origin.x) || off(strip.origin.y, target.origin.y) {
+            crate::platform::set_frame(window, target);
+        }
+    });
+}
+
 /// Shows, moves or hides the queue docked to the strip. `strip` is the strip's place, or None
 /// when the strip is gone or the queue is switched off.
 pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, cx: &mut App) {
@@ -286,11 +306,8 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
                 show: true,
                 is_resizable: false,
                 is_minimizable: false,
-                window_background: if cfg!(target_os = "macos") {
-                    WindowBackgroundAppearance::Transparent
-                } else {
-                    WindowBackgroundAppearance::Opaque
-                },
+                // The queue draws its own rounded card, like the strip's pill.
+                window_background: WindowBackgroundAppearance::Transparent,
                 window_decorations: Some(gpui::WindowDecorations::Client),
                 app_id: Some("lumifi".into()),
                 ..Default::default()

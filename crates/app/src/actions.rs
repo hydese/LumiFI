@@ -22,6 +22,7 @@ actions!(
         Open,
         ToggleOnTop,
         ToggleLibrary,
+        ToggleQueue,
         OpenSettings,
         FocusSearch,
         SelectAll,
@@ -48,6 +49,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("s", ToggleShuffle, ctx),
         KeyBinding::new("r", CycleRepeat, ctx),
         KeyBinding::new("t", ToggleOnTop, ctx),
+        KeyBinding::new("q", ToggleQueue, ctx),
         KeyBinding::new("secondary-a", SelectAll, ctx),
         KeyBinding::new("escape", ClearSelection, ctx),
         KeyBinding::new("secondary-,", OpenSettings, None),
@@ -65,6 +67,10 @@ pub fn register_global(cx: &mut App) {
         settings(cx).update(cx, |s, cx| {
             s.update(cx, |v| v.always_on_top = !v.always_on_top)
         });
+    });
+    // The mini player's docked queue; the library handles it itself (its own queue panel).
+    cx.on_action(|_: &ToggleQueue, cx| {
+        settings(cx).update(cx, |s, cx| s.update(cx, |v| v.strip_queue = !v.strip_queue));
     });
     cx.on_action(|_: &TogglePlay, cx| playback(cx).update(cx, |p, cx| p.toggle_play(cx)));
     cx.on_action(|_: &Next, cx| playback(cx).update(cx, |p, cx| p.next(cx)));

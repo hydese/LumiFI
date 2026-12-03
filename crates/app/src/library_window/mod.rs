@@ -938,6 +938,10 @@ impl Render for LibraryWindow {
                     .id("library-body")
                     .key_context(PLAYER_CONTEXT)
                     .track_focus(&self.body_focus)
+                    .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
+                        this.queue_open = !this.queue_open;
+                        cx.notify();
+                    }))
                     .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
                         this.selection = this.page_tracks(cx);
                         cx.notify();

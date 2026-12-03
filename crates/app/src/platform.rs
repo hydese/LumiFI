@@ -293,6 +293,57 @@ pub fn frame(window: &Window) -> gpui::Bounds<gpui::Pixels> {
     window.bounds()
 }
 
+/// No frame at all from the system: on Windows 10 a transparent window still gets a thin
+/// rectangular border and shadow around it, which shows around the strip's pill.
+#[cfg(target_os = "windows")]
+pub fn no_system_frame(window: &Window) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute,
+    };
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    let policy = DWMNCRP_DISABLED;
+    // SAFETY: sets one attribute of this live window from a correctly sized value.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY as u32,
+            (&policy as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn no_system_frame(_window: &Window) {}
+
+/// Whether the mouse pointer is over what the user sees of the window. On Windows gpui does
+/// not always hear the mouse leave a small borderless window, so the mini player asks.
+/// `None` where the system cannot tell.
+#[cfg(target_os = "windows")]
+pub fn cursor_inside(window: &Window) -> Option<bool> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let (_, visible) = hwnd(window).and_then(rects)?;
+    let mut at = POINT::default();
+    // SAFETY: writes the pointer's screen position into a correctly sized struct.
+    if unsafe { GetCursorPos(&mut at) } == 0 {
+        return None;
+    }
+    Some(
+        at.x >= visible.left
+            && at.x < visible.right
+            && at.y >= visible.top
+            && at.y < visible.bottom,
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn cursor_inside(_window: &Window) -> Option<bool> {
+    None
+}
+
 /// Makes what the user sees of the window exactly `frame` (position and size). On Windows the
 /// outer rectangle is set from the window's own measured invisible borders, so two windows
 /// line up to the pixel whatever borders each has.
@@ -429,8 +480,8 @@ pub fn set_shape(window: &Window, shape: &crate::skin::Shape, width: f32, height
     use crate::skin::Shape;
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::Graphics::Gdi::{
-        CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn,
-        DeleteObject, HRGN, RGN_OR, SetWindowRgn, WINDING,
+        CombineRgn, CreateEllipticRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, HRGN, RGN_OR,
+        SetWindowRgn, WINDING,
     };
     let Some(hwnd) = hwnd(window) else {
         return;
@@ -453,14 +504,6 @@ pub fn set_shape(window: &Window, shape: &crate::skin::Shape, width: f32, height
         let region: HRGN = match shape {
             Shape::Rect => std::ptr::null_mut(),
             Shape::Ellipse => CreateEllipticRgn(0, 0, w + 1, h + 1),
-            Shape::Round(radius) => CreateRoundRectRgn(
-                0,
-                0,
-                w + 1,
-                h + 1,
-                (radius * 2.0 * sx).round() as i32,
-                (radius * 2.0 * sy).round() as i32,
-            ),
             Shape::Polygon(points) => {
                 let points: Vec<POINT> = points
                     .iter()
@@ -498,6 +541,18 @@ pub fn set_shape(window: &Window, shape: &crate::skin::Shape, width: f32, height
                 all
             }
         };
+        // A window's outline counts from the corner of the whole window, invisible resize
+        // borders included, not from where gpui draws: move it onto the drawing, or it sits a
+        // border too far left and the right end comes out cut.
+        if !region.is_null() {
+            use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, OffsetRgn};
+            use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+            let mut outer = windows_sys::Win32::Foundation::RECT::default();
+            let mut client = POINT::default();
+            if GetWindowRect(hwnd, &mut outer) != 0 && ClientToScreen(hwnd, &mut client) != 0 {
+                OffsetRgn(region, client.x - outer.left, client.y - outer.top);
+            }
+        }
         SetWindowRgn(hwnd, region, 1);
     }
 }

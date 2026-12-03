@@ -66,6 +66,9 @@ pub struct Fade {
     since: Option<Instant>,
     /// The strength it was last drawn at, for fading out when switched off.
     shown: f32,
+    /// Round corners for the layers, in pixels, when they sit in a rounded card: gpui clips
+    /// children to a rectangle, not to the parent's corners.
+    pub radius: f32,
 }
 
 impl Fade {
@@ -122,6 +125,7 @@ impl Fade {
                 .inset_0()
                 .size_full()
                 .object_fit(ObjectFit::Fill)
+                .rounded(gpui::px(self.radius))
                 .opacity(opacity)
                 .into_any_element()
         };
