@@ -8,3 +8,6 @@ Thumbs.db
 *.flac
 *.mp3
 !/assets/**
+# Local launchers, kept on this PC only
+Avvia-LumiFi.cmd
+Anteprima-LumiFi.cmd

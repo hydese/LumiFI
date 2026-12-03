@@ -20,7 +20,7 @@ roadmap, Jam, ecc.) sono nel documento del progetto claude.ai "LumiFi" → `clau
 1. **"Non fare niente" / "segna" / "aspetta" / "parlami"** = solo parlare o prendere nota, NON
    toccare codice. Si parte solo quando Leo dice di partire ("falla", "inizia", "parti").
 2. **Build/release solo quando Leo dice "builda"** (o "buildalo", "fai builda da git").
-3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.12.0-beta**). La release vera è
+3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.13.0-beta**). La release vera è
    solo la 1.0. Il numero si alza quando si fa la release.
 4. Le release pubblicano **solo l'installer** NSIS (`LumiFi-Setup-windows-x64.exe` + `.sha256`),
    mai un exe portable.
@@ -37,7 +37,7 @@ roadmap, Jam, ecc.) sono nel documento del progetto claude.ai "LumiFi" → `clau
 
 ## Compilare, provare, pubblicare
 
-- Sul PC di Leo: `cargo run --release -p lumifi`, oppure doppio clic su `Avvia-LumiFi.cmd`
+- Sul PC di Leo: `cargo run --release -p lumifi`, oppure doppio clic su `Avvia-LumiFi.cmd` (solo sul PC di Leo: i `.cmd` NON vanno in git)
   (git pull + cargo run --release). Prerequisiti: Rust, Git, Visual Studio Build Tools C++.
 - Controlli prima di ogni push: `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`. La CI (`.github/workflows/ci.yml`) fa questi su Linux a ogni push;
@@ -114,7 +114,7 @@ Rust, workspace con tre crate. UI con **gpui 0.2.2** (da crates.io).
 
 ## Stato (3 dicembre 2026)
 
-Ultima release: **Beta 0.12** (`v0.12.0-beta`). Contiene: colore della copertina vivace,
+Ultima release: **Beta 0.13** (`v0.13.0-beta`): striscia rifatta e simmetrica, coda agganciata nuova (clic sul titolo), menu del tasto destro compatto. Prima: 0.12, che conteneva: colore della copertina vivace,
 striscia nuova a pillola (C2), quadrato → skin "Quadrato", skin con immagini animate e più skin
 installabili, precarica 3 brani Spotify, menu del mini player corretto.
 Prima: 0.11 (inglese, crossfade, pulsanti nella barra di Windows, Helvetica, testi con tempi per
@@ -123,7 +123,7 @@ parola, pagina Cerca, Connect: coda ed evidenziato seguono il dispositivo).
 Design: canvas https://claude.ai/artifact/UM5qc9ZVQKbRKB7Dyq6f7y (revamp della libreria
 "B · Copertina", font, striscia: versioni A/B/C/D e "C · casuale, ripeti, EQ": scelta **C2**).
 
-## Prossima versione (Beta 0.13) — decisa, NON ancora iniziata (aspettare il via di Leo)
+## Lista aperta dopo la 0.13 (i punti 1–3 sono fatti nella 0.13)
 
 1. **Coda agganciata alla striscia da rifare** (dimenticata nella 0.12): stile della pillola e
    della coda della libreria — angoli tondi, staccata dalla striscia, colori della copertina

@@ -2,6 +2,38 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.13.0-beta",
+      "date": "2026-12-03",
+      "title": "LumiFi Beta 0.13",
+      "items": [
+        {
+          "tag": "new",
+          "title": "La striscia rifatta",
+          "text": "Tutto al suo posto e simmetrico: copertina, titolo, artista e barra; il volume accanto alla barra (passandoci sopra la barra diventa quella del volume); poi casuale, precedente, play, successivo e ripeti, che non si spostano mai. Su Windows i bordi tondi sono finalmente lisci."
+        },
+        {
+          "tag": "new",
+          "title": "La coda sotto la striscia",
+          "text": "Un clic sul titolo apre la coda: una scheda tonda con i colori della copertina, le schede Coda e Cronologia e righe più grandi; passando sopra un brano compare la × per toglierlo. Si sposta trascinandola dall'alto e la striscia la segue. Si apre anche dal tasto destro o con Q."
+        },
+        {
+          "tag": "better",
+          "title": "Menu del tasto destro",
+          "text": "Più corto e ordinato: equalizzatore, coda, dimensione e posizione su una riga, sempre in primo piano e l'aspetto (la striscia o una skin), che si apre con un clic."
+        },
+        {
+          "tag": "better",
+          "title": "Il colore sfuma",
+          "text": "Al cambio di brano il colore della copertina sulla striscia e nella coda sfuma piano nel nuovo, come nella libreria."
+        },
+        {
+          "tag": "fixed",
+          "title": "Durata della coda",
+          "text": "Il totale della coda conta anche i brani di Spotify, e le copertine piccole hanno gli angoli tondi veri."
+        }
+      ]
+    },
+    {
       "version": "0.12.0-beta",
       "date": "2026-12-03",
       "title": "LumiFi Beta 0.12",
