@@ -82,6 +82,7 @@ impl LibraryWindow {
                                 [
                                     (QueueTab::Next, crate::i18n::t("Coda")),
                                     (QueueTab::History, crate::i18n::t("Cronologia")),
+                                    (QueueTab::Jam, "Jam"),
                                 ]
                                 .map(|(tab, text)| {
                                     let on = self.queue_tab == tab;
@@ -132,6 +133,9 @@ impl LibraryWindow {
             )
             .when(self.queue_tab == QueueTab::History, |d| {
                 d.child(self.render_history(&theme, cx))
+            })
+            .when(self.queue_tab == QueueTab::Jam, |d| {
+                d.child(self.render_jam(&theme, cx))
             })
             .when(self.queue_tab == QueueTab::Next && count == 0, |d| {
                 d.child(

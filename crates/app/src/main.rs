@@ -8,6 +8,7 @@ mod assets;
 mod eq_panel;
 mod history;
 mod i18n;
+mod jam;
 mod library;
 mod library_window;
 mod logfile;
@@ -115,6 +116,7 @@ fn main() {
         lyrics::LyricsModel::install(cx);
         skin::install_active(cx);
         spotify::Spotify::install(cx);
+        jam::install(cx);
         updates::Updates::install(check_updates, beta, cx);
 
         actions::bind_keys(cx);

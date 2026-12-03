@@ -1,0 +1,17 @@
+{
+  "name": "lumifi-jam",
+  "private": true,
+  "description": "LumiFi Jam server (Cloudflare Workers + Durable Objects)",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit",
+    "test": "node test/smoke.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.170.0"
+  }
+}

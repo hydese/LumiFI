@@ -1,0 +1,553 @@
+//! The Jam tab of the queue panel: start or join a jam, who is in, the shared queue, the host's
+//! permissions, and saving the jam as a playlist.
+
+use gpui::{
+    AnyElement, ClickEvent, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+};
+
+use super::LibraryWindow;
+use crate::jam::{self, Status, protocol::Permissions};
+use crate::theme::Theme;
+use crate::widgets::{icon, switch};
+
+fn section(text: String, theme: &Theme) -> gpui::Div {
+    div()
+        .pt(px(16.))
+        .pb(px(6.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.faint)
+        .child(text)
+}
+
+fn button(
+    id: &'static str,
+    text: String,
+    primary: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(34.))
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(17.))
+        .cursor_pointer()
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(primary, |d| {
+            d.bg(theme.accent)
+                .text_color(theme.on_accent)
+                .hover(|d| d.opacity(0.9))
+        })
+        .when(!primary, |d| {
+            d.bg(theme.field)
+                .text_color(theme.text)
+                .hover(|d| d.bg(theme.hover))
+        })
+        .child(text)
+}
+
+impl LibraryWindow {
+    pub(super) fn render_jam(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(jam) = jam::jam(cx) else {
+            return div().into_any_element();
+        };
+        let j = jam.read(cx);
+        let theme = *theme;
+        let message = j
+            .error
+            .clone()
+            .map(|e| (e, theme.accent_text))
+            .or_else(|| j.notice.clone().map(|n| (n, theme.muted)));
+        let message = message.map(|(text, colour)| {
+            div()
+                .pt(px(10.))
+                .text_size(px(12.5))
+                .text_color(colour)
+                .child(text)
+        });
+        let body = match j.status {
+            Status::Off | Status::Connecting => {
+                let connecting = j.status == Status::Connecting;
+                let create = jam.clone();
+                let join = jam.clone();
+                let field = self.jam_code.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .pt(px(6.))
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text)
+                            .child("Jam"),
+                    )
+                    .child(
+                        div()
+                            .pt(px(4.))
+                            .text_size(px(13.))
+                            .text_color(theme.muted)
+                            .child(crate::tr!(
+                                "Ascoltate insieme la stessa musica, ognuno a casa sua con il suo Spotify.",
+                                "Listen to the same music together, each at home with their own Spotify."
+                            )),
+                    )
+                    .child(div().h(px(16.)))
+                    .child(if connecting {
+                        div()
+                            .h(px(34.))
+                            .flex()
+                            .items_center()
+                            .text_color(theme.muted)
+                            .child(crate::tr!("Collegamento…", "Connecting…"))
+                            .into_any_element()
+                    } else {
+                        button(
+                            "jam-create",
+                            crate::tr!("Crea una Jam", "Start a jam"),
+                            true,
+                            &theme,
+                        )
+                        .on_click(move |_, _, cx| create.update(cx, |j, cx| j.create(cx)))
+                        .into_any_element()
+                    })
+                    .child(section(
+                        crate::tr!("OPPURE ENTRA CON UN CODICE", "OR JOIN WITH A CODE"),
+                        &theme,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(34.))
+                                    .px(px(12.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(10.))
+                                    .bg(theme.field)
+                                    .child(self.jam_code.clone()),
+                            )
+                            .child(
+                                button("jam-join", crate::tr!("Entra", "Join"), false, &theme)
+                                    .on_click(move |_, _, cx| {
+                                        let code = field.read(cx).text().to_owned();
+                                        join.update(cx, |j, cx| j.join(&code, cx));
+                                    }),
+                            ),
+                    )
+                    .children(message)
+                    .into_any_element()
+            }
+            Status::On => self.render_jam_on(&jam, message, &theme, cx),
+        };
+        div()
+            .id("jam-panel")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(16.))
+            .pb(px(16.))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_jam_on(
+        &self,
+        jam: &gpui::Entity<jam::Jam>,
+        message: Option<gpui::Div>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let j = jam.read(cx);
+        let Some(state) = j.state.clone() else {
+            return div().into_any_element();
+        };
+        let theme = *theme;
+        let you = j.you.clone().unwrap_or_default();
+        let host = j.is_host();
+        let can_skip = j.can_skip();
+        let can_pause = j.can_pause();
+        let permissions = j.permissions();
+        let name_of = |id: &str| {
+            state
+                .member(id)
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| crate::tr!("chi è uscito", "someone who left"))
+        };
+        let code = state.code.clone();
+
+        // The code, big, and the link to pass on.
+        let copy_code = code.clone();
+        let leave = jam.clone();
+        let head = div()
+            .pt(px(6.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.faint)
+                            .child(crate::tr!("CODICE DELLA JAM", "JAM CODE")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(28.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text)
+                            .child(
+                                code.chars()
+                                    .map(|c| format!("{c} "))
+                                    .collect::<String>()
+                                    .trim_end()
+                                    .to_owned(),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(
+                        button("jam-copy", crate::tr!("Copia", "Copy"), false, &theme).on_click(
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(jam::link(
+                                    &copy_code,
+                                )))
+                            },
+                        ),
+                    )
+                    .child(
+                        button("jam-leave", crate::tr!("Esci", "Leave"), false, &theme)
+                            .on_click(move |_, _, cx| leave.update(cx, |j, cx| j.leave(cx))),
+                    ),
+            );
+
+        // Who is in.
+        let members = div()
+            .flex()
+            .flex_col()
+            .child(section(
+                crate::tr!("PERSONE · {}", "PEOPLE · {}", state.members.len()),
+                &theme,
+            ))
+            .children(state.members.iter().map(|m| {
+                let initial: String = m
+                    .name
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().collect())
+                    .unwrap_or_default();
+                let is_host = state.host.as_deref() == Some(m.id.as_str());
+                div()
+                    .h(px(40.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .size(px(30.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(theme.accent_soft)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.accent_text)
+                            .child(initial),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.5))
+                            .text_color(theme.text)
+                            .child(if m.id == you {
+                                crate::tr!("{} (tu)", "{} (you)", m.name)
+                            } else {
+                                m.name.clone()
+                            }),
+                    )
+                    .when(is_host, |d| {
+                        d.child(
+                            div()
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded(px(8.))
+                                .bg(theme.field)
+                                .text_size(px(11.))
+                                .text_color(theme.muted)
+                                .child(crate::tr!("crea la Jam", "host")),
+                        )
+                    })
+            }));
+
+        // What plays for everyone.
+        let now = state.playing.clone().map(|p| {
+            let toggle = jam.clone();
+            let skip = jam.clone();
+            div()
+                .flex()
+                .flex_col()
+                .child(section(
+                    if p.paused {
+                        crate::tr!("IN PAUSA", "PAUSED")
+                    } else {
+                        crate::tr!("ORA PER TUTTI", "NOW, FOR EVERYONE")
+                    },
+                    &theme,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text)
+                                        .child(p.track.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(theme.muted)
+                                        .child(crate::tr!(
+                                            "{} · da {}",
+                                            "{} · from {}",
+                                            p.track.artists.join(", "),
+                                            name_of(&p.by)
+                                        )),
+                                ),
+                        )
+                        .when(can_pause, |d| {
+                            d.child(
+                                div()
+                                    .id("jam-toggle")
+                                    .size(px(32.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(theme.hover))
+                                    .child(icon(
+                                        if p.paused { "play" } else { "pause" },
+                                        14.,
+                                        theme.text,
+                                    ))
+                                    .on_click(move |_, _, cx| {
+                                        toggle.update(cx, |j, cx| j.toggle_play(cx))
+                                    }),
+                            )
+                        })
+                        .when(can_skip, |d| {
+                            d.child(
+                                div()
+                                    .id("jam-skip")
+                                    .size(px(32.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .hover(|d| d.bg(theme.hover))
+                                    .child(icon("next", 14., theme.text))
+                                    .on_click(move |_, _, cx| skip.update(cx, |j, cx| j.skip(cx))),
+                            )
+                        }),
+                )
+        });
+
+        // The shared queue.
+        let queue = div()
+            .flex()
+            .flex_col()
+            .child(section(
+                crate::tr!("IN CODA · {}", "UP NEXT · {}", state.queue.len()),
+                &theme,
+            ))
+            .when(state.queue.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(theme.muted)
+                        .child(crate::tr!(
+                            "Clicca un brano di Spotify o usa “Aggiungi alla coda”: va nella coda di tutti.",
+                            "Click a Spotify track or use “Add to queue”: it goes in everyone's queue."
+                        )),
+                )
+            })
+            .children(state.queue.iter().enumerate().map(|(i, item)| {
+                let removable = j.can_remove(&item.by);
+                let remove = jam.clone();
+                let id = item.item.clone();
+                let group = SharedString::from(format!("jam-q-{i}"));
+                div()
+                    .id(SharedString::from(format!("jam-q-{i}")))
+                    .group(group.clone())
+                    .h(px(48.))
+                    .px(px(8.))
+                    .mx(px(-8.))
+                    .rounded(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .hover(|d| d.bg(theme.hover))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(13.5))
+                                    .text_color(theme.text)
+                                    .child(item.track.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(theme.muted)
+                                    .child(crate::tr!(
+                                        "{} · da {}",
+                                        "{} · from {}",
+                                        item.track.artists.join(", "),
+                                        name_of(&item.by)
+                                    )),
+                            ),
+                    )
+                    .when(removable, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("jam-q-x-{i}")))
+                                .size(px(26.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .invisible()
+                                .group_hover(group, |d| d.visible())
+                                .hover(|d| d.bg(theme.hover))
+                                .child(icon("close", 10., theme.muted))
+                                .on_click(move |_: &ClickEvent, _, cx| {
+                                    remove.update(cx, |j, cx| j.remove(&id, cx))
+                                }),
+                        )
+                    })
+            }));
+
+        // The host decides what the others may do.
+        let rules = host.then(|| {
+            let row = |id: &'static str, text: String, on: bool, change: fn(&mut Permissions)| {
+                let jam = jam.clone();
+                div()
+                    .id(id)
+                    .h(px(38.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .child(div().text_size(px(13.)).text_color(theme.text).child(text))
+                    .child(switch(on, &theme))
+                    .on_click(move |_, _, cx| {
+                        jam.update(cx, |j, cx| {
+                            let mut p = j.permissions();
+                            change(&mut p);
+                            j.set_permissions(p, cx);
+                        })
+                    })
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(section(
+                    crate::tr!("GLI ALTRI POSSONO", "THE OTHERS CAN"),
+                    &theme,
+                ))
+                .child(row(
+                    "jam-can-skip",
+                    crate::tr!("Saltare il brano", "Skip the track"),
+                    permissions.can_skip,
+                    |p| p.can_skip = !p.can_skip,
+                ))
+                .child(row(
+                    "jam-can-pause",
+                    crate::tr!("Mettere in pausa e spostarsi", "Pause and seek"),
+                    permissions.can_pause,
+                    |p| p.can_pause = !p.can_pause,
+                ))
+                .child(row(
+                    "jam-can-remove",
+                    crate::tr!("Togliere brani degli altri", "Remove others' tracks"),
+                    permissions.can_remove,
+                    |p| p.can_remove = !p.can_remove,
+                ))
+        });
+
+        let save = jam.clone();
+        let clock = j.round_trip().map(|trip| {
+            div()
+                .pt(px(14.))
+                .text_size(px(11.))
+                .text_color(theme.faint)
+                .child(crate::tr!(
+                    "Collegamento: {} ms andata e ritorno",
+                    "Connection: {} ms round trip",
+                    trip
+                ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(head)
+            .child(members)
+            .children(now)
+            .child(queue)
+            .children(rules)
+            .child(div().h(px(18.)))
+            .child(
+                button(
+                    "jam-save",
+                    crate::tr!("Salva la Jam come playlist", "Save the jam as a playlist"),
+                    false,
+                    &theme,
+                )
+                .on_click(move |_, _, cx| save.update(cx, |j, cx| j.save_as_playlist(cx))),
+            )
+            .children(message)
+            .children(clock)
+            .into_any_element()
+    }
+}

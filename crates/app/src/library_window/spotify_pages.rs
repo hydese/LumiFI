@@ -1071,6 +1071,7 @@ impl LibraryWindow {
                             title: info.title,
                             artist: info.artist,
                             album: Some(info.album),
+                            album_link: None,
                             cover: Some(info.cover),
                             duration: info.duration,
                             current: is_current,

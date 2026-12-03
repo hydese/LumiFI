@@ -1,0 +1,14 @@
+# The Jam server: a Cloudflare Worker with one Durable Object per jam.
+# Deploy: `npx wrangler deploy` (after `npx wrangler login` with LumiFi's Cloudflare account).
+name = "lumifi-jam"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "JAM"
+class_name = "Jam"
+
+# SQLite-backed Durable Objects work on the free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Jam"]

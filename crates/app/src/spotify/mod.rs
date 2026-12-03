@@ -733,6 +733,14 @@ pub fn describe(path: &Path) -> Option<Describe> {
     })
 }
 
+/// The Spotify album a track path belongs to, if it is known.
+pub fn album_of(path: &Path) -> Option<String> {
+    let id = track_id(path)?;
+    let catalog = catalog().read().ok()?;
+    let album = &catalog.tracks.get(id)?.album_id;
+    (!album.is_empty()).then(|| album.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

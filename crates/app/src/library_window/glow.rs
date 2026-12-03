@@ -146,7 +146,7 @@ pub fn for_cover(id: u64, bytes: impl FnOnce() -> Vec<u8>) -> Option<PathBuf> {
     if let Some(found) = glows.get(&id) {
         return found.clone();
     }
-    let path = folder().join(format!("{id:016x}-4.png"));
+    let path = folder().join(format!("{id:016x}-5.png"));
     if path.is_file() {
         glows.insert(id, Some(path.clone()));
         return Some(path);
@@ -330,14 +330,36 @@ fn make(bytes: &[u8]) -> anyhow::Result<RgbaImage> {
     seed.put_pixel(1, 0, row[1]);
     let spread = imageops::resize(&seed, WIDTH, HEIGHT, imageops::FilterType::Triangle);
     let mut soft = imageops::blur(&spread, 22.0);
-    for (_, y, pixel) in soft.enumerate_pixels_mut() {
+    for (x, y, pixel) in soft.enumerate_pixels_mut() {
         let t = (y as f32 / (HEIGHT as f32 * 0.85)).min(1.0);
         // Smooth from full at the top to nothing at 85 % of the height.
         let fade = (1.0 - t * t * (3.0 - 2.0 * t)) * strength;
+        // A dark colour fading slowly has few 8-bit steps, which show as bands: a little noise
+        // under one step spreads each band's edge so the eye sees a smooth slope.
+        let noise = |salt: u32| dither(x, y, salt);
         let Rgba([r, g, b, _]) = *pixel;
-        *pixel = Rgba([r, g, b, (fade * 255.0) as u8]);
+        let channel = |c: u8, salt: u32| (c as f32 + noise(salt)).round().clamp(0.0, 255.0) as u8;
+        let alpha = if fade <= 0.0 {
+            0
+        } else {
+            (fade * 255.0 + noise(3)).round().clamp(0.0, 255.0) as u8
+        };
+        *pixel = Rgba([channel(r, 0), channel(g, 1), channel(b, 2), alpha]);
     }
     Ok(soft)
+}
+
+/// Noise between -1 and 1 (triangular, so it averages out), the same for the same pixel.
+fn dither(x: u32, y: u32, salt: u32) -> f32 {
+    let hash = |n: u32| {
+        let mut h = n.wrapping_mul(0x9E37_79B1) ^ (n >> 15);
+        h = h.wrapping_mul(0x85EB_CA77);
+        h ^= h >> 13;
+        (h & 0xFFFF) as f32 / 65535.0
+    };
+    let seed =
+        x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663) ^ salt.wrapping_mul(83_492_791);
+    hash(seed) + hash(seed ^ 0x5bd1_e995) - 1.0
 }
 
 #[cfg(test)]

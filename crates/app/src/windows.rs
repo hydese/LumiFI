@@ -317,6 +317,18 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
             }) {
                 Ok(handle) => {
                     windows(cx).strip_queue = Some(handle);
+                    // Owned by the strip: clicking either brings both forward, so on two
+                    // screens or under another window they never come apart.
+                    let owner = windows(cx)
+                        .mini
+                        .and_then(|mini| {
+                            mini.update(cx, |_, w, _| crate::platform::raw_handle(w))
+                                .ok()
+                        })
+                        .flatten();
+                    if let Some(owner) = owner {
+                        let _ = handle.update(cx, |_, w, _| crate::platform::set_owner(w, owner));
+                    }
                     // Checked again once it is on screen: where the system really put it is
                     // corrected to the pixel.
                     cx.defer(move |cx| sync_strip_queue(Some(strip), scale, above, cx));

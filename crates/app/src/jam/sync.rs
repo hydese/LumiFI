@@ -1,0 +1,286 @@
+//! Playing in step with the others: the server's clock, where the music should be now, and what
+//! to do about it. Pure logic, so it can be tested without sound or network.
+
+use super::protocol::Playing;
+
+/// The server's clock as seen from here, learned NTP-style from ping/pong.
+#[derive(Debug, Default, Clone)]
+pub struct Clock {
+    /// (round trip, offset) of the last samples; the shortest round trip is the most honest.
+    samples: Vec<(i64, i64)>,
+}
+
+/// How many samples are kept.
+const CLOCK_SAMPLES: usize = 8;
+
+impl Clock {
+    /// A pong: `t0` when the ping left, `server` the server's time on arrival, `t1` now.
+    pub fn sample(&mut self, t0: i64, server: i64, t1: i64) {
+        let trip = (t1 - t0).max(0);
+        // The server read its clock about halfway through the trip.
+        let offset = server - (t0 + trip / 2);
+        if self.samples.len() == CLOCK_SAMPLES {
+            self.samples.remove(0);
+        }
+        self.samples.push((trip, offset));
+    }
+
+    pub fn is_known(&self) -> bool {
+        !self.samples.is_empty()
+    }
+
+    /// Server time minus local time, in ms.
+    pub fn offset(&self) -> i64 {
+        self.samples
+            .iter()
+            .min_by_key(|(trip, _)| *trip)
+            .map(|(_, offset)| *offset)
+            .unwrap_or(0)
+    }
+
+    /// The round trip of the best sample.
+    pub fn round_trip(&self) -> Option<i64> {
+        self.samples.iter().map(|(trip, _)| *trip).min()
+    }
+
+    pub fn server_now(&self, local_now: i64) -> i64 {
+        local_now + self.offset()
+    }
+}
+
+/// Where the jam's track should be at server time `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    /// Position in ms (may be ahead of `now` for a start still to come).
+    pub position: i64,
+    /// The music is running at `now`.
+    pub running: bool,
+    /// Ms until the next change (start or pause) the server announced, if one is coming.
+    pub change_in: Option<i64>,
+}
+
+pub fn target(p: &Playing, now: i64) -> Target {
+    let until = p.since - now;
+    match (p.paused, until > 0) {
+        // A pause announced for `since`: still running until then.
+        (true, true) => Target {
+            position: p.at - until,
+            running: true,
+            change_in: Some(until),
+        },
+        (true, false) => Target {
+            position: p.at,
+            running: false,
+            change_in: None,
+        },
+        // A start (or resume, or seek) announced for `since`: held at `at` until then.
+        (false, true) => Target {
+            position: p.at,
+            running: false,
+            change_in: Some(until),
+        },
+        (false, false) => Target {
+            position: p.at - until,
+            running: true,
+            change_in: None,
+        },
+    }
+}
+
+/// What this LumiFi's player is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Local {
+    /// The jam's track is the one open (or opening).
+    pub same_track: bool,
+    /// It is still opening (Spotify, in the background).
+    pub opening: bool,
+    pub running: bool,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Nothing,
+    /// Open the jam's track at this position, paused, and wait there for the music to reach it.
+    Open(i64),
+    Pause,
+    Resume,
+    /// Resume after this many ms (the music is about to reach the paused spot).
+    ResumeIn(i64),
+    /// Ahead: stop for this many ms, so the others catch up.
+    Wait(i64),
+}
+
+/// Under this the difference is not heard: leave it.
+pub const IN_STEP_MS: i64 = 60;
+/// Late by more than this: open again further on rather than play behind.
+pub const LATE_MS: i64 = 250;
+/// Opening a Spotify track takes about this long: open that far ahead and wait.
+pub const OPEN_AHEAD_MS: i64 = 1500;
+/// Ahead by more than this: jump back instead of stopping for long.
+pub const TOO_FAR_AHEAD_MS: i64 = 3000;
+
+/// What to do so `local` plays like `target`. `remote` tracks take a while to open.
+pub fn plan(target: Target, local: Local, remote: bool) -> Action {
+    let ahead = if remote { OPEN_AHEAD_MS } else { 200 };
+    let open_at = |t: Target| {
+        if t.running {
+            t.position + ahead
+        } else {
+            t.position.max(0)
+        }
+    };
+    if !local.same_track {
+        return Action::Open(open_at(target));
+    }
+    if local.opening {
+        return Action::Nothing;
+    }
+    let lead = local.position - target.position;
+    match (target.running, local.running) {
+        (false, true) => Action::Pause,
+        (false, false) => {
+            if lead.abs() > LATE_MS {
+                Action::Open(target.position.max(0))
+            } else {
+                Action::Nothing
+            }
+        }
+        (true, false) => {
+            if !(-LATE_MS..=TOO_FAR_AHEAD_MS).contains(&lead) {
+                Action::Open(open_at(target))
+            } else if lead > 0 {
+                Action::ResumeIn(lead)
+            } else {
+                Action::Resume
+            }
+        }
+        (true, true) => {
+            if lead.abs() <= IN_STEP_MS {
+                Action::Nothing
+            } else if !(-LATE_MS..=TOO_FAR_AHEAD_MS).contains(&lead) {
+                Action::Open(open_at(target))
+            } else if lead > 0 {
+                Action::Wait(lead)
+            } else {
+                // A little behind: too little to open again, too much to ignore. Opening
+                // costs a gap; a short wait would make it worse. Leave it to the next check,
+                // which jumps if it grows.
+                Action::Nothing
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::protocol::Track;
+    use super::*;
+
+    fn playing(at: i64, since: i64, paused: bool) -> Playing {
+        Playing {
+            item: "i".into(),
+            track: Track {
+                title: "t".into(),
+                artists: vec![],
+                duration: 200_000,
+                isrc: None,
+                spotify: Some("x".into()),
+            },
+            by: "a".into(),
+            at,
+            since,
+            paused,
+        }
+    }
+
+    #[test]
+    fn clock_trusts_the_shortest_trip() {
+        let mut clock = Clock::default();
+        // Server 1000 ms ahead; a slow trip with an uneven path, then a quick one.
+        clock.sample(0, 1300, 400);
+        clock.sample(1000, 2010, 1020);
+        assert_eq!(clock.offset(), 1000);
+        assert_eq!(clock.round_trip(), Some(20));
+        assert_eq!(clock.server_now(5000), 6000);
+    }
+
+    #[test]
+    fn targets() {
+        // Starts at 10 000.
+        let p = playing(0, 10_000, false);
+        assert_eq!(
+            target(&p, 9_600),
+            Target {
+                position: 0,
+                running: false,
+                change_in: Some(400)
+            }
+        );
+        assert_eq!(target(&p, 12_000).position, 2_000);
+        assert!(target(&p, 12_000).running);
+        // Pauses at 10 000 at 30 s.
+        let p = playing(30_000, 10_000, true);
+        let before = target(&p, 9_000);
+        assert!(before.running);
+        assert_eq!(before.position, 29_000);
+        assert!(!target(&p, 11_000).running);
+        assert_eq!(target(&p, 11_000).position, 30_000);
+    }
+
+    #[test]
+    fn plans() {
+        let running = |position| Target {
+            position,
+            running: true,
+            change_in: None,
+        };
+        let local = |position, running| Local {
+            same_track: true,
+            opening: false,
+            running,
+            position,
+        };
+        // Another track: open ahead of where the music is, to wait for it there.
+        let other = Local {
+            same_track: false,
+            ..local(0, false)
+        };
+        assert_eq!(plan(running(5_000), other, true), Action::Open(6_500));
+        // Waiting before the start: open at the start.
+        let soon = Target {
+            position: 0,
+            running: false,
+            change_in: Some(300),
+        };
+        assert_eq!(plan(soon, other, true), Action::Open(0));
+        // Paused at 6 500 and the music is at 6 000: start in half a second.
+        assert_eq!(
+            plan(running(6_000), local(6_500, false), true),
+            Action::ResumeIn(500)
+        );
+        // In step.
+        assert_eq!(
+            plan(running(6_000), local(6_040, true), true),
+            Action::Nothing
+        );
+        // Ahead by 200 ms: stop that long.
+        assert_eq!(
+            plan(running(6_000), local(6_200, true), true),
+            Action::Wait(200)
+        );
+        // Late by a second: open again further on.
+        assert_eq!(
+            plan(running(6_000), local(5_000, true), true),
+            Action::Open(7_500)
+        );
+        // The others paused.
+        let paused = Target {
+            position: 6_000,
+            running: false,
+            change_in: None,
+        };
+        assert_eq!(plan(paused, local(6_010, true), true), Action::Pause);
+        assert_eq!(plan(paused, local(6_010, false), true), Action::Nothing);
+    }
+}

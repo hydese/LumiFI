@@ -3846,6 +3846,7 @@ dependencies = [
  "symphonia",
  "sys-locale",
  "tokio",
+ "tokio-tungstenite",
  "unicode-segmentation",
  "ureq",
  "windows-sys 0.61.2",

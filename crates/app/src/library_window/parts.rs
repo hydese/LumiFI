@@ -174,6 +174,8 @@ pub struct TrackRow {
     pub artist: SharedString,
     /// The album column; `None` on an album's own page.
     pub album: Option<SharedString>,
+    /// Clicking the album name opens this Spotify album's page.
+    pub album_link: Option<(String, gpui::WeakEntity<LibraryWindow>)>,
     /// A small cover before the title.
     pub cover: Option<Option<PathBuf>>,
     pub duration: Option<String>,
@@ -348,14 +350,33 @@ pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<
                 ),
         )
         .when_some(row.album.filter(|_| !compact), |d, album| {
+            let text = theme.text;
+            let link = row.album_link;
             d.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.5))
-                    .text_color(theme.muted)
-                    .truncate()
-                    .child(album),
+                div().flex_1().min_w_0().flex().child(
+                    div()
+                        .id("album")
+                        .min_w_0()
+                        .text_size(px(12.5))
+                        .text_color(theme.muted)
+                        .truncate()
+                        .child(album)
+                        .when_some(link, |d, (id, this)| {
+                            // The album's name is a link; its click does not play the row.
+                            d.cursor_pointer()
+                                .hover(move |d| d.text_color(text).underline())
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    let id = id.clone();
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.go(super::Page::SpAlbum(id), cx)
+                                    });
+                                })
+                        }),
+                ),
             )
         })
         .children(row.actions)

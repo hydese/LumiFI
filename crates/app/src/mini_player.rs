@@ -246,9 +246,6 @@ pub struct MiniPlayer {
     volume_epoch: usize,
     over_speaker: bool,
     over_bar: bool,
-    /// The mouse is over the strip's title and artist (lit as a button). Kept here, not as a
-    /// hover style, so it goes out when the mouse leaves the window even where gpui misses it.
-    over_titles: bool,
     _volume_hide: Option<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -327,7 +324,6 @@ impl MiniPlayer {
             volume_epoch: 0,
             over_speaker: false,
             over_bar: false,
-            over_titles: false,
             _volume_hide: None,
             _subscriptions: subscriptions,
         }
@@ -555,9 +551,6 @@ impl MiniPlayer {
             self.hover_epoch += 1;
         }
         self.hovered = hovered;
-        if !hovered {
-            self.over_titles = false;
-        }
         if hovered {
             self._hide = None;
             self.set_expanded(true, cx);
@@ -994,8 +987,8 @@ impl MiniPlayer {
         // The pill "N2" (approved 3/12), 560 × 72 points: the theme's surface with the cover's
         // colour as a glow from behind the cover; a square cover with round corners; title,
         // artist and a real progress bar with the time; the speaker; then shuffle, previous,
-        // play, next and repeat, always in the same place. Over the speaker (or with the wheel)
-        // the bar beside it becomes the volume's. A small triangle under repeat opens the queue.
+        // play, next and repeat, always in the same place. A click on the speaker (or the wheel)
+        // turns the bar beside it into the volume's. A click on the title opens the queue.
         let (title, artist) = self.titles(cx);
         let playback = self.playback.read(cx);
         let paused = playback.is_paused();
@@ -1218,8 +1211,8 @@ impl MiniPlayer {
             },
         );
 
-        // The volume: the speaker (a click mutes). Over it, or turning the wheel, the bar under
-        // the title becomes the volume's, with the level in place of the time.
+        // The volume: a click on the speaker, or turning the wheel, makes the bar under the
+        // title the volume's, with the level in place of the time (a click on it mutes).
         let this = cx.entity().downgrade();
         let volume_bar = slider(
             "volume",
@@ -1265,15 +1258,24 @@ impl MiniPlayer {
             30.,
             None,
         )
+        // A click opens the volume on the bar (another click closes it); just passing over does
+        // nothing. Muting is on the level beside the bar, or the M key.
         .on_hover(cx.listener(|this, over: &bool, _, cx| {
             this.over_speaker = *over;
-            if *over {
-                this.show_volume(cx);
-            } else {
+            if !*over {
                 this.hide_volume_later(VOLUME_LINGER, cx);
             }
         }))
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleMute), cx));
+        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+            if this.volume_shown {
+                this._volume_hide = None;
+                this.volume_shown = false;
+                this.volume_epoch += 1;
+                cx.notify();
+            } else {
+                this.show_volume(cx);
+            }
+        }));
         // The row under the artist: progress, or the volume while it is asked for. The new one
         // fades in.
         let volume_mode = self.volume_shown;
@@ -1293,14 +1295,22 @@ impl MiniPlayer {
             .map(|row| {
                 if volume_mode {
                     row.child(div().flex_1().min_w_0().child(volume_bar)).child(
+                        // A click mutes and unmutes.
                         div()
+                            .id("strip-volume-level")
                             .flex_none()
                             .min_w(u(26.))
                             .flex()
                             .justify_end()
                             .text_size(u(10.5))
                             .text_color(soft)
-                            .child(volume_label),
+                            .cursor_pointer()
+                            .hover(move |d| d.text_color(text))
+                            .child(volume_label)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(ToggleMute), cx)
+                            }),
                     )
                 } else {
                     row.child(div().flex_1().min_w_0().child(seek)).child(
@@ -1420,11 +1430,9 @@ impl MiniPlayer {
                                 .mx(u(-6.))
                                 .px(u(6.))
                                 .rounded(u(8.))
-                                .when(self.over_titles && self.hovered, |d| d.bg(hover_bg))
-                                .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                                    this.over_titles = *over;
-                                    cx.notify();
-                                }))
+                                // Lit under the mouse; only while the strip knows the mouse is
+                                // on it, so it goes out even where gpui misses the mouse leaving.
+                                .when(self.hovered, |d| d.hover(move |d| d.bg(hover_bg)))
                                 .flex()
                                 .flex_col()
                                 .child(

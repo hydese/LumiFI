@@ -318,6 +318,35 @@ pub fn no_system_frame(window: &Window) {
 #[cfg(not(target_os = "windows"))]
 pub fn no_system_frame(_window: &Window) {}
 
+/// The window's system handle as a number, to make it the owner of another window.
+#[cfg(target_os = "windows")]
+pub fn raw_handle(window: &Window) -> Option<isize> {
+    hwnd(window).map(|h| h as isize)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn raw_handle(_window: &Window) -> Option<isize> {
+    None
+}
+
+/// Makes `window` owned by the window `owner` (from [`raw_handle`]): Windows then keeps the two
+/// together in front of or behind other windows, as one, and the owned one always above.
+#[cfg(target_os = "windows")]
+pub fn set_owner(window: &Window, owner: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW};
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    // SAFETY: both are live top-level windows of this process; GWLP_HWNDPARENT on a top-level
+    // window sets its owner.
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_owner(_window: &Window, _owner: isize) {}
+
 /// Whether the mouse pointer is over what the user sees of the window. On Windows gpui does
 /// not always hear the mouse leave a small borderless window, so the mini player asks.
 /// `None` where the system cannot tell.

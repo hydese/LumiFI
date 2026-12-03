@@ -5,6 +5,7 @@
 mod devices_menu;
 pub(crate) mod glow;
 mod home_page;
+mod jam_panel;
 mod overlays;
 mod pages;
 pub(crate) mod parts;
@@ -81,6 +82,7 @@ pub enum Page {
 pub enum QueueTab {
     Next,
     History,
+    Jam,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -97,6 +99,8 @@ pub struct LibraryWindow {
     folder_tree: spotify_nav::FolderTree,
     /// The field that filters the "Playlist Spotify" page.
     sp_filter: Entity<TextInput>,
+    /// The Jam tab's code field.
+    jam_code: Entity<TextInput>,
     /// The Spotify playlist details window, while it is open.
     sp_editor: Option<sp_editor::SpEditor>,
     /// Holds the keyboard for the player keys (space, arrows…) whenever the search field does
@@ -171,6 +175,8 @@ impl LibraryWindow {
         let search =
             cx.new(|cx| TextInput::new(crate::i18n::t("Cerca brani, playlist, artisti"), cx));
         let sp_filter = cx.new(|cx| TextInput::new(crate::i18n::t("Cerca tra le playlist"), cx));
+        let jam_code =
+            cx.new(|cx| TextInput::new(crate::tr!("Codice, es. XDKDZ8", "Code, e.g. XDKDZ8"), cx));
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
         // After an update, once: what changed (not on the very first launch).
@@ -187,7 +193,7 @@ impl LibraryWindow {
                 })
             });
         }
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_in(&playback, window, |this, _, window, cx| {
                 this.update_title(window, cx);
@@ -217,16 +223,28 @@ impl LibraryWindow {
             }),
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.subscribe(&sp_filter, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&jam_code, |_, field, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Submit)
+                    && let Some(jam) = crate::jam::jam(cx)
+                {
+                    let code = field.read(cx).text().to_owned();
+                    jam.update(cx, |j, cx| j.join(&code, cx));
+                }
+            }),
             cx.subscribe(&settings_page, |this, _, _: &BackToLibrary, cx| {
                 this.back(cx);
             }),
             cx.observe_window_bounds(window, |_, _, cx| cx.notify()),
         ];
+        if let Some(jam) = crate::jam::jam(cx) {
+            subscriptions.push(cx.observe(&jam, |_, _, cx| cx.notify()));
+        }
         let mut this = Self {
             folder_tree: spotify_nav::FolderTree::default(),
             glow_fade: glow::Fade::default(),
             sp_editor: None,
             sp_filter,
+            jam_code,
             body_focus,
             playback,
             library,
@@ -813,7 +831,7 @@ impl Render for LibraryWindow {
         let theme = Theme::current(window, cx);
         let compact = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
         // The search field follows the theme.
-        for field in [&self.search, &self.sp_filter] {
+        for field in [&self.search, &self.sp_filter, &self.jam_code] {
             field.update(cx, |input, _| {
                 input.placeholder_color = theme.faint.into();
                 input.cursor_color = theme.accent.into();

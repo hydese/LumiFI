@@ -250,6 +250,12 @@ impl Playback {
 
     /// Plays `tracks` starting from the one at `start`.
     pub fn play_list(&mut self, tracks: Vec<PathBuf>, start: usize, cx: &mut Context<Self>) {
+        // In a jam, a track picked goes to the jam's queue.
+        if let Some(track) = tracks.get(start).cloned()
+            && crate::jam::steer(crate::jam::Steer::Add(vec![track]), cx)
+        {
+            return;
+        }
         if tracks.is_empty() {
             return;
         }
@@ -690,6 +696,9 @@ impl Playback {
 
     /// "Riproduci dopo": right after the playing track (or now, if nothing is loaded).
     pub fn play_next(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Add(paths.clone()), cx) {
+            return;
+        }
         if self.queue.is_empty() {
             self.play_list(paths, 0, cx);
             return;
@@ -702,6 +711,9 @@ impl Playback {
 
     /// "Aggiungi alla coda": at the end.
     pub fn add_to_queue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Add(paths.clone()), cx) {
+            return;
+        }
         if self.queue.is_empty() {
             self.play_list(paths, 0, cx);
             return;
@@ -764,6 +776,9 @@ impl Playback {
     // Controls ----------------------------------------------------------------------------
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::TogglePlay, cx) {
+            return;
+        }
         if self.controls_remote() {
             let paused = crate::spotify::connect::in_charge().is_some_and(|(_, n)| n.paused);
             let sent = if paused {
@@ -796,6 +811,9 @@ impl Playback {
     }
 
     pub fn next(&mut self, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Next, cx) {
+            return;
+        }
         if self.controls_remote() {
             let _ = crate::spotify::connect::remote_next();
             return;
@@ -807,6 +825,9 @@ impl Playback {
     }
 
     pub fn previous(&mut self, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Previous, cx) {
+            return;
+        }
         if self.controls_remote() {
             let _ = crate::spotify::connect::remote_previous();
             return;
@@ -879,6 +900,9 @@ impl Playback {
     }
 
     pub fn seek_to(&mut self, position: Duration, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Seek(position), cx) {
+            return;
+        }
         if self.controls_remote() {
             let _ = crate::spotify::connect::remote_seek(position.as_millis() as u64);
             return;
@@ -915,6 +939,9 @@ impl Playback {
 
     /// Seeks to `fraction` (0 to 1) of the track.
     pub fn seek_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::SeekFraction(fraction), cx) {
+            return;
+        }
         if self.controls_remote() {
             if let Some((_, now)) = crate::spotify::connect::in_charge() {
                 let ms = now.duration_ms.max(0) as f32 * fraction.clamp(0.0, 1.0);
@@ -925,6 +952,33 @@ impl Playback {
         if let Some(total) = self.now.as_ref().and_then(|n| n.duration) {
             self.seek_to(total.mul_f32(fraction.clamp(0.0, 1.0)), cx);
         }
+    }
+
+    // Jam ---------------------------------------------------------------------------------
+
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// The jam's track, opened paused at `position`: the jam starts it when the music there
+    /// reaches that point.
+    pub fn jam_open(&mut self, path: PathBuf, position: Duration, cx: &mut Context<Self>) {
+        self.queue.replace_at(vec![path.clone()], 0);
+        self.load(&path, position, false, cx);
+    }
+
+    /// Starts or stops the sound right now, for the jam (the buttons go to the jam instead).
+    pub fn jam_run(&mut self, run: bool, cx: &mut Context<Self>) {
+        if !self.loaded || self.paused != run {
+            return;
+        }
+        if run {
+            self.engine.resume();
+        } else {
+            self.engine.pause();
+        }
+        self.paused = !run;
+        cx.notify();
     }
 
     pub fn seek_by(&mut self, seconds: i64, cx: &mut Context<Self>) {

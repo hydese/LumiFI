@@ -46,6 +46,9 @@ pub struct StripQueue {
     scroll: UniformListScrollHandle,
     /// The cover's colour behind, dissolving between songs as in the library.
     glow: crate::library_window::glow::Fade,
+    /// Keys work here as on the strip (Q closes the queue, space plays...): on Windows the queue
+    /// window can become the active one when it opens or is clicked.
+    focus: gpui::FocusHandle,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -69,6 +72,8 @@ impl StripQueue {
             }),
         ];
         let above = settings(cx).read(cx).value.mini_dock == crate::settings::Dock::Bottom;
+        let focus = cx.focus_handle();
+        window.focus(&focus);
         Self {
             above,
             tab: Tab::Next,
@@ -76,6 +81,7 @@ impl StripQueue {
             library,
             scroll: UniformListScrollHandle::new(),
             glow: Default::default(),
+            focus,
             _subscriptions: subscriptions,
         }
     }
@@ -187,6 +193,8 @@ impl Render for StripQueue {
             });
 
         div()
+            .key_context(crate::actions::PLAYER_CONTEXT)
+            .track_focus(&self.focus)
             .size_full()
             .relative()
             .flex()
