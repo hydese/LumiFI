@@ -25,8 +25,9 @@ impl Clock {
         self.samples.push((trip, offset));
     }
 
+    /// Enough samples to trust: one alone may have had a slow trip.
     pub fn is_known(&self) -> bool {
-        !self.samples.is_empty()
+        self.samples.len() >= 3
     }
 
     /// Server time minus local time, in ms.

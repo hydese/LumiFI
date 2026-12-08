@@ -76,6 +76,10 @@ pub struct Jam {
     last_ping: i64,
     /// No new correction before this (local ms): the last one needs time to show.
     settle_until: i64,
+    /// The item open in the player.
+    opened: Option<String>,
+    /// When the playing item arrived (local ms).
+    item_since: i64,
     /// The item this LumiFi already said it finished.
     ended_sent: Option<String>,
     _events: Option<Task<()>>,
@@ -99,12 +103,17 @@ pub fn jam(cx: &App) -> Option<Entity<Jam>> {
 
 /// What the player's buttons ask for, sent to the jam while in one.
 pub enum Steer {
-    TogglePlay,
+    /// With the track on screen: in a silent jam, Play puts it on for everyone.
+    TogglePlay(Option<PathBuf>),
     Next,
     Previous,
     Seek(Duration),
     SeekFraction(f32),
     Add(Vec<PathBuf>),
+    /// Out of the queue: a position in the queue on screen (0 is the playing track).
+    Remove(usize),
+    /// Shuffle, repeat, reordering: not in a jam, where the queue is everyone's.
+    Fixed,
 }
 
 /// While in a jam, the player's buttons go to it: true when the jam took the command.
@@ -133,6 +142,8 @@ impl Jam {
             pings: 0,
             last_ping: 0,
             settle_until: 0,
+            opened: None,
+            item_since: 0,
             ended_sent: None,
             _events: None,
             _ticker: None,
@@ -235,6 +246,9 @@ impl Jam {
         self.notice = None;
         self.clock = Clock::default();
         self.pings = 0;
+        self.last_ping = 0;
+        self.settle_until = 0;
+        self.opened = None;
         self.ended_sent = None;
         let (line, mut events) = net::connect(&server(), &code);
         line.send(Send::Hello {
@@ -267,11 +281,12 @@ impl Jam {
         if let Some(line) = &self.line {
             line.send(Send::Leave);
         }
-        self.reset();
+        self.reset(cx);
         cx.notify();
     }
 
-    fn reset(&mut self) {
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        crate::playback::playback(cx).update(cx, |p, cx| p.jam_leave(cx));
         self.status = Status::Off;
         self.line = None;
         self.state = None;
@@ -293,10 +308,11 @@ impl Jam {
             net::Event::Message(message) => match *message {
                 Receive::Welcome { you, state } => {
                     self.you = Some(you);
-                    self.state = Some(state);
                     self.status = Status::On;
+                    crate::playback::playback(cx).update(cx, |p, cx| p.jam_enter(cx));
+                    self.changed(state, cx);
                 }
-                Receive::State { state } => self.state = Some(state),
+                Receive::State { state } => self.changed(state, cx),
                 Receive::Pong { t0, server } => {
                     self.clock.sample(t0, server, local_ms());
                 }
@@ -333,7 +349,7 @@ impl Jam {
                         crate::tr!("Connessione alla Jam persa.", "Lost the jam's connection.")
                             .into()
                     });
-                    self.reset();
+                    self.reset(cx);
                 }
             }
         }
@@ -341,7 +357,8 @@ impl Jam {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.status == Status::Off {
+        // Pings wait for the line to be open: queued ones would measure the wait, not the trip.
+        if self.status != Status::On {
             return;
         }
         // The clock: a few quick pings at first, then one every ten seconds.
@@ -352,16 +369,47 @@ impl Jam {
             self.pings += 1;
             self.send(Send::Ping { t0: now });
         }
-        if self.status == Status::On && self.clock.is_known() && now >= self.settle_until {
+        if self.clock.is_known() && now >= self.settle_until {
             self.follow(cx);
         }
     }
 
     // Playing in step ---------------------------------------------------------------------
 
+    /// The jam's state changed: the queue on screen follows, and so does the player, at once.
+    fn changed(&mut self, state: State, cx: &mut Context<Self>) {
+        let before = self.state.as_ref().and_then(|s| s.playing.as_ref());
+        if before != state.playing.as_ref() {
+            self.settle_until = 0;
+            self._resume = None;
+        }
+        if before.map(|p| &p.item) != state.playing.as_ref().map(|p| &p.item) {
+            self.item_since = local_ms();
+        }
+        // Tracks the others added may be unknown here: ask Spotify for title and cover.
+        let ids = state
+            .playing
+            .iter()
+            .map(|p| &p.track)
+            .chain(state.queue.iter().map(|i| &i.track))
+            .filter_map(|t| t.spotify.as_deref());
+        let mut paths = Vec::new();
+        for id in ids {
+            crate::spotify::ensure_track_known(id);
+            paths.push(crate::spotify::track_path(id));
+        }
+        self.state = Some(state);
+        crate::playback::playback(cx).update(cx, |p, cx| p.jam_queue(paths, cx));
+    }
+
     /// Brings the local player where the jam is.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        let playback = crate::playback::playback(cx);
         let Some(playing) = self.state.as_ref().and_then(|s| s.playing.clone()) else {
+            // Nothing plays any more (the last track was skipped): silence here too.
+            if self.opened.take().is_some() {
+                playback.update(cx, |p, cx| p.jam_run(false, cx));
+            }
             return;
         };
         let Some(path) = playing
@@ -372,14 +420,14 @@ impl Jam {
         else {
             return;
         };
-        let now = self.server_now();
-        let target = sync::target(&playing, now);
-        let playback = crate::playback::playback(cx);
-        let (local, local_end) = {
+        let at = local_ms();
+        let target = sync::target(&playing, self.server_now());
+        let same = self.opened.as_ref() == Some(&playing.item);
+        let (local, end, finished, failed) = {
             let p = playback.read(cx);
-            let same = p.current_path() == Some(path.as_path());
             let end = p
                 .now()
+                .filter(|_| same)
                 .and_then(|n| n.duration)
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(playing.track.duration as i64);
@@ -391,20 +439,31 @@ impl Jam {
                     position: p.position().as_millis() as i64,
                 },
                 end,
+                same && p.is_finished(),
+                same && !p.is_loaded() && !p.is_loading(),
             )
         };
-        // The end: say so once, and let the track finish by itself.
-        if local.same_track && !local.opening && local.position >= local_end - 1500 {
-            if local.position >= local_end - 400 && self.ended_sent.as_ref() != Some(&playing.item)
-            {
+        // The end: let the track finish by itself, then say so once.
+        if target.running && (finished || target.position >= end - 1500) {
+            if finished && self.ended_sent.as_ref() != Some(&playing.item) {
                 self.ended_sent = Some(playing.item.clone());
                 self.send(Send::Ended {
                     item: playing.item.clone(),
                 });
             }
+            // Finished but the jam went back (a seek): open again below.
+            if target.position >= end - 1500 {
+                return;
+            }
+        }
+        // It would not open: try again, but not ten times a second.
+        if failed {
+            self.opened = None;
+            self.settle_until = at + 5000;
             return;
         }
-        if target.position >= playing.track.duration as i64 - 1500 && target.running {
+        // A track never met before: a moment for its title and cover to arrive.
+        if !same && crate::spotify::describe(&path).is_none() && at - self.item_since < 1500 {
             return;
         }
         let remote = lumifi_engine::is_remote(&path);
@@ -412,12 +471,16 @@ impl Jam {
         if action != Action::Nothing {
             log::debug!("jam: {action:?} (target {target:?}, local {local:?})");
         }
-        let at = local_ms();
         match action {
             Action::Nothing => {}
             Action::Open(ms) => {
                 let position = Duration::from_millis(ms.max(0) as u64);
-                playback.update(cx, |p, cx| p.jam_open(path, position, cx));
+                log::info!(
+                    "jam: open at {ms} ms ({} ms from the others)",
+                    local.position - target.position
+                );
+                self.opened = Some(playing.item.clone());
+                playback.update(cx, |p, cx| p.jam_open(&path, position, cx));
                 self.settle_until = at + 300;
             }
             Action::Pause => {
@@ -463,11 +526,11 @@ impl Jam {
         self.notice = None;
         let playing = self.state.as_ref().and_then(|s| s.playing.clone());
         match what {
-            Steer::TogglePlay => {
-                if let Some(p) = playing {
-                    self.send(if p.paused { Send::Resume } else { Send::Pause });
-                }
-            }
+            Steer::TogglePlay(shown) => match (playing, shown) {
+                (Some(p), _) => self.send(if p.paused { Send::Resume } else { Send::Pause }),
+                (None, Some(path)) => self.add(&[path]),
+                (None, None) => {}
+            },
             Steer::Next => self.send(Send::Skip),
             Steer::Previous => self.send(Send::Seek { position: 0 }),
             Steer::Seek(position) => self.send(Send::Seek {
@@ -482,6 +545,27 @@ impl Jam {
                 }
             }
             Steer::Add(paths) => self.add(&paths),
+            Steer::Remove(position) => {
+                let item = self.state.as_ref().and_then(|s| {
+                    s.queue
+                        .iter()
+                        .filter(|i| i.track.spotify.is_some())
+                        .nth(position.checked_sub(1)?)
+                        .map(|i| i.item.clone())
+                });
+                if let Some(item) = item {
+                    self.send(Send::Remove { item });
+                }
+            }
+            Steer::Fixed => {
+                self.error = Some(
+                    crate::tr!(
+                        "Nella Jam la coda è di tutti: va in ordine.",
+                        "In a jam the queue is everyone's: it plays in order."
+                    )
+                    .into(),
+                );
+            }
         }
         cx.notify();
     }
@@ -511,7 +595,7 @@ impl Jam {
     }
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
-        self.steer(Steer::TogglePlay, cx);
+        self.steer(Steer::TogglePlay(None), cx);
     }
 
     pub fn remove(&mut self, item: &str, cx: &mut Context<Self>) {

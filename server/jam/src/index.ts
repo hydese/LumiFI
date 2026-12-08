@@ -40,6 +40,8 @@ export interface Env {
 const MAX_PEOPLE = 10;
 /// Commands take effect this far ahead, so every LumiFi gets them in time to start together.
 const LEAD_MS = 500;
+/// The first track of a silent jam: nobody has it open yet, and Spotify takes a moment.
+const COLD_LEAD_MS = 2500;
 /// After the longest version of a track should have ended, move on anyway after this long.
 const END_GRACE_MS = 5000;
 /// Jam codes: no 0/O, 1/I/L, so they read aloud and type easily.
@@ -242,7 +244,7 @@ export class Jam {
         }
         jam.queue.push({ item: newId(), track, by: me });
         if (!jam.playing) {
-          this.startNext(now);
+          this.startNext(now, COLD_LEAD_MS);
         }
         break;
       }
@@ -351,14 +353,14 @@ export class Jam {
   }
 
   /// The next track starts for everyone a moment from now.
-  startNext(now: number) {
+  startNext(now: number, lead = LEAD_MS) {
     const jam = this.jam!;
     if (jam.playing) {
       jam.played.push(jam.playing.track);
     }
     const next = jam.queue.shift();
     jam.playing = next
-      ? { item: next.item, track: next.track, by: next.by, at: 0, since: now + LEAD_MS, paused: false }
+      ? { item: next.item, track: next.track, by: next.by, at: 0, since: now + lead, paused: false }
       : null;
     void this.state.storage.delete("ended");
   }

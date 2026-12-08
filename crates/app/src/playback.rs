@@ -70,6 +70,8 @@ pub struct Playback {
     notified_position: Duration,
     /// The queue length at which `top_up` last found nothing to add.
     top_up_exhausted: Option<usize>,
+    /// In a jam: the user's own queue and position, put back when the jam ends.
+    before_jam: Option<Session>,
     /// Something on screen follows the music closely (synced lyrics): redraw four times a
     /// second instead of once.
     fine_clock: std::cell::Cell<bool>,
@@ -134,6 +136,7 @@ impl Playback {
             notified_position: Duration::ZERO,
             fine_clock: std::cell::Cell::new(false),
             top_up_exhausted: None,
+            before_jam: None,
             saved_position: Duration::ZERO,
             pending: None,
             _pending: None,
@@ -486,7 +489,12 @@ impl Playback {
 
     /// Tells the engine which track follows, so it can go on without a gap.
     fn queue_gapless(&mut self) {
-        let next = self.queue.peek_after_end().map(Path::to_path_buf);
+        // In a jam the next track starts when the jam says, not by itself.
+        let next = if self.before_jam.is_some() {
+            None
+        } else {
+            self.queue.peek_after_end().map(Path::to_path_buf)
+        };
         if next != self.gapless_next {
             self.engine.set_next(next.clone());
             self.gapless_next = next;
@@ -520,7 +528,11 @@ impl Playback {
     /// The music goes on after the album or playlist (as Spotify's autoplay): when it is about to
     /// end, 50 tracks drawn at random join it, liked songs for Spotify, the computer's for files.
     fn top_up(&mut self, cx: &mut Context<Self>) {
-        if self.queue.repeat != Repeat::Off || self.queue.is_empty() || self.queue.remaining() > 1 {
+        if self.before_jam.is_some()
+            || self.queue.repeat != Repeat::Off
+            || self.queue.is_empty()
+            || self.queue.remaining() > 1
+        {
             return;
         }
         let Some(library) = cx
@@ -612,6 +624,14 @@ impl Playback {
             cx.notify();
             return;
         }
+        if self.before_jam.is_some() && self.engine.is_finished() {
+            // The jam decides what comes next.
+            if !self.paused {
+                self.paused = true;
+                cx.notify();
+            }
+            return;
+        }
         if self.engine.is_finished() {
             match self.queue.advance_on_end().map(Path::to_path_buf) {
                 Some(next) => self.load(&next, Duration::ZERO, true, cx),
@@ -658,12 +678,18 @@ impl Playback {
     }
 
     pub fn play_queue_position(&mut self, position: usize, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Fixed, cx) {
+            return;
+        }
         if let Some(path) = self.queue.jump_to(position).map(Path::to_path_buf) {
             self.load(&path, Duration::ZERO, true, cx);
         }
     }
 
     pub fn remove_from_queue(&mut self, position: usize, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Remove(position), cx) {
+            return;
+        }
         if self.queue.remove_at(position) {
             self.queue_gapless();
             self.save_session();
@@ -673,6 +699,9 @@ impl Playback {
 
     /// "Svuota": everything after the playing track goes.
     pub fn clear_upcoming(&mut self, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Fixed, cx) {
+            return;
+        }
         if self.queue.clear_after() {
             self.queue_gapless();
             self.save_session();
@@ -681,6 +710,9 @@ impl Playback {
     }
 
     pub fn move_in_queue(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Fixed, cx) {
+            return;
+        }
         self.queue.move_item(from, to);
         self.queue_gapless();
         self.save_session();
@@ -728,7 +760,8 @@ impl Playback {
 
     /// Saves the queue and position, so the next launch can resume. Cheap: a small JSON file.
     pub fn save_session(&mut self) {
-        if self.now.is_none() {
+        // The jam's queue is not the user's: the session stays as it was before.
+        if self.now.is_none() || self.before_jam.is_some() {
             return;
         }
         let position = self.position();
@@ -776,7 +809,8 @@ impl Playback {
     // Controls ----------------------------------------------------------------------------
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
-        if crate::jam::steer(crate::jam::Steer::TogglePlay, cx) {
+        let shown = self.current_path().map(Path::to_path_buf);
+        if crate::jam::steer(crate::jam::Steer::TogglePlay(shown), cx) {
             return;
         }
         if self.controls_remote() {
@@ -846,6 +880,9 @@ impl Playback {
     }
 
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Fixed, cx) {
+            return;
+        }
         let on = !self.queue.is_shuffled();
         if self.controls_remote() {
             let _ = crate::spotify::connect::remote_shuffle(on);
@@ -856,6 +893,9 @@ impl Playback {
     }
 
     pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
+        if crate::jam::steer(crate::jam::Steer::Fixed, cx) {
+            return;
+        }
         self.queue.repeat = self.queue.repeat.next();
         self.queue_gapless();
         cx.notify();
@@ -960,11 +1000,65 @@ impl Playback {
         self.loaded
     }
 
+    /// The open track has been heard to its end.
+    pub fn is_finished(&self) -> bool {
+        self.loaded && self.engine.is_finished()
+    }
+
+    /// A jam begins: the user's queue is set aside and their music stops.
+    pub fn jam_enter(&mut self, cx: &mut Context<Self>) {
+        if self.before_jam.is_some() {
+            return;
+        }
+        self.save_session();
+        self.before_jam = Some(Session {
+            queue: self.queue.state(),
+            position_ms: self.position().as_millis() as u64,
+        });
+        self.jam_run(false, cx);
+        self.queue_gapless();
+    }
+
+    /// The jam is over: the user's queue comes back, paused where it was.
+    pub fn jam_leave(&mut self, cx: &mut Context<Self>) {
+        let Some(before) = self.before_jam.take() else {
+            return;
+        };
+        self.pending = None;
+        self._pending = None;
+        self.engine.clear();
+        self.loaded = false;
+        self.paused = true;
+        self.gapless_next = None;
+        if self.queue.restore(before.queue)
+            && let Some(path) = self.queue.current().map(Path::to_path_buf)
+        {
+            self.load(&path, Duration::from_millis(before.position_ms), false, cx);
+        } else {
+            self.queue.replace_at(Vec::new(), 0);
+            self.set_now(None, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the jam's tracks as the queue: the playing one, then the next ones in order.
+    pub fn jam_queue(&mut self, tracks: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let order = (0..tracks.len()).collect();
+        self.queue.restore(QueueState {
+            tracks,
+            order,
+            position: 0,
+            repeat: Repeat::Off,
+            shuffle: false,
+        });
+        self.queue_gapless();
+        cx.notify();
+    }
+
     /// The jam's track, opened paused at `position`: the jam starts it when the music there
     /// reaches that point.
-    pub fn jam_open(&mut self, path: PathBuf, position: Duration, cx: &mut Context<Self>) {
-        self.queue.replace_at(vec![path.clone()], 0);
-        self.load(&path, position, false, cx);
+    pub fn jam_open(&mut self, path: &Path, position: Duration, cx: &mut Context<Self>) {
+        self.load(path, position, false, cx);
     }
 
     /// Starts or stops the sound right now, for the jam (the buttons go to the jam instead).

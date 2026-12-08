@@ -350,12 +350,14 @@ pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<
                 ),
         )
         .when_some(row.album.filter(|_| !compact), |d, album| {
-            let text = theme.text;
+            let line = theme.text;
             let link = row.album_link;
             d.child(
                 div().flex_1().min_w_0().flex().child(
                     div()
                         .id("album")
+                        .group("album")
+                        .relative()
                         .min_w_0()
                         .text_size(px(12.5))
                         .text_color(theme.muted)
@@ -363,8 +365,17 @@ pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<
                         .child(album)
                         .when_some(link, |d, (id, this)| {
                             // The album's name is a link; its click does not play the row.
+                            // (The underline is drawn: gpui does not restyle text on hover.)
                             d.cursor_pointer()
-                                .hover(move |d| d.text_color(text).underline())
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(1.))
+                                        .left_0()
+                                        .right_0()
+                                        .h(px(1.))
+                                        .group_hover("album", move |d| d.bg(line)),
+                                )
                                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation()
                                 })

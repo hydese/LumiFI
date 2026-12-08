@@ -181,7 +181,14 @@ impl LibraryWindow {
         let name_of = |id: &str| {
             state
                 .member(id)
-                .map(|m| m.name.clone())
+                // The first name is enough, and fits.
+                .map(|m| {
+                    m.name
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or(&m.name)
+                        .to_owned()
+                })
                 .unwrap_or_else(|| crate::tr!("chi è uscito", "someone who left"))
         };
         let code = state.code.clone();
@@ -192,8 +199,8 @@ impl LibraryWindow {
         let head = div()
             .pt(px(6.))
             .flex()
-            .items_center()
-            .justify_between()
+            .flex_col()
+            .gap(px(10.))
             .child(
                 div()
                     .flex()
@@ -224,13 +231,15 @@ impl LibraryWindow {
                     .flex()
                     .gap(px(6.))
                     .child(
-                        button("jam-copy", crate::tr!("Copia", "Copy"), false, &theme).on_click(
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(jam::link(
-                                    &copy_code,
-                                )))
-                            },
-                        ),
+                        button(
+                            "jam-copy",
+                            crate::tr!("Copia link", "Copy link"),
+                            false,
+                            &theme,
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(jam::link(&copy_code)))
+                        }),
                     )
                     .child(
                         button("jam-leave", crate::tr!("Esci", "Leave"), false, &theme)

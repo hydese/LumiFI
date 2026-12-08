@@ -259,4 +259,7 @@ Proposte di interfaccia: https://claude.ai/artifact/QFMyBe8ADRjPBmhuPZGjZj
 ## Beta 0.14 — note (8 dic 2026)
 - Jam: server pubblicato su Cloudflare (`server/jam`, Worker `lumifi-jam`), indirizzo in `crates/app/src/jam/mod.rs` (`DEFAULT_SERVER`; `LUMIFI_JAM_SERVER` per provarne un altro). Leo ha deciso di tenere l'indirizzo workers.dev. NON cambiare il sottodominio dell'account: lo usa anche `lumipdf-gate`.
 - Pubblicare di nuovo il server: `npx.cmd wrangler deploy` in `server/jam` (in PowerShell `npx` da solo è bloccato).
-- Jam, manca: ritocco di velocità ±0,5%, link `lumifi://` nell'installer, prova vera con un amico. L'interfaccia non è ancora stata vista a schermo.
+- Jam, provata da soli sul PC di Leo (8/12): creare, aggiungere, pausa, avanti, fine brano, uscire. Manca: ritocco di velocità ±0,5%, link `lumifi://` nell'installer, prova vera con un amico.
+- Nella Jam la coda personale viene messa da parte e torna all'uscita; casuale, ripeti e riordino sono bloccati; Play a Jam vuota fa partire per tutti il brano mostrato.
+- Deciso da Leo (8/12): nella 0.14 anche la versione Mac, se possibile; i bug dell'editor delle skin li cerca Claude sul PC di Leo.
+- Spotify Connect (Leo, 8/12): collegandosi a un dispositivo a volte dà errore e riprovando va; uscendo da Connect LumiFi crasha.
