@@ -255,3 +255,8 @@ Proposte di interfaccia: https://claude.ai/artifact/QFMyBe8ADRjPBmhuPZGjZj
 - Striscia: la copertina esce quadrata (l'immagine non viene ritagliata tonda: serve .rounded_full() sull'img). A sinistra si vede una mezzaluna scura: il fondo della finestra sotto la pillola; mettere il colore sul contenitore principale.
 - VERIFICA VISIVA (da usare sempre prima di pushare UI): /home/claude/tools/shot.sh <secondi> <out.png> avvia LumiFi in Xvfb :99 con Vulkan software (lavapipe) e profilo di prova in /tmp/lfhome (tema scuro, mini player, 3 brani in /tmp/lfmusic con copertine finte, audio "null" via .asoundrc). Senza window manager bisogna rimappare le finestre (lo script lo fa). Su Linux la forma della finestra (pillola) non si vede: è solo Windows.
 - Dallo screen di prova della 0.12: copertina quadrata confermata; il titolo lungo scorre ma viene tagliato di netto a sinistra (sfumare i bordi del testo).
+
+## Beta 0.14 — note (8 dic 2026)
+- Jam: server pubblicato su Cloudflare (`server/jam`, Worker `lumifi-jam`), indirizzo in `crates/app/src/jam/mod.rs` (`DEFAULT_SERVER`; `LUMIFI_JAM_SERVER` per provarne un altro). Leo ha deciso di tenere l'indirizzo workers.dev. NON cambiare il sottodominio dell'account: lo usa anche `lumipdf-gate`.
+- Pubblicare di nuovo il server: `npx.cmd wrangler deploy` in `server/jam` (in PowerShell `npx` da solo è bloccato).
+- Jam, manca: ritocco di velocità ±0,5%, link `lumifi://` nell'installer, prova vera con un amico. L'interfaccia non è ancora stata vista a schermo.

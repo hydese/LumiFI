@@ -17,7 +17,7 @@ use protocol::{Permissions, Receive, Send, State, Track};
 use sync::{Action, Clock, Local};
 
 /// Where the Jam server runs; `LUMIFI_JAM_SERVER` overrides it (a local `wrangler dev`, say).
-const DEFAULT_SERVER: &str = "http://127.0.0.1:8787";
+const DEFAULT_SERVER: &str = "https://lumifi-jam.leonardovalori04.workers.dev";
 
 pub fn server() -> String {
     std::env::var("LUMIFI_JAM_SERVER")

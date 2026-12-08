@@ -89,3 +89,32 @@ pub fn connect(server: &str, code: &str) -> (Line, mpsc::UnboundedReceiver<Event
     });
     (Line { out }, events)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Against the real server (or `LUMIFI_JAM_SERVER`): `cargo test -p lumifi live_server --
+    /// --ignored`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn live_server() {
+        let server = crate::jam::server();
+        let code = create(&server).expect("create");
+        let (line, mut events) = connect(&server, &code);
+        line.send(Send::Hello {
+            name: "Test".into(),
+            service: "spotify".into(),
+        });
+        let first = crate::spotify::core::runtime().block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(15), events.recv()).await
+        });
+        match first.expect("no answer in time") {
+            Some(Event::Message(message)) => {
+                assert!(matches!(*message, Receive::Welcome { .. }), "{message:?}")
+            }
+            other => panic!("{other:?}"),
+        }
+        line.send(Send::Leave);
+    }
+}
