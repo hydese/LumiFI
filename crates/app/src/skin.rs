@@ -1024,6 +1024,16 @@ pub fn installed() -> BTreeMap<String, Result<Skin, SkinError>> {
 /// Installs a `.lumiskin` file: checks it fully before it lands among the skins. Returns the
 /// folder name it got.
 pub fn install(file: &Path) -> Result<String, SkinError> {
+    install_as(file, false)
+}
+
+/// Installs a skin from the editor: over the copy installed before (same name and author),
+/// whatever its version says.
+pub fn install_again(file: &Path) -> Result<String, SkinError> {
+    install_as(file, true)
+}
+
+fn install_as(file: &Path, again: bool) -> Result<String, SkinError> {
     let reader = std::fs::File::open(file)
         .or_else(|_| err(crate::i18n::t("Non riesco ad aprire il file della skin.")))?;
     let mut archive = zip::ZipArchive::new(reader).or_else(|_| {
@@ -1092,7 +1102,7 @@ pub fn install(file: &Path) -> Result<String, SkinError> {
                 .or_else(|_| err(crate::i18n::t("Non riesco a scrivere la skin.")))?;
         }
         let skin = load(&staging)?;
-        let folder = free_folder(&root, &skin, &staging);
+        let folder = free_folder(&root, &skin, &staging, again);
         std::fs::rename(&staging, root.join(&folder))
             .or_else(|_| err(crate::i18n::t("Non riesco a installare la skin.")))?;
         Ok(folder)
@@ -1104,7 +1114,7 @@ pub fn install(file: &Path) -> Result<String, SkinError> {
 /// Where a skin being installed goes. The very same skin again, or a new version of it (same
 /// author, another version number), replaces the old one; any other skin whose name is already
 /// taken (say an edited copy) gets its own folder, "name-2", "name-3"…, so both stay.
-fn free_folder(root: &Path, skin: &Skin, staging: &Path) -> String {
+fn free_folder(root: &Path, skin: &Skin, staging: &Path, again: bool) -> String {
     let base = folder_name(&skin.name);
     let text = |p: &Path| std::fs::read(p.join("skin.json")).ok();
     let mut n = 1;
@@ -1119,8 +1129,10 @@ fn free_folder(root: &Path, skin: &Skin, staging: &Path) -> String {
             return folder;
         }
         let identical = text(&target).is_some() && text(&target) == text(staging);
-        let update =
-            load(&target).is_ok_and(|old| old.author == skin.author && old.version != skin.version);
+        let update = load(&target).is_ok_and(|old| {
+            old.author == skin.author
+                && (old.version != skin.version || (again && old.name == skin.name))
+        });
         if (identical || update) && std::fs::remove_dir_all(&target).is_ok() {
             return folder;
         }

@@ -137,14 +137,14 @@ pub fn type_label(kind: &str) -> &'static str {
 /// The element's name in the list: its type, and what makes it recognisable.
 pub fn element_label(element: &Value) -> String {
     let kind = element.get("type").and_then(Value::as_str).unwrap_or("");
-    let base = type_label(kind);
+    let base = crate::i18n::t(type_label(kind));
     match kind {
         "button" => {
             let action = element.get("action").and_then(Value::as_str).unwrap_or("");
             let name = ACTIONS
                 .iter()
                 .find(|(a, _)| *a == action)
-                .map(|(_, l)| *l)
+                .map(|(_, l)| crate::i18n::t(l))
                 .unwrap_or(action);
             format!("{base}: {name}")
         }
@@ -160,7 +160,7 @@ pub fn element_label(element: &Value) -> String {
             let name = TIME
                 .iter()
                 .find(|(m, _)| *m == mode)
-                .map(|(_, l)| *l)
+                .map(|(_, l)| crate::i18n::t(l))
                 .unwrap_or(mode);
             format!("{base}: {}", name.to_lowercase())
         }
@@ -175,6 +175,62 @@ pub fn element_label(element: &Value) -> String {
 /// Text elements need only a width; boxes need a width and a height.
 pub fn uses_box(kind: &str) -> bool {
     matches!(kind, "cover" | "button" | "image" | "rect" | "spectrum")
+}
+
+/// Where a `skin.json` that can't be read is kept before the editor writes over it.
+pub const BACKUP: &str = "skin.backup.json";
+
+/// The document with every element that can't be read replaced by a red box in its place.
+pub fn mark_broken(doc: &Value, folder: &Path) -> Value {
+    let mut marked = doc.clone();
+    let Some(list) = marked.get("elements").and_then(Value::as_array).cloned() else {
+        return marked;
+    };
+    let checked: Vec<Value> = list
+        .into_iter()
+        .map(|element| {
+            let mut alone = doc.clone();
+            alone["elements"] = json!([element]);
+            if crate::skin::parse(&alone.to_string(), folder).is_ok() {
+                return element;
+            }
+            let of = |key| element.as_object().and_then(|e| number(e, key));
+            json!({
+                "type": "rect",
+                "at": [of("x").unwrap_or(0.0), of("y").unwrap_or(0.0)],
+                "size": [of("w").unwrap_or(40.0).max(1.0), of("h").unwrap_or(20.0).max(1.0)],
+                "color": "#ed4a4966",
+            })
+        })
+        .collect();
+    marked["elements"] = json!(checked);
+    marked
+}
+
+/// How big a picture goes into the skin: its own size, or less (same proportions) to fit.
+pub fn picture_size(path: &Path, skin: (f32, f32)) -> (f64, f64) {
+    let (w, h) = image::image_dimensions(path)
+        .map(|(w, h)| (f64::from(w.max(1)), f64::from(h.max(1))))
+        .unwrap_or((60.0, 60.0));
+    let fit = (f64::from(skin.0) / w).min(f64::from(skin.1) / h).min(1.0);
+    ((w * fit).round().max(1.0), (h * fit).round().max(1.0))
+}
+
+/// The points of the skin's shape, when it is not its whole rectangle (a mask is a picture: none).
+pub fn outline(shape: &crate::skin::Shape, size: (f32, f32)) -> Option<Vec<(f32, f32)>> {
+    use crate::skin::Shape;
+    match shape {
+        Shape::Polygon(points) => Some(points.clone()),
+        Shape::Ellipse => Some(
+            (0..72)
+                .map(|i| {
+                    let (sin, cos) = (i as f32 / 72.0 * std::f32::consts::TAU).sin_cos();
+                    (size.0 / 2.0 * (1.0 + cos), size.1 / 2.0 * (1.0 + sin))
+                })
+                .collect(),
+        ),
+        _ => None,
+    }
 }
 
 /// The skin's own fields (shown when no element is chosen).
@@ -393,9 +449,27 @@ pub fn skin_number(root: &Map<String, Value>, key: &str) -> Option<f64> {
 pub fn set_skin_number(root: &mut Map<String, Value>, key: &str, value: f64) {
     match key {
         "w" | "h" => {
-            let (w, h) = pair(root, "size").unwrap_or((340.0, 120.0));
-            let (w, h) = if key == "w" { (value, h) } else { (w, value) };
+            let old = pair(root, "size").unwrap_or((340.0, 120.0));
+            let (w, h) = if key == "w" {
+                (value, old.1)
+            } else {
+                (old.0, value)
+            };
             root.insert("size".into(), json!([round(w), round(h)]));
+            // A polygon follows the size: its points must stay inside.
+            if let Some(points) = root
+                .get_mut("shape")
+                .and_then(|s| s.get_mut("polygon"))
+                .and_then(Value::as_array_mut)
+            {
+                for point in points.iter_mut().filter_map(Value::as_array_mut) {
+                    for (c, (new, old)) in point.iter_mut().zip([(w, old.0), (h, old.1)]) {
+                        if let Some(v) = c.as_f64().filter(|_| old > 0.0) {
+                            *c = round((v * new / old).min(new));
+                        }
+                    }
+                }
+            }
         }
         _ => {
             root.insert(key.into(), round(value));
@@ -571,7 +645,11 @@ pub fn import_file(folder: &Path, source: &Path) -> std::io::Result<String> {
 
 /// Where an element sits, in points: x, y, width, height.
 pub fn element_box(e: &Element) -> (f32, f32, f32, f32) {
-    let width = e.width.unwrap_or(40.0);
+    let width = e.width.unwrap_or(match &e.kind {
+        // As the mini player does.
+        Kind::Text { .. } | Kind::Progress(_) | Kind::Volume(_) => 100.0,
+        _ => 40.0,
+    });
     let height = e.height.unwrap_or(match &e.kind {
         Kind::Text { style, .. } => style.size * 1.35,
         Kind::Progress(bar) | Kind::Volume(bar) => {
@@ -734,7 +812,12 @@ pub fn preview_svg(
                 match &sample.cover {
                     Some(bytes) => {
                         svg += &format!(
-                            r#"<image clip-path="url(#c{i})" href="data:image/jpeg;base64,{}" x="{x}" y="{y}" width="{bw}" height="{bh}" preserveAspectRatio="xMidYMid slice"/>"#,
+                            r#"<image clip-path="url(#c{i})" href="data:image/{};base64,{}" x="{x}" y="{y}" width="{bw}" height="{bh}" preserveAspectRatio="xMidYMid slice"/>"#,
+                            if bytes.starts_with(b"\x89PNG") {
+                                "png"
+                            } else {
+                                "jpeg"
+                            },
                             base64(bytes)
                         );
                     }
@@ -919,24 +1002,31 @@ pub fn render_png(svg: &str, fonts: &[PathBuf], target: &Path) -> Result<(), Str
 /// Zips the skin's folder into a `.lumiskin` file.
 pub fn export(folder: &Path, target: &Path) -> std::io::Result<()> {
     use std::io::Write;
-    let file = std::fs::File::create(target)?;
-    let mut zip = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
+    let mut files = Vec::new();
     let mut stack = vec![folder.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir)?.flatten() {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-                continue;
+            } else if path.extension().is_none_or(|e| e != "lumiskin")
+                && path.file_name().is_none_or(|n| n != BACKUP)
+            {
+                // Not the skins exported into the folder itself, this one included.
+                files.push(path);
             }
-            let relative = path.strip_prefix(folder).unwrap_or(&path);
-            let name = relative.to_string_lossy().replace('\\', "/");
-            zip.start_file(name, options)
-                .map_err(std::io::Error::other)?;
-            zip.write_all(&std::fs::read(&path)?)?;
         }
+    }
+    let file = std::fs::File::create(target)?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for path in files {
+        let relative = path.strip_prefix(folder).unwrap_or(&path);
+        let name = relative.to_string_lossy().replace('\\', "/");
+        zip.start_file(name, options)
+            .map_err(std::io::Error::other)?;
+        zip.write_all(&std::fs::read(&path)?)?;
     }
     zip.finish().map_err(std::io::Error::other)?;
     Ok(())
@@ -1009,6 +1099,42 @@ mod tests {
         let installed = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
         assert!(installed.file_names().any(|n| n == "skin.json"));
         std::fs::remove_file(&out).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_polygon_follows_the_size() {
+        let mut skin = new_skin("Forma");
+        let root = skin.as_object_mut().unwrap();
+        root.insert("size".into(), json!([200, 100]));
+        root.insert(
+            "shape".into(),
+            json!({ "polygon": [[0, 0], [200, 0], [100, 100]] }),
+        );
+        set_skin_number(root, "w", 100.0);
+        assert_eq!(
+            root["shape"]["polygon"],
+            json!([[0, 0], [100, 0], [50, 100]])
+        );
+    }
+
+    #[test]
+    fn a_broken_element_keeps_its_place() {
+        let mut skin = new_skin("Rotta");
+        let count = skin["elements"].as_array().unwrap().len();
+        let dir = std::env::temp_dir().join(format!("lumifi-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, bytes) in crate::skin::EXAMPLE {
+            std::fs::write(dir.join(file), bytes).unwrap();
+        }
+        skin["elements"].as_array_mut().unwrap().insert(
+            1,
+            json!({ "type": "image", "at": [7, 8], "size": [20, 20] }),
+        );
+        assert!(crate::skin::parse(&skin.to_string(), &dir).is_err());
+        let read = crate::skin::parse(&mark_broken(&skin, &dir).to_string(), &dir).unwrap();
+        assert_eq!(read.elements.len(), count + 1);
+        assert_eq!((read.elements[1].x, read.elements[1].y), (7.0, 8.0));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

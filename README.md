@@ -11,7 +11,7 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 </div>
 
 > [!NOTE]
-> LumiFi è in beta (Beta 0.8). Ci sono Spotify (account Premium), la libreria del computer, le
+> LumiFi è in beta (Beta 0.14). Ci sono Spotify (account Premium), la libreria del computer, le
 > playlist, la ricerca unica, i testi, il mini player con le skin, l'equalizzatore e la
 > riproduzione senza pause. Le beta si aggiornano da sole; la release vera è la 1.0.
 
@@ -36,8 +36,8 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 
 Su Windows scarica l'installer `LumiFi-Setup-windows-x64.exe` dalla pagina
 [Releases](https://github.com/hydese/LumiFI/releases): si installa per il tuo utente, senza
-permessi da amministratore, e poi si aggiorna da solo. Il Mac arriva con la 0.10. Oppure
-compilalo (serve
+permessi da amministratore, e poi si aggiorna da solo. Sui Mac con Apple Silicon
+scarica `LumiFi-macos-arm64.dmg` e trascina LumiFi in Applicazioni. Oppure compilalo (serve
 [Rust](https://rustup.rs)):
 
 ```sh
@@ -46,8 +46,9 @@ cargo run --release -p lumifi -- ~/Music/Album     # parte subito con una cartel
 ```
 
 > [!TIP]
-> **macOS:** l'app non è firmata da Apple. La prima volta aprila con tasto destro › Apri,
-> oppure esegui `xattr -dr com.apple.quarantine LumiFi.app`.
+> **macOS:** l'app non è firmata da Apple. Se il Mac la blocca al primo avvio: Impostazioni
+> di Sistema › Privacy e sicurezza › Apri comunque, oppure esegui
+> `xattr -dr com.apple.quarantine /Applications/LumiFi.app`.
 
 | Tasto | Cosa fa |
 | --- | --- |

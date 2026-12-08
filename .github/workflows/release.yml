@@ -10,7 +10,9 @@
 # "-" (1.0 onwards) is saved as a DRAFT and goes public only when published from the Releases page.
 #
 # Files on each release: the installer LumiFi-Setup-windows-x64.exe (NSIS, packaging/windows) and
-# its .sha256, which the app checks before installing. macOS joins with 0.10.
+# its .sha256, which the app checks before installing; LumiFi-macos-arm64.dmg (Apple Silicon) and
+# its .sha256. Both programs are started once here before anything is published; a picture of the
+# screen is kept with the run (screen-windows, screen-macos).
 name: Release
 
 on:
@@ -77,15 +79,76 @@ jobs:
         with:
           name: release-windows-x64
           path: out/*
+      - name: LumiFi starts
+        shell: pwsh
+        run: |
+          $app = Start-Process target/release/lumifi.exe -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save("$PWD/screen.png")
+          $log = "$env:LOCALAPPDATA/LumiFi/lumifi.log"
+          if (Test-Path $log) { Get-Content $log }
+          if ($app.HasExited) { Write-Output "::error::LumiFi closed by itself ($($app.ExitCode))"; exit 1 }
+          Stop-Process $app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screen-windows
+          path: screen.png
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS (Apple Silicon)
+    needs: check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - run: cargo build --release --workspace
+      - name: Disk image
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          mkdir -p out disk
+          bash packaging/macos/make-app.sh target/release/lumifi "${TAG#v}" disk
+          ln -s /Applications disk/Applications
+          hdiutil create -volname LumiFi -srcfolder disk -format UDZO -ov out/LumiFi-macos-arm64.dmg
+          cd out && shasum -a 256 LumiFi-macos-arm64.dmg > LumiFi-macos-arm64.dmg.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-arm64
+          path: out/*
+      - name: LumiFi starts
+        run: |
+          disk/LumiFi.app/Contents/MacOS/lumifi > run.log 2>&1 &
+          app=$!
+          sleep 20
+          screencapture -x screen.png || true
+          cat run.log
+          find "$HOME/Library" -name lumifi.log -exec cat {} + 2>/dev/null || true
+          kill -0 $app || { echo "::error::LumiFi closed by itself"; exit 1; }
+          kill $app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screen-macos
+          path: screen.png
+          if-no-files-found: ignore
 
   publish:
     name: Publish
-    needs: [check, windows]
+    needs: [check, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          pattern: release-*
           path: dist
           merge-multiple: true
       - name: Notes from releases.json
@@ -102,7 +165,9 @@ jobs:
               for item in entry["items"]:
                   lines.append(f"- **{item['title']}**: {item['text']}")
           lines.append("")
-          lines.append("Scarica LumiFi-Setup-windows-x64.exe e installalo (niente permessi da amministratore). Le copie già installate si aggiornano da sole.")
+          lines.append("**Windows**: scarica LumiFi-Setup-windows-x64.exe e installalo (niente permessi da amministratore). Le copie già installate si aggiornano da sole.")
+          lines.append("")
+          lines.append("**Mac** (Apple Silicon, macOS 13 o successivo): apri LumiFi-macos-arm64.dmg e trascina LumiFi in Applicazioni. Non è firmato da Apple: se il Mac lo blocca al primo avvio, vai in Impostazioni di Sistema › Privacy e sicurezza e scegli Apri comunque. Gli aggiornamenti su Mac si scaricano da questa pagina.")
           open("notes.md", "w", encoding="utf-8").write("\n".join(lines))
           title = entry["title"] if entry else f"LumiFi {version}"
           open("title.txt", "w", encoding="utf-8").write(title)

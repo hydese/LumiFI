@@ -7,7 +7,7 @@ use gpui::{
     uniform_list,
 };
 
-use super::parts::{cover, label};
+use super::parts::{HOVERED_TEXT, cover_with_action, label};
 use super::{LibraryWindow, QueueTab};
 use crate::queue_drag::QueueDrag;
 use crate::theme::Theme;
@@ -230,11 +230,19 @@ impl LibraryWindow {
                                             });
                                         }
                                     })
-                                    .child(cover(info.cover.as_deref(), Some(40.), 10., &theme))
+                                    .child(cover_with_action(
+                                        info.cover.as_deref(),
+                                        40.,
+                                        10.,
+                                        if current && playing { "pause" } else { "play" },
+                                        &group,
+                                        &theme,
+                                    ))
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
+                                            .group_hover(group.clone(), |s| s.opacity(HOVERED_TEXT))
                                             .flex()
                                             .flex_col()
                                             .gap(px(2.))
@@ -358,9 +366,10 @@ impl LibraryWindow {
                             .py(px(12.))
                             .text_size(px(12.))
                             .text_color(theme.muted)
-                            .child(format!(
+                            .child(crate::tr!(
                                 "… e altri {hidden} {}",
-                                if hidden == 1 { "brano" } else { "brani" }
+                                "… and {hidden} more {}",
+                                crate::i18n::t(if hidden == 1 { "brano" } else { "brani" })
                             )),
                     )
                 })
@@ -386,12 +395,14 @@ impl LibraryWindow {
                 .map(|row| {
                     let item = &played[row];
                     let info = label(&data, &item.path);
+                    let group = SharedString::from(format!("history-{row}"));
                     let path = item.path.clone();
                     let menu_path = item.path.clone();
                     let replay = this.clone();
                     let menu = this.clone();
                     div()
                         .id(("history-row", row))
+                        .group(group.clone())
                         .w_full()
                         .h(px(56.))
                         .px(px(8.))
@@ -401,11 +412,19 @@ impl LibraryWindow {
                         .rounded(px(14.))
                         .cursor_pointer()
                         .hover(|d| d.bg(theme.hover))
-                        .child(cover(info.cover.as_deref(), Some(40.), 10., &theme))
+                        .child(cover_with_action(
+                            info.cover.as_deref(),
+                            40.,
+                            10.,
+                            "play",
+                            &group,
+                            &theme,
+                        ))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .group_hover(group.clone(), |s| s.opacity(HOVERED_TEXT))
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.))

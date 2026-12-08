@@ -158,7 +158,11 @@ impl DealerManager {
             .ok_or(DealerError::BuilderNotAvailable)?
             .launch(get_url, None)
             .await
-            .map_err(DealerError::LaunchFailure)?;
+            .map_err(|e| {
+                // LumiFi: leave a builder behind, so that it can be started again.
+                self.lock(|inner| inner.builder.set(Builder::new())).ok();
+                DealerError::LaunchFailure(e)
+            })?;
 
         self.lock(|inner| inner.dealer.set(dealer))
             .map_err(|_| DealerError::CouldNotSetDealer)?;
@@ -168,6 +172,8 @@ impl DealerManager {
 
     pub async fn close(&self) {
         if let Some(dealer) = self.lock(|inner| inner.dealer.take()) {
+            // LumiFi: leave a builder behind, so that it can be started again.
+            self.lock(|inner| inner.builder.set(Builder::new())).ok();
             dealer.close().await
         }
     }

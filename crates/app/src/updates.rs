@@ -10,7 +10,7 @@
 //!    "Riavvia per aggiornare").
 //!  - Ask first: the "Aggiorna" window downloads, installs and restarts when you click.
 //!
-//! A copy that wasn't installed (an exe on its own, macOS until 0.10, Linux builds) opens the
+//! A copy that wasn't installed (an exe on its own, macOS for now, Linux builds) opens the
 //! release page instead.
 
 use std::io::Read;

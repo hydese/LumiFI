@@ -97,6 +97,8 @@ pub struct Local {
     pub opening: bool,
     pub running: bool,
     pub position: i64,
+    /// It is already playing faster or slower to get in step.
+    pub nudged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,10 +112,17 @@ pub enum Action {
     ResumeIn(i64),
     /// Ahead: stop for this many ms, so the others catch up.
     Wait(i64),
+    /// A little out of step: play this many millionths faster (or slower, if negative).
+    Nudge(i32),
 }
 
 /// Under this the difference is not heard: leave it.
-pub const IN_STEP_MS: i64 = 60;
+pub const IN_STEP_MS: i64 = 40;
+/// Once correcting, go on until this close.
+pub const EXACT_MS: i64 = 10;
+/// How much faster or slower to play, in millionths: half a percent is not heard, and makes up
+/// 5 ms every second.
+pub const NUDGE: i32 = 5000;
 /// Late by more than this: open again further on rather than play behind.
 pub const LATE_MS: i64 = 250;
 /// Opening a Spotify track takes about this long: open that far ahead and wait.
@@ -157,17 +166,14 @@ pub fn plan(target: Target, local: Local, remote: bool) -> Action {
             }
         }
         (true, true) => {
-            if lead.abs() <= IN_STEP_MS {
+            if lead.abs() <= if local.nudged { EXACT_MS } else { IN_STEP_MS } {
                 Action::Nothing
+            } else if lead.abs() <= LATE_MS {
+                Action::Nudge(if lead > 0 { -NUDGE } else { NUDGE })
             } else if !(-LATE_MS..=TOO_FAR_AHEAD_MS).contains(&lead) {
                 Action::Open(open_at(target))
-            } else if lead > 0 {
-                Action::Wait(lead)
             } else {
-                // A little behind: too little to open again, too much to ignore. Opening
-                // costs a gap; a short wait would make it worse. Leave it to the next check,
-                // which jumps if it grows.
-                Action::Nothing
+                Action::Wait(lead)
             }
         }
     }
@@ -241,6 +247,7 @@ mod tests {
             opening: false,
             running,
             position,
+            nudged: false,
         };
         // Another track: open ahead of where the music is, to wait for it there.
         let other = Local {
@@ -265,10 +272,28 @@ mod tests {
             plan(running(6_000), local(6_040, true), true),
             Action::Nothing
         );
-        // Ahead by 200 ms: stop that long.
+        // A little ahead or behind: a little slower or faster, until it is exact.
         assert_eq!(
             plan(running(6_000), local(6_200, true), true),
-            Action::Wait(200)
+            Action::Nudge(-NUDGE)
+        );
+        assert_eq!(
+            plan(running(6_000), local(5_800, true), true),
+            Action::Nudge(NUDGE)
+        );
+        let nudged = |position| Local {
+            nudged: true,
+            ..local(position, true)
+        };
+        assert_eq!(
+            plan(running(6_000), nudged(6_030), true),
+            Action::Nudge(-NUDGE)
+        );
+        assert_eq!(plan(running(6_000), nudged(6_008), true), Action::Nothing);
+        // Ahead by half a second: stop that long.
+        assert_eq!(
+            plan(running(6_000), local(6_500, true), true),
+            Action::Wait(500)
         );
         // Late by a second: open again further on.
         assert_eq!(

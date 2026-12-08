@@ -80,6 +80,9 @@ pub struct Playback {
     /// A Spotify track being opened in the background: it starts when ready.
     pending: Option<PathBuf>,
     _pending: Option<Task<()>>,
+    /// Another device is commanding LumiFi, or LumiFi is being stopped: the controls act here,
+    /// never on the device that has the music.
+    here: bool,
     /// Spotify tracks skipped in a row because they would not open (as Spotify skips them).
     skipped: u8,
     _prefetch: Option<Task<()>>,
@@ -140,6 +143,7 @@ impl Playback {
             saved_position: Duration::ZERO,
             pending: None,
             _pending: None,
+            here: false,
             skipped: 0,
             _prefetch: None,
             prepared_ahead: Vec::new(),
@@ -304,10 +308,19 @@ impl Playback {
     /// Another device is playing Spotify and LumiFi has no music of its own going: the buttons
     /// go to that device.
     pub fn controls_remote(&self) -> bool {
-        crate::spotify::connect::in_charge().is_some()
-            && self
-                .current_path()
-                .is_none_or(|p| crate::spotify::is_spotify(p) && (self.paused || !self.loaded))
+        !self.here
+            && crate::spotify::connect::in_charge().is_some()
+            && self.current_path().is_none_or(|p| {
+                crate::spotify::is_spotify(p)
+                    && (self.paused || !(self.loaded || self.pending.is_some()))
+            })
+    }
+
+    /// Runs `act` with the controls acting on LumiFi itself, whatever device has the music.
+    pub fn act_here(&mut self, act: impl FnOnce(&mut Self)) {
+        self.here = true;
+        act(self);
+        self.here = false;
     }
 
     /// Changes the playing track's description. The old cover leaves gpui's image cache, which
@@ -361,8 +374,9 @@ impl Playback {
     /// Opens `path` at `start`. Keeps the player paused when `play` is false.
     fn load(&mut self, path: &Path, start: Duration, play: bool, cx: &mut Context<Self>) {
         log::info!("load {} at {:?} (play: {play})", path.display(), start);
-        // Spotify: open it in the background first (it needs the network), then load it here.
-        if lumifi_engine::is_remote(path) && !crate::spotify::stream::is_ready(path) {
+        // Spotify: open it in the background, up to its place (it all needs the network, and the
+        // window would stop answering), then load it here.
+        if lumifi_engine::is_remote(path) {
             self.engine.clear();
             self.loaded = false;
             self.gapless_next = None;
@@ -375,7 +389,10 @@ impl Playback {
             let wanted = path.to_path_buf();
             let job = {
                 let path = wanted.clone();
-                cx.background_spawn(async move { crate::spotify::stream::prepare(&path) })
+                cx.background_spawn(async move {
+                    crate::spotify::stream::prepare(&path)?;
+                    anyhow::Ok(Engine::open(&path, start)?)
+                })
             };
             self._pending = Some(cx.spawn(async move |this, cx| {
                 let result = job.await;
@@ -384,8 +401,15 @@ impl Playback {
                         return;
                     }
                     this.pending = None;
+                    // Paused or resumed while it was opening.
+                    let play = !this.paused;
                     match result {
-                        Ok(()) => this.load(&wanted, start, play, cx),
+                        Ok(opened) => {
+                            this.apply_audio_settings(cx);
+                            this.engine.set_volume(this.effective_volume());
+                            let loaded = this.engine.load_opened(opened, play);
+                            this.loaded(&wanted, loaded, play, cx);
+                        }
                         Err(error) => {
                             log::warn!("cannot open {}: {error:#}", wanted.display());
                             this.error = Some(SharedString::from(format!("Spotify: {error}")));
@@ -417,7 +441,19 @@ impl Playback {
         self._pending = None;
         self.apply_audio_settings(cx);
         self.engine.set_volume(self.effective_volume());
-        match self.engine.load(path, start, play) {
+        let loaded = self.engine.load(path, start, play);
+        self.loaded(path, loaded, play, cx);
+    }
+
+    /// The engine took the track, or could not.
+    fn loaded(
+        &mut self,
+        path: &Path,
+        loaded: lumifi_engine::Result<Loaded>,
+        play: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match loaded {
             Ok(loaded) => {
                 let same_track = self.now.as_ref().is_some_and(|n| n.path == path);
                 if !same_track {
@@ -826,6 +862,9 @@ impl Playback {
             return;
         }
         if self.pending.is_some() {
+            // Still opening: it starts, or stays paused, as asked now.
+            self.paused = !self.paused;
+            cx.notify();
             return;
         }
         if !self.loaded {
@@ -1059,6 +1098,11 @@ impl Playback {
     /// reaches that point.
     pub fn jam_open(&mut self, path: &Path, position: Duration, cx: &mut Context<Self>) {
         self.load(path, position, false, cx);
+    }
+
+    /// Plays a hair faster or slower, so the jam stays in step (see `Engine::set_nudge`).
+    pub fn jam_nudge(&self, millionths: i32) {
+        self.engine.set_nudge(millionths);
     }
 
     /// Starts or stops the sound right now, for the jam (the buttons go to the jam instead).

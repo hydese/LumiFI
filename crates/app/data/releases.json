@@ -2,6 +2,53 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.14.0-beta",
+      "date": "2026-12-08",
+      "title": "LumiFi Beta 0.14",
+      "items": [
+        {
+          "tag": "new",
+          "title": "Jam: ascoltare insieme",
+          "text": "Nella coda c'è la scheda Jam: crei una jam, mandi il codice o il link agli amici e ascoltate gli stessi brani nello stesso momento, ognuno dal suo LumiFi con il suo Spotify Premium. Fino a 10 persone; chi la crea decide cosa possono fare gli altri. La tua coda torna quando esci."
+        },
+        {
+          "tag": "new",
+          "title": "LumiFi per Mac",
+          "text": "La prima versione per i Mac con Apple Silicon: si scarica dalla pagina della release. È ancora da provare a fondo."
+        },
+        {
+          "tag": "better",
+          "title": "Spotify Connect",
+          "text": "Passare a un altro dispositivo e tornare a LumiFi è più affidabile: se Spotify non risponde subito LumiFi riprova da solo, e non resta bloccato mentre aspetta la rete."
+        },
+        {
+          "tag": "better",
+          "title": "Coda",
+          "text": "Col mouse su un brano la copertina si scurisce e mostra play, nella coda e nella cronologia, anche sotto la striscia."
+        },
+        {
+          "tag": "better",
+          "title": "Striscia",
+          "text": "La barra del volume si apre solo con un clic sull'altoparlante e Q chiude anche la coda."
+        },
+        {
+          "tag": "better",
+          "title": "Nome dell'album",
+          "text": "Nelle liste di Spotify un clic sul nome dell'album apre la sua pagina."
+        },
+        {
+          "tag": "fixed",
+          "title": "Editor delle skin",
+          "text": "Non si chiude più eliminando l'elemento in cima; selezione, annulla e ripeti, valori scritti a mano, trascinamento, immagini ed esportazione sono stati corretti. Gli elementi con un errore si vedono in rosso."
+        },
+        {
+          "tag": "fixed",
+          "title": "Titoli e traduzioni",
+          "text": "I titoli grandi non sono più tagliati in basso, i colori dietro la libreria sfumano senza righe e in inglese non restano più scritte in italiano nell'editor delle skin."
+        }
+      ]
+    },
+    {
       "version": "0.13.0-beta",
       "date": "2026-12-03",
       "title": "LumiFi Beta 0.13",

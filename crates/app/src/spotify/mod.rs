@@ -503,68 +503,74 @@ impl Spotify {
         }
         for event in connect::take_events() {
             log::info!("spotify connect: {event:?}");
-            playback.update(cx, |p, cx| match event {
-                connect::Event::Play {
-                    paths,
-                    start,
-                    position_ms,
-                    paused,
-                    shuffle,
-                } => {
-                    if let Some(on) = shuffle
-                        && p.is_shuffled() != on
-                    {
-                        p.toggle_shuffle(cx);
-                    }
-                    p.play_list_from(
+            if matches!(event, connect::Event::Play { .. }) {
+                // LumiFi is the device with the music from now, while it still opens the track.
+                self.connect_claimed = true;
+            }
+            playback.update(cx, |p, cx| {
+                p.act_here(|p| match event {
+                    connect::Event::Play {
                         paths,
                         start,
-                        Duration::from_millis(u64::from(position_ms)),
-                        !paused,
-                        cx,
-                    );
-                }
-                connect::Event::Pause => {
-                    if !p.is_paused() && p.current_path().is_some_and(is_spotify) {
-                        p.toggle_play(cx)
-                    }
-                }
-                connect::Event::Resume => {
-                    if p.is_paused() {
-                        p.toggle_play(cx)
-                    }
-                }
-                connect::Event::Next => p.next(cx),
-                connect::Event::Previous => p.previous(cx),
-                connect::Event::Seek(ms) => p.seek_to(Duration::from_millis(u64::from(ms)), cx),
-                connect::Event::Shuffle(on) => {
-                    if p.is_shuffled() != on {
-                        p.toggle_shuffle(cx)
-                    }
-                }
-                connect::Event::Repeat { context, track } => {
-                    let wanted = if track {
-                        crate::queue::Repeat::One
-                    } else if context {
-                        crate::queue::Repeat::All
-                    } else {
-                        crate::queue::Repeat::Off
-                    };
-                    for _ in 0..3 {
-                        if p.repeat() == wanted {
-                            break;
+                        position_ms,
+                        paused,
+                        shuffle,
+                    } => {
+                        if let Some(on) = shuffle
+                            && p.is_shuffled() != on
+                        {
+                            p.toggle_shuffle(cx);
                         }
-                        p.cycle_repeat(cx);
+                        p.play_list_from(
+                            paths,
+                            start,
+                            Duration::from_millis(u64::from(position_ms)),
+                            !paused,
+                            cx,
+                        );
                     }
-                }
-                connect::Event::Queue(path) => p.add_to_queue(vec![path], cx),
-                connect::Event::Volume(v) => p.set_volume(v, cx),
-                connect::Event::TookOver => {
-                    self.connect_claimed = false;
-                    if !p.is_paused() && p.current_path().is_some_and(is_spotify) {
-                        p.toggle_play(cx);
+                    connect::Event::Pause => {
+                        if !p.is_paused() && p.current_path().is_some_and(is_spotify) {
+                            p.toggle_play(cx)
+                        }
                     }
-                }
+                    connect::Event::Resume => {
+                        if p.is_paused() {
+                            p.toggle_play(cx)
+                        }
+                    }
+                    connect::Event::Next => p.next(cx),
+                    connect::Event::Previous => p.previous(cx),
+                    connect::Event::Seek(ms) => p.seek_to(Duration::from_millis(u64::from(ms)), cx),
+                    connect::Event::Shuffle(on) => {
+                        if p.is_shuffled() != on {
+                            p.toggle_shuffle(cx)
+                        }
+                    }
+                    connect::Event::Repeat { context, track } => {
+                        let wanted = if track {
+                            crate::queue::Repeat::One
+                        } else if context {
+                            crate::queue::Repeat::All
+                        } else {
+                            crate::queue::Repeat::Off
+                        };
+                        for _ in 0..3 {
+                            if p.repeat() == wanted {
+                                break;
+                            }
+                            p.cycle_repeat(cx);
+                        }
+                    }
+                    connect::Event::Queue(path) => p.add_to_queue(vec![path], cx),
+                    connect::Event::Volume(v) => p.set_volume(v, cx),
+                    connect::Event::TookOver => {
+                        self.connect_claimed = false;
+                        if !p.is_paused() && p.current_path().is_some_and(is_spotify) {
+                            p.toggle_play(cx);
+                        }
+                    }
+                })
             });
         }
         // What LumiFi plays now.

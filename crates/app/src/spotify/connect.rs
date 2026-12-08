@@ -13,7 +13,7 @@
 
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
 use futures_util::StreamExt;
@@ -153,6 +153,8 @@ struct Shared {
     chosen: Option<String>,
     events: Vec<Event>,
     out: Option<mpsc::UnboundedSender<Out>>,
+    /// The worker ended by itself: not again before this moment.
+    retry_at: Option<Instant>,
 }
 
 static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(Mutex::default);
@@ -203,7 +205,7 @@ pub fn ensure_running() {
     let id = session.session_id();
     {
         let mut s = shared();
-        if s.session.as_deref() == Some(&id) {
+        if s.session.as_deref() == Some(&id) || s.retry_at.is_some_and(|at| Instant::now() < at) {
             return;
         }
         s.session = Some(id.clone());
@@ -212,12 +214,15 @@ pub fn ensure_running() {
     let (tx, rx) = mpsc::unbounded_channel();
     shared().out = Some(tx);
     core::runtime().spawn(async move {
-        if let Err(error) = worker(session, rx).await {
+        if let Err(error) = worker(&session, rx).await {
             log::warn!("spotify connect: {error:#}");
         }
+        // Otherwise its line stays open, and LumiFi would hear every command twice.
+        session.dealer().close().await;
         let mut s = shared();
         if s.session.as_deref() == Some(&id) {
             s.session = None;
+            s.retry_at = Some(Instant::now() + Duration::from_secs(5));
             s.online = false;
             s.out = None;
             s.devices.clear();
@@ -635,17 +640,28 @@ async fn play_event(
         .or(index)
         .unwrap_or(0)
         .min(tracks.len() - 1);
-    // What the tracks are, before they show (a few hundred at most).
-    let known: Vec<String> = tracks.iter().take(500).cloned().collect();
-    if let Err(error) = internal::learn_tracks(session, &known).await {
+    // What the first tracks are, before they show; the others (a few hundred at most) while the
+    // music already plays.
+    let from = start.saturating_sub(5);
+    let first: Vec<String> = tracks.iter().skip(from).take(40).cloned().collect();
+    if let Err(error) = internal::learn_tracks(session, &first).await {
         log::warn!("spotify connect: tracks: {error:#}");
     }
+    // Played from here now: LumiFi's buttons are no longer for the device chosen before.
+    shared().chosen = None;
     push(Event::Play {
         paths: tracks.iter().map(|t| track_path(t)).collect(),
         start,
         position_ms,
         paused,
         shuffle,
+    });
+    let rest: Vec<String> = tracks.into_iter().take(500).collect();
+    let session = session.clone();
+    tokio::spawn(async move {
+        if let Err(error) = internal::learn_tracks(&session, &rest).await {
+            log::warn!("spotify connect: tracks: {error:#}");
+        }
     });
     Ok(())
 }
@@ -836,6 +852,149 @@ async fn send_transfer(session: &Session, from: &str, to: &str) -> anyhow::Resul
     Ok(())
 }
 
+/// How long Spotify may take to answer.
+const ANSWER: Duration = Duration::from_secs(12);
+/// How long a device may take to start after Spotify said it did not answer: a speaker that was
+/// asleep often starts all the same, a few seconds later.
+const WAKE: Duration = Duration::from_secs(8);
+
+async fn answered(work: impl Future<Output = anyhow::Result<()>>) -> anyhow::Result<()> {
+    tokio::time::timeout(ANSWER, work)
+        .await
+        .map_err(|_| anyhow!("Spotify non risponde"))?
+}
+
+/// The music got to `to` (or the user has chosen another device since).
+async fn arrived(to: &str) -> bool {
+    let until = Instant::now() + WAKE;
+    while Instant::now() < until {
+        if shared().active.as_deref() == Some(to) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    false
+}
+
+/// What to do when a device did not answer a command.
+#[derive(Debug, PartialEq)]
+enum Again {
+    /// Look whether the music got there, and if not send it again.
+    IfNotArrived,
+    /// Sending it twice does no harm.
+    Yes,
+    /// It may have been done all the same, and twice would be wrong (skipping two tracks).
+    No,
+}
+
+fn again(command: &serde_json::Value) -> Again {
+    match command["endpoint"].as_str() {
+        Some("play") => Again::IfNotArrived,
+        Some("skip_next" | "skip_prev") => Again::No,
+        _ => Again::Yes,
+    }
+}
+
+/// Hands the music over, or starts it, on `to`: twice if needed.
+async fn deliver<F: Future<Output = anyhow::Result<()>>>(
+    to: &str,
+    send: impl Fn() -> F,
+) -> anyhow::Result<()> {
+    let Err(error) = answered(send()).await else {
+        return Ok(());
+    };
+    log::info!("spotify connect: {to} did not answer ({error:#}), waiting for it");
+    if arrived(to).await {
+        return Ok(());
+    }
+    let Err(error) = answered(send()).await else {
+        return Ok(());
+    };
+    if arrived(to).await {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+/// Sends what LumiFi asks of the other devices, one at a time and in order. Apart from the
+/// worker, which must go on answering meanwhile: to bring the music here Spotify first sends
+/// LumiFi a command, and the request ends only once LumiFi has answered it.
+async fn sender(session: Session, me: String, mut out: mpsc::UnboundedReceiver<Out>) {
+    let mut held = None;
+    loop {
+        let message = match held.take() {
+            Some(message) => message,
+            None => match out.recv().await {
+                Some(message) => message,
+                None => return,
+            },
+        };
+        match message {
+            Out::Publish(_) => {}
+            Out::Command { to, command } => {
+                let send = || send_command(&session, &me, &to, command.clone());
+                let sent = match again(&command) {
+                    Again::IfNotArrived => deliver(&to, send).await,
+                    Again::No => answered(send()).await,
+                    Again::Yes => match answered(send()).await {
+                        Ok(()) => Ok(()),
+                        Err(_) => {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                            answered(send()).await
+                        }
+                    },
+                };
+                if let Err(error) = sent {
+                    log::warn!("spotify connect: command to {to}: {error:#}");
+                    super::connect_failed(crate::tr!(
+                        "Il dispositivo non ha risposto: {error}",
+                        "The device did not answer: {error}"
+                    ));
+                }
+            }
+            Out::Transfer { from, to } => {
+                let sent = deliver(&to, || send_transfer(&session, &from, &to)).await;
+                if let Err(error) = sent {
+                    log::warn!("spotify connect: transfer to {to}: {error:#}");
+                    super::connect_failed(crate::tr!(
+                        "Non riesco a passare la musica a quel dispositivo: {error}",
+                        "Can't move the music to that device: {error}"
+                    ));
+                }
+            }
+            Out::Volume { to, mut volume } => {
+                // The slider moves faster than Spotify answers: only where it got to counts.
+                while let Ok(next) = out.try_recv() {
+                    match next {
+                        Out::Volume { to: t, volume: v } if t == to => volume = v,
+                        other => {
+                            held = Some(other);
+                            break;
+                        }
+                    }
+                }
+                if let Err(error) = answered(send_volume(&session, &me, &to, volume)).await {
+                    log::warn!("spotify connect: volume: {error:#}");
+                }
+            }
+        }
+    }
+}
+
+/// For a few seconds after LumiFi took the music from a device, Spotify may still say that the
+/// device is playing: old news, which must not stop LumiFi.
+struct Taken {
+    from: String,
+    at: Instant,
+}
+
+impl Taken {
+    fn is_old_news(&self, playing: Option<&str>) -> bool {
+        playing == Some(self.from.as_str()) && self.at.elapsed() < Duration::from_secs(5)
+    }
+}
+
 fn connection_id(message: Message) -> Result<String, librespot_core::Error> {
     message
         .headers
@@ -844,7 +1003,7 @@ fn connection_id(message: Message) -> Result<String, librespot_core::Error> {
         .ok_or_else(|| librespot_core::Error::unavailable("connessione senza id"))
 }
 
-async fn worker(session: Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyhow::Result<()> {
+async fn worker(session: &Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyhow::Result<()> {
     let dealer = session.dealer();
     let mut connections = dealer.listen_for("hm://pusher/v1/connections/", connection_id)?;
     let mut clusters = dealer.listen_for(
@@ -859,6 +1018,21 @@ async fn worker(session: Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyh
     dealer.start().await?;
     log::info!("spotify connect: dealer started");
     let me = session.device_id().to_owned();
+    let (to_devices, rx) = mpsc::unbounded_channel();
+    tokio::spawn(sender(session.clone(), me.clone(), rx));
+    // What the other devices ask, in order, apart from here for the same reason.
+    let (asked, mut requests) = mpsc::unbounded_channel::<Request>();
+    tokio::spawn({
+        let session = session.clone();
+        async move {
+            while let Some(request) = requests.recv().await {
+                if let Err(error) = handle(&session, request).await {
+                    log::warn!("spotify connect: {error:#}");
+                }
+            }
+        }
+    });
+    let mut taken: Option<Taken> = None;
     let mut state = State {
         mine: Mine {
             volume: 1.0,
@@ -876,7 +1050,7 @@ async fn worker(session: Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyh
                 let Some(id) = id else { break };
                 let Ok(id) = id else { continue };
                 session.set_connection_id(&id);
-                match put(&session, &state, PutStateReason::NEW_DEVICE).await {
+                match put(session, &state, PutStateReason::NEW_DEVICE).await {
                     Ok(cluster) => {
                         registered = true;
                         shared().online = true;
@@ -893,6 +1067,9 @@ async fn worker(session: Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyh
                 let Ok(update) = update else { continue };
                 if let Some(cluster) = update.cluster.as_ref()
                     && apply_cluster(cluster, &me, state.mine.active)
+                    && !taken
+                        .as_ref()
+                        .is_some_and(|t| t.is_old_news(Some(&cluster.active_device_id)))
                 {
                     push(Event::TookOver);
                 }
@@ -906,15 +1083,13 @@ async fn worker(session: Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyh
             request = commands.next() => {
                 let Some((request, reply)) = request else { break };
                 state.last_command = Some((request.message_id, request.sent_by_device_id.clone()));
-                let ok = handle(&session, request).await;
-                if let Err(error) = &ok {
-                    log::warn!("spotify connect: {error:#}");
-                }
-                let _ = reply.send(if ok.is_ok() { Reply::Success } else { Reply::Failure });
+                // Answered at once: Spotify gives up after a few seconds and closes the line.
+                let empty = matches!(&request.command, Command::Transfer(t) if t.data.is_none());
+                let _ = reply.send(if empty { Reply::Failure } else { Reply::Success });
+                let _ = asked.send(request);
             }
             message = out.recv() => {
                 let Some(message) = message else { break };
-                let from = me.clone();
                 match message {
                     Out::Publish(mine) => {
                         if mine.active && (!state.mine.active || mine.track != state.mine.track) {
@@ -922,6 +1097,11 @@ async fn worker(session: Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyh
                             if !state.mine.active {
                                 state.session_id = random_hex();
                                 state.started_at = now_ms() as u64;
+                                taken = shared()
+                                    .active
+                                    .clone()
+                                    .filter(|a| *a != me)
+                                    .map(|from| Taken { from, at: Instant::now() });
                             }
                         }
                         let volume_only = mine.volume != state.mine.volume
@@ -933,27 +1113,13 @@ async fn worker(session: Session, mut out: mpsc::UnboundedReceiver<Out>) -> anyh
                             } else {
                                 PutStateReason::PLAYER_STATE_CHANGED
                             };
-                            if let Err(error) = put(&session, &state, reason).await {
+                            if let Err(error) = put(session, &state, reason).await {
                                 log::warn!("spotify connect: state: {error:#}");
                             }
                         }
                     }
-                    Out::Command { to, command } => {
-                        if let Err(error) = send_command(&session, &from, &to, command).await {
-                            log::warn!("spotify connect: command to {to}: {error:#}");
-                            super::connect_failed(format!("Il dispositivo non ha risposto: {error}"));
-                        }
-                    }
-                    Out::Transfer { from, to } => {
-                        if let Err(error) = send_transfer(&session, &from, &to).await {
-                            log::warn!("spotify connect: transfer to {to}: {error:#}");
-                            super::connect_failed(format!("Non riesco a passare la musica a quel dispositivo: {error}"));
-                        }
-                    }
-                    Out::Volume { to, volume } => {
-                        if let Err(error) = send_volume(&session, &from, &to, volume).await {
-                            log::warn!("spotify connect: volume: {error:#}");
-                        }
+                    other => {
+                        let _ = to_devices.send(other);
                     }
                 }
             }
@@ -1009,5 +1175,26 @@ mod tests {
         let (device, now) = remote_now().unwrap();
         assert_eq!(device.name, "Telefono");
         assert_eq!(now.track.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn only_harmless_commands_are_sent_twice() {
+        let of = |endpoint| again(&command(endpoint, serde_json::json!({})));
+        assert_eq!(of("play"), Again::IfNotArrived);
+        assert_eq!(of("pause"), Again::Yes);
+        assert_eq!(of("skip_next"), Again::No);
+        assert_eq!(of("skip_prev"), Again::No);
+    }
+
+    #[test]
+    fn old_news_of_the_device_left_does_not_stop_lumifi() {
+        let mut taken = Taken {
+            from: "alexa".into(),
+            at: Instant::now(),
+        };
+        assert!(taken.is_old_news(Some("alexa")));
+        assert!(!taken.is_old_news(Some("phone")));
+        taken.at -= Duration::from_secs(6);
+        assert!(!taken.is_old_news(Some("alexa")));
     }
 }

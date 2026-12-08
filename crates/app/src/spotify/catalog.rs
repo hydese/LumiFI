@@ -3,8 +3,9 @@
 //! to disk, so the library shows straight away at the next launch.
 
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::path::PathBuf;
-use std::sync::{LazyLock, RwLock};
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -219,15 +220,33 @@ impl Catalog {
     }
 }
 
-static CATALOG: LazyLock<RwLock<Catalog>> = LazyLock::new(|| RwLock::new(Catalog::default()));
+/// The catalog's lock. Unlike the standard one, a thread already reading may read again while
+/// another waits to write: a window that draws a name inside a list would otherwise freeze when
+/// new tracks arrive at that moment.
+#[derive(Default)]
+pub struct Lock(parking_lot::RwLock<Catalog>);
 
-pub fn catalog() -> &'static RwLock<Catalog> {
+impl Lock {
+    /// Never fails: a `Result` so that it reads like the standard lock.
+    pub fn read(&self) -> Result<parking_lot::RwLockReadGuard<'_, Catalog>, Infallible> {
+        Ok(self.0.read_recursive())
+    }
+
+    fn write(&self) -> parking_lot::RwLockWriteGuard<'_, Catalog> {
+        self.0.write()
+    }
+}
+
+static CATALOG: LazyLock<Lock> = LazyLock::new(Lock::default);
+
+pub fn catalog() -> &'static Lock {
     &CATALOG
 }
 
 /// Changes the catalog, then saves it and lets the windows know.
 pub fn update(change: impl FnOnce(&mut Catalog)) {
-    if let Ok(mut catalog) = CATALOG.write() {
+    {
+        let mut catalog = CATALOG.write();
         change(&mut catalog);
         catalog.rebuild();
     }
@@ -249,9 +268,7 @@ fn file() -> PathBuf {
 }
 
 fn save() {
-    let Ok(catalog) = CATALOG.read() else {
-        return;
-    };
+    let Ok(catalog) = CATALOG.read();
     if catalog.user.is_none() {
         return;
     }
@@ -276,7 +293,8 @@ pub fn load_from_disk() {
     else {
         return;
     };
-    if let Ok(mut catalog) = CATALOG.write() {
+    {
+        let mut catalog = CATALOG.write();
         *catalog = loaded;
         catalog.rebuild();
     }
@@ -284,7 +302,8 @@ pub fn load_from_disk() {
 
 /// Signed out: nothing of that account stays.
 pub fn clear() {
-    if let Ok(mut catalog) = CATALOG.write() {
+    {
+        let mut catalog = CATALOG.write();
         *catalog = Catalog::default();
     }
     let _ = std::fs::remove_file(file());

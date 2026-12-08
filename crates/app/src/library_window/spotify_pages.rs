@@ -56,7 +56,7 @@ fn count_text(n: usize) -> String {
     format!(
         "{} {}",
         thousands(n),
-        if n == 1 { "brano" } else { "brani" }
+        crate::i18n::t(if n == 1 { "brano" } else { "brani" })
     )
 }
 
@@ -350,7 +350,8 @@ impl LibraryWindow {
                                 div()
                                     .font_family(crate::theme::title_font())
                                     .text_size(px(if compact { 38. } else { 56. }))
-                                    .line_height(px(if compact { 42. } else { 60. }))
+                                    // Room for the tails of "g" and "p", cut otherwise.
+                                    .line_height(px(if compact { 50. } else { 73. }))
                                     .font_weight(FontWeight::EXTRA_BOLD)
                                     .truncate()
                                     .child(header.title),

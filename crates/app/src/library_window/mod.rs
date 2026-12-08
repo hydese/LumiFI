@@ -444,6 +444,12 @@ impl LibraryWindow {
         self.go(Page::Settings, cx);
     }
 
+    pub fn show_jam(&mut self, cx: &mut Context<Self>) {
+        self.queue_open = true;
+        self.queue_tab = QueueTab::Jam;
+        cx.notify();
+    }
+
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.search.read(cx).focus_handle_ref().clone();
         window.focus(&focus);

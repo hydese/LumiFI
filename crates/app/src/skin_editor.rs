@@ -91,6 +91,8 @@ pub struct SkinEditor {
     history: Vec<Value>,
     future: Vec<Value>,
     drag: Drag,
+    /// The document when the drag began: one undo step, if the drag changed anything.
+    before_drag: Option<Value>,
     guides: (Vec<f32>, Vec<f32>),
     /// Where the skin is drawn in the window, and how big a point is.
     frame: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -115,6 +117,11 @@ impl SkinEditor {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe(&playback(cx), |_, _, cx| cx.notify()),
             cx.on_release(|this, cx| this.give_back_player(cx)),
+            // LumiFi closed with the editor open: the next time starts with the user's skin.
+            cx.on_app_quit(|this, cx| {
+                this.give_back_player(cx);
+                async {}
+            }),
         ];
         let mut this = Self {
             folder: PathBuf::new(),
@@ -125,6 +132,7 @@ impl SkinEditor {
             history: Vec::new(),
             future: Vec::new(),
             drag: Drag::None,
+            before_drag: None,
             guides: (Vec::new(), Vec::new()),
             frame: Default::default(),
             room: Default::default(),
@@ -145,8 +153,31 @@ impl SkinEditor {
 
     /// Opens the skin in `folder` (keeping the mini player on it if it shows the editor's skin).
     pub fn open(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        let text = std::fs::read_to_string(folder.join("skin.json")).unwrap_or_default();
-        self.doc = serde_json::from_str(&text).unwrap_or_else(|_| doc::new_skin("Nuova skin"));
+        self.finish_editing(cx);
+        self.release_canvas(cx);
+        self.popup = None;
+        self.color_open = None;
+        self.status = None;
+        let file = folder.join("skin.json");
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        self.doc = match serde_json::from_str::<Value>(&text) {
+            Ok(read) if read.is_object() => read,
+            _ => {
+                // Written by hand with a mistake: the first change would write over it.
+                if !text.trim().is_empty() {
+                    let _ = std::fs::copy(&file, folder.join(doc::BACKUP));
+                    self.status = Some(
+                        crate::tr!(
+                            "skin.json non si legge: riparto da una skin nuova, la tua è in {}.",
+                            "skin.json can't be read: starting from a new skin, yours is in {}.",
+                            doc::BACKUP
+                        )
+                        .into(),
+                    );
+                }
+                doc::new_skin(crate::i18n::t("Nuova skin"))
+            }
+        };
         self.folder = folder;
         self.selected = None;
         self.history.clear();
@@ -193,17 +224,30 @@ impl SkinEditor {
                 self.skin = Some(Rc::new(skin));
                 self.problem = None;
             }
-            Err(SkinError(e)) => self.problem = Some(e.into()),
+            Err(SkinError(e)) => {
+                self.problem = Some(e.into());
+                // The elements that can't be read show as a red box in their place: what is on
+                // the canvas always matches the list.
+                let marked = doc::mark_broken(&self.doc, &self.folder);
+                self.skin = skin::parse(&marked.to_string(), &self.folder)
+                    .ok()
+                    .map(Rc::new);
+            }
         }
     }
 
-    /// A change: remembered for undo, saved, read again; the mini player follows.
-    fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Self)) {
-        self.history.push(self.doc.clone());
+    /// Remembers `before` for undo.
+    fn remember(&mut self, before: Value) {
+        self.history.push(before);
         if self.history.len() > 200 {
             self.history.remove(0);
         }
         self.future.clear();
+    }
+
+    /// A change: remembered for undo, saved, read again; the mini player follows.
+    fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Self)) {
+        self.remember(self.doc.clone());
         edit(self);
         self.save(cx);
     }
@@ -212,7 +256,10 @@ impl SkinEditor {
         self.reread();
         match doc::write(&self.folder, &self.doc) {
             Ok(()) => self.status = None,
-            Err(e) => self.status = Some(format!("Non riesco a salvare: {e}").into()),
+            Err(e) => {
+                self.status =
+                    Some(crate::tr!("Non riesco a salvare: {e}", "Can't save: {e}").into())
+            }
         }
         if self.live {
             // The mini player reloads on its own in creator mode; this makes it immediate.
@@ -222,6 +269,8 @@ impl SkinEditor {
     }
 
     fn undo(&mut self, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
+        self.release_canvas(cx);
         if let Some(previous) = self.history.pop() {
             self.future.push(std::mem::replace(&mut self.doc, previous));
             self.fix_selection();
@@ -230,6 +279,8 @@ impl SkinEditor {
     }
 
     fn redo(&mut self, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
+        self.release_canvas(cx);
         if let Some(next) = self.future.pop() {
             self.history.push(std::mem::replace(&mut self.doc, next));
             self.fix_selection();
@@ -363,6 +414,26 @@ impl SkinEditor {
         });
     }
 
+    /// A control that is not typed into (a switch, a colour, a choice): what was being typed
+    /// elsewhere is kept first.
+    fn pick(&mut self, f: FieldRef, value: Option<Value>, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
+        self.set_value(f, value, cx);
+    }
+
+    /// The − and + next to a number.
+    fn bump(&mut self, f: FieldRef, by: f64, cx: &mut Context<Self>) {
+        let FieldKind::Number { min, max, .. } = f.field.kind else {
+            return;
+        };
+        self.finish_editing(cx);
+        let now = self.text_of(f).replace(',', ".").parse().unwrap_or(0.0);
+        let n = (now + by).clamp(f64::from(min), f64::from(max));
+        if n != now {
+            self.set_value(f, Some(json!(n)), cx);
+        }
+    }
+
     /// Applies what was typed into a field.
     fn submit(&mut self, f: FieldRef, text: String, cx: &mut Context<Self>) {
         let text = text.trim().to_owned();
@@ -386,7 +457,11 @@ impl SkinEditor {
                         self.set_value(f, Some(json!(text.to_lowercase())), cx);
                     } else {
                         self.status = Some(
-                            format!("\"{text}\" non è un colore: si scrive come #f0613d.").into(),
+                            crate::tr!(
+                                "\"{text}\" non è un colore: si scrive come #f0613d.",
+                                "\"{text}\" isn't a colour: write it like #f0613d."
+                            )
+                            .into(),
                         );
                         cx.notify();
                     }
@@ -394,7 +469,12 @@ impl SkinEditor {
             }
             _ => {
                 let required = matches!(f.field.key, "name" | "text");
-                if text.is_empty() && !required {
+                if text.is_empty() && required {
+                    // The skin does not work without it: it stays as it was.
+                    self.status =
+                        Some(crate::i18n::t("Questo campo non può restare vuoto.").into());
+                    cx.notify();
+                } else if text.is_empty() {
                     self.set_value(f, None, cx);
                 } else {
                     self.set_value(f, Some(json!(text)), cx);
@@ -441,7 +521,15 @@ impl SkinEditor {
         }
     }
 
-    fn choose_file(&mut self, f: FieldRef, cx: &mut Context<Self>) {
+    /// Asks for a picture, copies it into the skin's folder and hands over its name there and
+    /// where it came from.
+    fn choose_file(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, String, PathBuf, &mut Context<Self>) + 'static,
+    ) {
+        self.finish_editing(cx);
+        let folder = self.folder.clone();
         let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -455,11 +543,22 @@ impl SkinEditor {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| match doc::import_file(&this.folder, &path) {
-                Ok(name) => this.set_value(f, Some(json!(name)), cx),
-                Err(e) => {
-                    this.status = Some(format!("Non riesco a copiare l'immagine: {e}").into());
-                    cx.notify();
+            let _ = this.update(cx, |this, cx| {
+                if this.folder != folder {
+                    return;
+                }
+                match doc::import_file(&folder, &path) {
+                    Ok(name) => then(this, name, path, cx),
+                    Err(e) => {
+                        this.status = Some(
+                            crate::tr!(
+                                "Non riesco a copiare l'immagine: {e}",
+                                "Can't copy the picture: {e}"
+                            )
+                            .into(),
+                        );
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -469,6 +568,17 @@ impl SkinEditor {
     // Elements -----------------------------------------------------------------------------------
 
     fn add(&mut self, kind: &str, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
+        if kind == "image" {
+            // The picture first: without one the skin would not work.
+            self.choose_file(cx, |this, name, path, cx| {
+                let (w, h) = this.skin_size();
+                let (iw, ih) = doc::picture_size(&path, (w, h));
+                let at = ((f64::from(w) - iw) / 2.0, (f64::from(h) - ih) / 2.0);
+                this.add_picture(name, at, (iw, ih), cx);
+            });
+            return;
+        }
         let (w, h) = self.skin_size();
         let mut element = doc::new_element(kind, 0.0, 0.0);
         if let Some(o) = element.as_object_mut() {
@@ -479,20 +589,27 @@ impl SkinEditor {
         }
         self.change(cx, |this| this.elements_mut().push(element));
         self.selected = Some(self.elements().len() - 1);
-        if kind == "image" {
-            let f = FieldRef {
-                element: self.selected,
-                field: Field {
-                    key: "src",
-                    label: crate::i18n::t("Immagine"),
-                    kind: FieldKind::Image,
-                },
-            };
-            self.choose_file(f, cx);
-        }
+    }
+
+    fn add_picture(
+        &mut self,
+        name: String,
+        at: (f64, f64),
+        size: (f64, f64),
+        cx: &mut Context<Self>,
+    ) {
+        let element = json!({
+            "type": "image",
+            "at": [at.0.round(), at.1.round()],
+            "size": [size.0, size.1],
+            "src": name,
+        });
+        self.change(cx, |this| this.elements_mut().push(element));
+        self.selected = Some(self.elements().len() - 1);
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
         self.change(cx, |this| {
             if index < this.elements().len() {
                 this.elements_mut().remove(index);
@@ -502,6 +619,7 @@ impl SkinEditor {
     }
 
     fn duplicate(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
         let Some(mut copy) = self.elements().get(index).cloned() else {
             return;
         };
@@ -517,6 +635,7 @@ impl SkinEditor {
 
     /// Moves an element one step towards the front (`up`) or the back.
     fn reorder(&mut self, index: usize, up: bool, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
         let len = self.elements().len();
         let to = if up { index + 1 } else { index.wrapping_sub(1) };
         if to >= len {
@@ -608,8 +727,7 @@ impl SkinEditor {
             && (px_ - (x + w)).abs() * z <= 8.0
             && (py_ - (y + h)).abs() * z <= 8.0
         {
-            self.history.push(self.doc.clone());
-            self.future.clear();
+            self.before_drag = Some(self.doc.clone());
             self.drag = Drag::Resize {
                 index: i,
                 grab: (px_, py_),
@@ -638,8 +756,7 @@ impl SkinEditor {
         self.selected = hit;
         if let Some(i) = hit {
             let (x, y, _, _) = boxes[i];
-            self.history.push(self.doc.clone());
-            self.future.clear();
+            self.before_drag = Some(self.doc.clone());
             self.drag = Drag::Move {
                 index: i,
                 grab: (px_, py_),
@@ -651,6 +768,8 @@ impl SkinEditor {
 
     fn move_canvas(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
+            // Let go outside the window, where the release does not arrive.
+            self.release_canvas(cx);
             return;
         }
         let Some((px_, py_)) = self.to_skin(event.position) else {
@@ -715,16 +834,20 @@ impl SkinEditor {
         if !matches!(self.drag, Drag::None) {
             self.drag = Drag::None;
             self.guides = (Vec::new(), Vec::new());
-            // The press already remembered the state before for undo; a click without a move
-            // should not leave an empty step.
-            if self.history.last() == Some(&self.doc) {
-                self.history.pop();
-            }
+            cx.notify();
+        }
+        // A click without a move changes nothing: no undo step, and what was undone can still
+        // be redone.
+        if let Some(before) = self.before_drag.take()
+            && before != self.doc
+        {
+            self.remember(before);
             self.save(cx);
         }
     }
 
     fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
         let at = self
             .to_skin(window.mouse_position())
             .unwrap_or((10.0, 10.0));
@@ -733,22 +856,35 @@ impl SkinEditor {
                 .extension()
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
-            let Ok(name) = doc::import_file(&self.folder, path) else {
+            if !matches!(
+                ext.as_str(),
+                "png" | "svg" | "jpg" | "jpeg" | "webp" | "gif" | "ttf" | "otf"
+            ) {
+                self.status = Some(
+                    crate::i18n::t(
+                        "Qui vanno immagini (PNG, SVG, JPG, WebP, GIF) e font (TTF, OTF).",
+                    )
+                    .into(),
+                );
                 continue;
+            }
+            let name = match doc::import_file(&self.folder, path) {
+                Ok(name) => name,
+                Err(e) => {
+                    self.status = Some(
+                        crate::tr!(
+                            "Non riesco a copiare il file: {e}",
+                            "Can't copy the file: {e}"
+                        )
+                        .into(),
+                    );
+                    continue;
+                }
             };
             match ext.as_str() {
                 "png" | "svg" | "jpg" | "jpeg" | "webp" | "gif" => {
-                    let size = image::image_dimensions(path)
-                        .map(|(w, h)| (f64::from(w).min(400.0), f64::from(h).min(400.0)))
-                        .unwrap_or((60.0, 60.0));
-                    let element = json!({
-                        "type": "image",
-                        "at": [at.0.round(), at.1.round()],
-                        "size": [size.0.round(), size.1.round()],
-                        "src": name,
-                    });
-                    self.change(cx, |this| this.elements_mut().push(element));
-                    self.selected = Some(self.elements().len() - 1);
+                    let size = doc::picture_size(path, self.skin_size());
+                    self.add_picture(name, (f64::from(at.0), f64::from(at.1)), size, cx);
                 }
                 "ttf" | "otf" => {
                     self.change(cx, |this| {
@@ -761,8 +897,9 @@ impl SkinEditor {
                         }
                     });
                     self.status = Some(
-                        format!(
-                            "Font aggiunto: {name}. Scrivi il nome della sua famiglia in \"Font\"."
+                        crate::tr!(
+                            "Font aggiunto: {name}. Scrivi il nome della sua famiglia in \"Font\".",
+                            "Font added: {name}. Write its family name in \"Font\"."
                         )
                         .into(),
                     );
@@ -774,7 +911,7 @@ impl SkinEditor {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
+        if self.editing.is_some() || !matches!(self.drag, Drag::None) {
             return;
         }
         let k = &event.keystroke;
@@ -791,8 +928,10 @@ impl SkinEditor {
                 }
             }
             "escape" => {
-                self.selected = None;
-                self.popup = None;
+                // One thing at a time: the menu, the colours, then the selection.
+                if self.popup.take().is_none() && self.color_open.take().is_none() {
+                    self.selected = None;
+                }
                 cx.notify();
             }
             "z" if command && k.modifiers.shift => self.redo(cx),
@@ -843,6 +982,7 @@ impl SkinEditor {
     }
 
     fn export(&mut self, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
         if self.problem.is_some() {
             self.status = Some(crate::i18n::t("Prima sistema l'errore della skin.").into());
             cx.notify();
@@ -857,18 +997,21 @@ impl SkinEditor {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "skin".into());
         let start = dirs::document_dir().unwrap_or_else(|| self.folder.clone());
+        // Characters Windows does not take in a file's name.
+        let name = name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
         let answer = cx.prompt_for_new_path(&start, Some(&format!("{name}.lumiskin")));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(mut path))) = answer.await else {
                 return;
             };
             if path.extension().is_none_or(|e| e != "lumiskin") {
-                path.set_extension("lumiskin");
+                // Added, not swapped: "Skin 1.2" is not a name with the extension "2".
+                path.as_mut_os_string().push(".lumiskin");
             }
             let _ = this.update(cx, |this, cx| {
                 this.status = Some(match doc::export(&this.folder, &path) {
-                    Ok(()) => format!("Esportata: {}", path.display()).into(),
-                    Err(e) => format!("Non riesco a esportare: {e}").into(),
+                    Ok(()) => crate::tr!("Esportata: {}", "Exported: {}", path.display()).into(),
+                    Err(e) => crate::tr!("Non riesco a esportare: {e}", "Can't export: {e}").into(),
                 });
                 cx.notify();
             });
@@ -878,16 +1021,30 @@ impl SkinEditor {
 
     /// Installs the skin as it is now and puts it on the mini player.
     fn use_skin(&mut self, cx: &mut Context<Self>) {
+        self.finish_editing(cx);
         if self.problem.is_some() {
             self.status = Some(crate::i18n::t("Prima sistema l'errore della skin.").into());
             cx.notify();
             return;
         }
-        let _ = self.write_preview(cx);
+        if let Err(e) = self.write_preview(cx) {
+            log::warn!("skin preview: {e}");
+        }
         let file = std::env::temp_dir().join(format!("lumifi-{}.lumiskin", std::process::id()));
-        let result = doc::export(&self.folder, &file)
-            .map_err(|e| e.to_string())
-            .and_then(|()| skin::install(&file).map_err(|e| e.0));
+        let installed = self
+            .folder
+            .strip_prefix(skin::skins_dir())
+            .ok()
+            .and_then(|f| f.to_str())
+            .filter(|f| !f.is_empty())
+            .map(str::to_owned);
+        let result = match installed {
+            // Opened from the installed ones: it is already in its place.
+            Some(folder) => Ok(folder),
+            None => doc::export(&self.folder, &file)
+                .map_err(|e| e.to_string())
+                .and_then(|()| skin::install_again(&file).map_err(|e| e.0)),
+        };
         let _ = std::fs::remove_file(&file);
         match result {
             Ok(folder) => {
@@ -903,7 +1060,11 @@ impl SkinEditor {
                 skin::active(cx).update(cx, |a, cx| a.reload(cx));
                 self.status = Some(crate::i18n::t("Installata e messa sul mini player.").into());
             }
-            Err(e) => self.status = Some(format!("Non riesco a installarla: {e}").into()),
+            Err(e) => {
+                self.status = Some(
+                    crate::tr!("Non riesco a installarla: {e}", "Can't install it: {e}").into(),
+                )
+            }
         }
         cx.notify();
     }
@@ -942,8 +1103,10 @@ impl SkinEditor {
                 if folder.join("skin.json").is_file() {
                     this.open(folder, cx);
                 } else {
-                    this.status =
-                        Some("In questa cartella non c'è una skin (manca skin.json).".into());
+                    this.status = Some(
+                        crate::i18n::t("In questa cartella non c'è una skin (manca skin.json).")
+                            .into(),
+                    );
                     cx.notify();
                 }
             });
@@ -1127,18 +1290,31 @@ impl SkinEditor {
                         .child(label),
                 )
                 .when(selected, |d| {
-                    d.child(small(("ed-up", i), "triangle-up").on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| this.reorder(i, true, cx)),
-                    ))
-                    .child(small(("ed-down", i), "triangle-down").on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| this.reorder(i, false, cx)),
-                    ))
-                    .child(small(("ed-dup", i), "plus").on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| this.duplicate(i, cx)),
-                    ))
-                    .child(small(("ed-del", i), "trash").on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| this.remove(i, cx)),
-                    ))
+                    d.child(small(("ed-up", i), "triangle-up").on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.reorder(i, true, cx)
+                        },
+                    )))
+                    .child(small(("ed-down", i), "triangle-down").on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.reorder(i, false, cx)
+                        },
+                    )))
+                    .child(small(("ed-dup", i), "plus").on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.duplicate(i, cx)
+                        },
+                    )))
+                    .child(small(("ed-del", i), "trash").on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            // Not to the row too: it would select the element just taken away.
+                            cx.stop_propagation();
+                            this.remove(i, cx)
+                        },
+                    )))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.finish_editing(cx);
@@ -1293,6 +1469,11 @@ impl SkinEditor {
         let radius = skin.as_ref().map(|s| s.corner_radius).unwrap_or(0.0);
         let frame = self.frame.clone();
         let room = self.room.clone();
+        let this = cx.weak_entity();
+        let outline = skin
+            .as_ref()
+            .and_then(|s| doc::outline(&s.shape, (s.width, s.height)));
+        let line = theme.accent;
         div()
             .id("ed-room")
             .flex_1()
@@ -1308,7 +1489,22 @@ impl SkinEditor {
             .on_mouse_move(cx.listener(Self::move_canvas))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.release_canvas(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.release_canvas(cx)))
-            .child(gpui::canvas(move |b, _, _| room.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
+            .child(
+                gpui::canvas(
+                    move |b, _, cx| {
+                        // The zoom comes from it: draw again when it changes.
+                        if room.replace(Some(b)) != Some(b) {
+                            let this = this.clone();
+                            cx.defer(move |cx| {
+                                let _ = this.update(cx, |_, cx| cx.notify());
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .child(
                 div()
                     .relative()
@@ -1321,7 +1517,30 @@ impl SkinEditor {
                     .children(background_image.map(|p| {
                         img(p).absolute().size_full().rounded(px(radius * z)).object_fit(ObjectFit::Fill)
                     }))
-                    .children(layers),
+                    .children(layers)
+                    // A skin with its own shape: where the window is cut.
+                    .children(outline.map(|points| {
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |b, _, window, _| {
+                                let mut path = gpui::PathBuilder::stroke(px(1.5));
+                                for (i, (x, y)) in points.iter().enumerate() {
+                                    let at = b.origin + gpui::point(px(x * z), px(y * z));
+                                    if i == 0 {
+                                        path.move_to(at);
+                                    } else {
+                                        path.line_to(at);
+                                    }
+                                }
+                                path.close();
+                                if let Ok(path) = path.build() {
+                                    window.paint_path(path, line);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .size_full()
+                    })),
             )
             // How the skin looks without and with the mouse over the player.
             .child(
@@ -1358,27 +1577,29 @@ impl SkinEditor {
                     .left(px(14.))
                     .text_size(px(11.))
                     .text_color(theme.faint)
-                    .child(format!(
+                    .child(crate::tr!(
                         "{}% · frecce per spostare di 1 (Maiusc: 10) · Alt mentre trascini: senza calamita · trascina qui immagini e font",
+                        "{}% · arrows move by 1 (Shift: 10) · Alt while dragging: no snapping · drop pictures and fonts here",
                         (z * 100.0).round()
                     )),
             )
     }
 
     fn inspector(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, fields): (SharedString, Vec<Field>) = match self.selected {
+        let chosen = self.selected.and_then(|i| self.elements().get(i));
+        let (title, fields): (SharedString, Vec<Field>) = match chosen {
             None => (crate::i18n::t("La skin").into(), doc::SKIN_FIELDS.to_vec()),
-            Some(i) => {
-                let kind = self.elements()[i]
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                (doc::type_label(kind).into(), doc::fields(kind))
+            Some(element) => {
+                let kind = element.get("type").and_then(Value::as_str).unwrap_or("");
+                (
+                    crate::i18n::t(doc::type_label(kind)).into(),
+                    doc::fields(kind),
+                )
             }
         };
         let rows = fields.into_iter().map(|field| {
             let f = FieldRef {
-                element: self.selected,
+                element: self.selected.filter(|_| chosen.is_some()),
                 field,
             };
             self.field_row(f, theme, cx)
@@ -1454,16 +1675,13 @@ impl SkinEditor {
             }
         };
         let control: AnyElement = match f.field.kind {
-            FieldKind::Number { min, max, step } => {
-                let current = value.replace(',', ".").parse::<f64>().ok();
+            FieldKind::Number { step, .. } => {
                 let bump = move |dir: f64| {
                     move |this: &mut Self,
                           _: &ClickEvent,
                           _: &mut Window,
                           cx: &mut Context<Self>| {
-                        let n = (current.unwrap_or(0.0) + dir * f64::from(step))
-                            .clamp(f64::from(min), f64::from(max));
-                        this.set_value(f, Some(json!(n)), cx);
+                        this.bump(f, dir * f64::from(step), cx)
                     }
                 };
                 let stepper = |part: &str, label: &'static str| {
@@ -1504,7 +1722,7 @@ impl SkinEditor {
                     .cursor_pointer()
                     .child(switch(on, theme))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_value(f, Some(json!(!on)), cx)
+                        this.pick(f, Some(json!(!on)), cx)
                     }))
                     .into_any_element()
             }
@@ -1553,18 +1771,22 @@ impl SkinEditor {
                     segments(theme)
                         .children(options.iter().map(|(v, label)| {
                             let v = *v;
-                            segment(id(&format!("seg-{v}")), *label, v == current, theme).on_click(
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.set_value(f, Some(json!(v)), cx)
-                                }),
+                            segment(
+                                id(&format!("seg-{v}")),
+                                crate::i18n::t(label),
+                                v == current,
+                                theme,
                             )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| this.pick(f, Some(json!(v)), cx),
+                            ))
                         }))
                         .into_any_element()
                 } else {
                     let label = options
                         .iter()
                         .find(|(v, _)| *v == current)
-                        .map(|(_, l)| *l)
+                        .map(|(_, l)| crate::i18n::t(l))
                         .unwrap_or(current)
                         .to_owned();
                     field_box(
@@ -1611,9 +1833,11 @@ impl SkinEditor {
                     self.button(id("pick"), crate::i18n::t("Scegli…"), theme)
                         .px(px(8.))
                         .h(px(26.))
-                        .on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_file(f, cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.choose_file(cx, move |this, name, _, cx| {
+                                this.set_value(f, Some(json!(name)), cx)
+                            })
+                        })),
                 )
                 .when(!value.is_empty() && key != "src", |d| {
                     d.child(
@@ -1628,7 +1852,7 @@ impl SkinEditor {
                             .hover(|d| d.bg(theme.hover))
                             .child(icon("close", 9., theme.muted))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.set_value(f, None, cx)
+                                this.pick(f, None, cx)
                             })),
                     )
                 })
@@ -1652,7 +1876,7 @@ impl SkinEditor {
                         .bg(color)
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_value(f, Some(json!(*c)), cx)
+                            this.pick(f, Some(json!(*c)), cx)
                         }))
                 }))
         });
@@ -1671,7 +1895,7 @@ impl SkinEditor {
                         div()
                             .text_size(px(12.))
                             .text_color(theme.muted)
-                            .child(f.field.label),
+                            .child(crate::i18n::t(f.field.label)),
                     )
                     .child(control),
             )
@@ -1704,23 +1928,32 @@ impl SkinEditor {
                 let FieldKind::Choice(options) = f.field.kind else {
                     return None;
                 };
-                let current = self.text_of(f);
+                let mut current = self.text_of(f);
+                if current.is_empty()
+                    && let Some((first, _)) = options.first()
+                {
+                    current = (*first).to_owned();
+                }
                 (
                     *at,
                     options
                         .iter()
                         .map(|(v, label)| {
                             let v = *v;
-                            item(format!("ed-pick-{v}").into(), (*label).into(), current == v)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.popup = None;
-                                    if v.is_empty() {
-                                        this.set_value(f, None, cx)
-                                    } else {
-                                        this.set_value(f, Some(json!(v)), cx)
-                                    }
-                                }))
-                                .into_any_element()
+                            item(
+                                format!("ed-pick-{v}").into(),
+                                crate::i18n::t(label).into(),
+                                current == v,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.popup = None;
+                                if v.is_empty() {
+                                    this.pick(f, None, cx)
+                                } else {
+                                    this.pick(f, Some(json!(v)), cx)
+                                }
+                            }))
+                            .into_any_element()
                         })
                         .collect(),
                 )
@@ -1731,12 +1964,16 @@ impl SkinEditor {
                     .iter()
                     .map(|(kind, label)| {
                         let kind = *kind;
-                        item(format!("ed-add-{kind}").into(), (*label).into(), false)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.popup = None;
-                                this.add(kind, cx)
-                            }))
-                            .into_any_element()
+                        item(
+                            format!("ed-add-{kind}").into(),
+                            crate::i18n::t(label).into(),
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.popup = None;
+                            this.add(kind, cx)
+                        }))
+                        .into_any_element()
                     })
                     .collect(),
             ),
@@ -1831,6 +2068,7 @@ fn draw_element(
             .child(match cover {
                 Some(image) => img(image)
                     .size_full()
+                    .rounded(px(radius * z))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
                 None => icon("waves", 24. * z, theme.on_accent).into_any_element(),
@@ -1888,7 +2126,7 @@ fn draw_element(
                         .h(px(bar.thickness * z))
                         .relative()
                         .rounded(px(bar.radius * z))
-                        .bg(bar.track)
+                        .when(bar.track_image.is_none(), |d| d.bg(bar.track))
                         .children(
                             bar.track_image
                                 .clone()
@@ -1901,8 +2139,15 @@ fn draw_element(
                                 .left_0()
                                 .h_full()
                                 .w(gpui::relative(fraction))
-                                .rounded(px(bar.radius * z))
-                                .bg(bar.fill),
+                                .map(|d| match &bar.fill_image {
+                                    Some(path) => d.overflow_hidden().child(
+                                        img(path.clone())
+                                            .h_full()
+                                            .w(px(doc::element_box(e).2 * z))
+                                            .object_fit(ObjectFit::Fill),
+                                    ),
+                                    None => d.rounded(px(bar.radius * z)).bg(bar.fill),
+                                }),
                         )
                         .children(bar.knob.as_ref().map(|k| {
                             let s = k.size * z;
@@ -1912,8 +2157,7 @@ fn draw_element(
                                 .left(gpui::relative(fraction))
                                 .ml(px(-s / 2.))
                                 .size(px(s))
-                                .rounded_full()
-                                .bg(k.color)
+                                .when(k.image.is_none(), |d| d.rounded_full().bg(k.color))
                                 .children(
                                     k.image
                                         .clone()
@@ -1991,6 +2235,10 @@ fn draw_element(
 impl Render for SkinEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(window, cx);
+        // Done typing: the keys (arrows, Canc, Ctrl+Z) are the editor's again.
+        if self.editing.is_none() && !self.focus.is_focused(window) {
+            window.focus(&self.focus);
+        }
         let stop = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
         let window_button = |id: &'static str, icon_name: &'static str, close: bool| {
             let group = SharedString::from(format!("{id}-group"));
@@ -2056,8 +2304,12 @@ impl Render for SkinEditor {
                         .on_click(|_, window, _| window.zoom_window()),
                 )
                 .child(
-                    window_button("ed-win-close", "win-close", true)
-                        .on_click(|_, window, _| window.remove_window()),
+                    window_button("ed-win-close", "win-close", true).on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.finish_editing(cx);
+                            window.remove_window()
+                        },
+                    )),
                 )
             });
         div()

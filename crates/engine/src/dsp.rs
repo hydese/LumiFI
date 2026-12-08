@@ -3,6 +3,8 @@
 
 use std::f64::consts::PI;
 
+use crate::output::MAX_CHANNELS;
+
 // Equalizer ---------------------------------------------------------------------------------
 
 /// Centre frequencies of the ten bands, in hertz.
@@ -508,6 +510,115 @@ impl Resampler {
     }
 }
 
+// Speed -------------------------------------------------------------------------------------
+
+/// Plays a hair faster or slower (a jam catching up with the others). Works on the audio thread,
+/// frame by frame; at normal speed the samples pass untouched, and it goes in and out of the
+/// change without a click.
+pub struct Varispeed {
+    /// The four frames around the point played: it lies between the second and the third.
+    around: [[f32; MAX_CHANNELS]; 4],
+    /// The last frame played.
+    last: [f32; MAX_CHANNELS],
+    frac: f64,
+    speed: f64,
+    active: bool,
+    /// Frames of `around` still to play as they are, back at normal speed.
+    tail: usize,
+}
+
+impl Default for Varispeed {
+    fn default() -> Self {
+        Self {
+            around: [[0.0; MAX_CHANNELS]; 4],
+            last: [0.0; MAX_CHANNELS],
+            frac: 0.0,
+            speed: 1.0,
+            active: false,
+            tail: 0,
+        }
+    }
+}
+
+impl Varispeed {
+    /// Fills `out` (one frame) at `speed`, taking frames from `pop` (false: none ready). Returns
+    /// how many it took, or `None` when there were none.
+    pub fn frame(
+        &mut self,
+        speed: f64,
+        out: &mut [f32],
+        mut pop: impl FnMut(&mut [f32]) -> bool,
+    ) -> Option<u64> {
+        let ch = out.len();
+        let mut taken = 0;
+        if self.tail > 0 {
+            out.copy_from_slice(&self.around[4 - self.tail][..ch]);
+            self.tail -= 1;
+            self.last[..ch].copy_from_slice(out);
+            return Some(0);
+        }
+        if !self.active {
+            if speed == 1.0 {
+                if !pop(out) {
+                    return None;
+                }
+                self.last[..ch].copy_from_slice(out);
+                return Some(1);
+            }
+            self.around[0] = self.last;
+            for i in 1..4 {
+                if !pop(&mut self.around[i][..ch]) {
+                    // The end: what was taken goes out as it is.
+                    let got = i - 1;
+                    if got == 0 {
+                        return None;
+                    }
+                    self.around.copy_within(1..=got, 4 - got);
+                    self.tail = got;
+                    out.copy_from_slice(&self.around[4 - got][..ch]);
+                    self.last[..ch].copy_from_slice(out);
+                    self.tail -= 1;
+                    return Some(got as u64);
+                }
+                taken += 1;
+            }
+            self.active = true;
+            self.frac = 0.0;
+        }
+        let t = self.frac as f32;
+        for (c, sample) in out.iter_mut().enumerate() {
+            // A cubic through the four frames (Catmull-Rom).
+            let [a, b, d, e] = self.around.map(|f| f[c]);
+            *sample = b + 0.5
+                * t
+                * (d - a + t * (2.0 * a - 5.0 * b + 4.0 * d - e + t * (3.0 * (b - d) + e - a)));
+        }
+        self.last[..ch].copy_from_slice(out);
+        if speed != 1.0 {
+            self.speed = speed;
+        }
+        self.frac += self.speed;
+        while self.frac >= 1.0 {
+            self.frac -= 1.0;
+            self.around.copy_within(1.., 0);
+            if !pop(&mut self.around[3][..ch]) {
+                // The end: the two frames left go out as they are.
+                self.around.copy_within(1..3, 2);
+                self.active = false;
+                self.tail = 2;
+                return Some(taken);
+            }
+            taken += 1;
+        }
+        // Back to normal speed as soon as the point falls on a frame (a few ms).
+        if speed == 1.0 && self.frac <= (self.speed - 1.0).abs() + 1e-6 {
+            self.active = false;
+            self.tail = 3;
+        }
+        Some(taken)
+    }
+}
+
 // ReplayGain --------------------------------------------------------------------------------
 
 /// Which ReplayGain value to use.
@@ -577,6 +688,54 @@ mod tests {
 
     fn rms(x: &[f32]) -> f32 {
         (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn a_change_of_speed_takes_the_right_frames_without_clicks() {
+        for speed in [0.995, 1.005] {
+            let mut v = Varispeed::default();
+            let mut n = 0u32;
+            let mut pop = |f: &mut [f32]| {
+                f.fill((n as f32 * 0.05).sin());
+                n += 1;
+                true
+            };
+            let (mut out, mut previous) = ([0.0f32; 2], 0.0f32);
+            let mut taken = 0;
+            for i in 0..48_000 {
+                // Normal, then nudged for half a second, then normal again.
+                let now = if (12_000..36_000).contains(&i) {
+                    speed
+                } else {
+                    1.0
+                };
+                taken += v.frame(now, &mut out, &mut pop).unwrap();
+                assert!((out[0] - previous).abs() < 0.055, "a click at {i}");
+                previous = out[0];
+            }
+            let expected = 48_000.0 + 24_000.0 * (speed - 1.0);
+            assert!(
+                (taken as f64 - expected).abs() < 6.0,
+                "{taken} for {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn at_normal_speed_nothing_changes_and_the_end_is_heard() {
+        let mut left = vec![0.4f32, 0.3, 0.2, 0.1];
+        let mut v = Varispeed::default();
+        let mut out = [0.0f32; 1];
+        let mut pop = |f: &mut [f32]| left.pop().map(|x| f.fill(x)).is_some();
+        assert_eq!(v.frame(1.0, &mut out, &mut pop), Some(1));
+        assert_eq!(out, [0.1]);
+        // Nudged with three frames left: they all come out, then silence.
+        let mut heard = 0;
+        while v.frame(1.005, &mut out, &mut pop).is_some() {
+            heard += 1;
+            assert!(heard < 10);
+        }
+        assert_eq!(heard, 3);
     }
 
     #[test]

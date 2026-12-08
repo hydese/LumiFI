@@ -76,6 +76,8 @@ pub struct Jam {
     last_ping: i64,
     /// No new correction before this (local ms): the last one needs time to show.
     settle_until: i64,
+    /// The track plays a hair faster or slower, to get in step.
+    nudged: bool,
     /// The item open in the player.
     opened: Option<String>,
     /// When the playing item arrived (local ms).
@@ -142,6 +144,7 @@ impl Jam {
             pings: 0,
             last_ping: 0,
             settle_until: 0,
+            nudged: false,
             opened: None,
             item_since: 0,
             ended_sent: None,
@@ -223,6 +226,22 @@ impl Jam {
                 }
             });
         }));
+    }
+
+    /// Joins the jam of a link opened from outside. Already in one: it stays there and says so.
+    pub fn join_link(&mut self, code: &str, cx: &mut Context<Self>) {
+        if self.status == Status::Off {
+            self.join(code, cx);
+        } else if self.code.as_deref() != Some(code) {
+            self.notice = Some(
+                crate::tr!(
+                    "Sei già in una Jam: esci, poi entra con il codice {code}.",
+                    "You are already in a Jam: leave it, then join with the code {code}."
+                )
+                .into(),
+            );
+            cx.notify();
+        }
     }
 
     /// Joins the jam with this code (or link).
@@ -437,6 +456,7 @@ impl Jam {
                     opening: same && p.is_loading(),
                     running: same && p.is_loaded() && !p.is_paused(),
                     position: p.position().as_millis() as i64,
+                    nudged: self.nudged,
                 },
                 end,
                 same && p.is_finished(),
@@ -453,6 +473,7 @@ impl Jam {
             }
             // Finished but the jam went back (a seek): open again below.
             if target.position >= end - 1500 {
+                self.nudge(0, cx);
                 return;
             }
         }
@@ -471,8 +492,15 @@ impl Jam {
         if action != Action::Nothing {
             log::debug!("jam: {action:?} (target {target:?}, local {local:?})");
         }
+        self.nudge(
+            match action {
+                Action::Nudge(millionths) => millionths,
+                _ => 0,
+            },
+            cx,
+        );
         match action {
-            Action::Nothing => {}
+            Action::Nothing | Action::Nudge(_) => {}
             Action::Open(ms) => {
                 let position = Duration::from_millis(ms.max(0) as u64);
                 log::info!(
@@ -503,6 +531,14 @@ impl Jam {
                 self.resume_after(ms, cx);
                 self.settle_until = at + ms + 600;
             }
+        }
+    }
+
+    fn nudge(&mut self, millionths: i32, cx: &mut Context<Self>) {
+        let on = millionths != 0;
+        if on || self.nudged {
+            self.nudged = on;
+            crate::playback::playback(cx).read(cx).jam_nudge(millionths);
         }
     }
 

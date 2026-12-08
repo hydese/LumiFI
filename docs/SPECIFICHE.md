@@ -263,3 +263,10 @@ Proposte di interfaccia: https://claude.ai/artifact/QFMyBe8ADRjPBmhuPZGjZj
 - Nella Jam la coda personale viene messa da parte e torna all'uscita; casuale, ripeti e riordino sono bloccati; Play a Jam vuota fa partire per tutti il brano mostrato.
 - Deciso da Leo (8/12): nella 0.14 anche la versione Mac, se possibile; i bug dell'editor delle skin li cerca Claude sul PC di Leo.
 - Spotify Connect (Leo, 8/12): collegandosi a un dispositivo a volte dà errore e riprovando va; uscendo da Connect LumiFi crasha.
+- Connect, causa trovata nel log del 2/12: LumiFi gestiva i comandi uno alla volta e restava occupato ad aspettare la rete; il ritorno su LumiFi dava "410 Gone", poi una notizia vecchia lo rimetteva in pausa. Ora comandi, invii e richieste in arrivo sono separati, si riprova da soli, le notizie vecchie sono ignorate per 5 s e i brani remoti si aprono in sottofondo. Il crash all'uscita da Connect NON è mai comparso nel log (probabile blocco della finestra): da confermare con un secondo dispositivo.
+- Editor delle skin: corretti il crash eliminando l'elemento in cima, selezione, annulla/ripeti, valori scritti, trascinamento, immagini, esportazione, "Usa questa skin" che creava copie, traduzioni.
+- Jam: ritocco di velocità ±0,5% tra 40 ms e 0,5 s di scarto (`Varispeed` in `dsp.rs`); link `lumifi://jam/CODICE` registrati dall'installer e dal Mac. Gira un solo LumiFi alla volta: il secondo passa file e link al primo (`handoff.rs`).
+- Coda (Leo, 8/12): col mouse su un brano la riga si attenua e sulla copertina compare play (pausa sul brano che suona).
+- Mac: la release pubblica anche `LumiFi-macos-arm64.dmg` (solo Apple Silicon, firma ad hoc). Su Mac l'aggiornamento apre la pagina della release. Mai provata su un Mac vero.
+- La release avvia LumiFi una volta su Windows e su Mac prima di pubblicare e conserva una foto dello schermo nella run.
+- Uscita senza anteprima sul PC di Leo (scelta sua). Da provare: Connect con un altro dispositivo, editor delle skin, Jam con un amico, Mac.

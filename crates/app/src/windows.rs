@@ -157,6 +157,19 @@ pub fn open_settings(section: Option<Section>, cx: &mut App) {
     }
 }
 
+/// Shows the jam: the library, with the queue open on it.
+pub fn show_jam(cx: &mut App) {
+    if windows(cx).library.is_none() {
+        toggle_library(cx);
+    }
+    if let Some(handle) = windows(cx).library {
+        let _ = handle.update(cx, |view, window, cx| {
+            view.show_jam(cx);
+            window.activate_window();
+        });
+    }
+}
+
 /// Puts the keyboard in the library's search field.
 pub fn focus_search(cx: &mut App) {
     if let Some(handle) = windows(cx).library {

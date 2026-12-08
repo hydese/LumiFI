@@ -19,7 +19,7 @@ mod player;
 mod source;
 pub mod spectrum;
 
-pub use engine::{Engine, Loaded};
+pub use engine::{Engine, Loaded, Opened};
 pub use error::{EngineError, Result};
 pub use player::Player;
 pub use source::{

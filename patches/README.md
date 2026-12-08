@@ -8,4 +8,5 @@
 - **librespot-core 0.8.0** (Spotify). Upstream ends the whole program (`exit(1)`) when the
   account isn't Premium; for LumiFi that would close the player. The only change is in
   `check_catalogue` in `src/session.rs`: it logs instead, and LumiFi reads the account type
-  itself and signs out with a message.
+  itself and signs out with a message. And in `src/dealer/manager.rs`, the dealer can be started
+  again after a failed start or a `close` (upstream leaves it without a builder).

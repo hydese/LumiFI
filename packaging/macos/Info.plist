@@ -13,6 +13,14 @@
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>it</string>
+  <key>CFBundleIconFile</key><string>LumiFi</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>com.hydese.lumifi</string>
+      <key>CFBundleURLSchemes</key><array><string>lumifi</string></array>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

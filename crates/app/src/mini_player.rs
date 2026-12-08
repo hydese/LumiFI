@@ -825,14 +825,17 @@ fn button(
 }
 
 impl MiniPlayer {
-    fn cover(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+    /// The cover, with its own corners: gpui clips only to rectangles.
+    fn cover(&self, radius: gpui::Pixels, theme: &Theme, cx: &Context<Self>) -> AnyElement {
         match self.playback.read(cx).now().and_then(|n| n.cover.clone()) {
             Some(cover) => img(cover)
                 .size_full()
+                .rounded(radius)
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => div()
                 .size_full()
+                .rounded(radius)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1523,7 +1526,7 @@ impl MiniPlayer {
                         .id("tiny-cover")
                         .absolute()
                         .inset_0()
-                        .child(self.cover(theme, cx)),
+                        .child(self.cover(px(0.), theme, cx)),
                     cx,
                 ),
             )
@@ -1689,7 +1692,7 @@ impl MiniPlayer {
                         .id("square-cover")
                         .absolute()
                         .inset_0()
-                        .child(self.cover(theme, cx)),
+                        .child(self.cover(px(0.), theme, cx)),
                     cx,
                 ),
             )

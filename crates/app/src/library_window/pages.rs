@@ -697,7 +697,7 @@ impl LibraryWindow {
                             )
                             .child(div().text_color(theme.muted).child(format!(
                                 "{count} {}",
-                                if count == 1 { "brano" } else { "brani" }
+                                crate::i18n::t(if count == 1 { "brano" } else { "brani" })
                             )))
                             .when(count > 0, |d| {
                                 d.child(
@@ -1151,7 +1151,7 @@ impl LibraryWindow {
                             .child(
                                 div()
                                     .text_size(px(36.))
-                                    .line_height(px(42.))
+                                    .line_height(px(47.))
                                     .font_weight(FontWeight::BOLD)
                                     .line_clamp(2)
                                     .child(title),

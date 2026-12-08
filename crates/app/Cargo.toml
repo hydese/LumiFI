@@ -29,6 +29,7 @@ symphonia.workspace = true
 librespot-core = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-audio = { version = "0.8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-protocol = "0.8"
+parking_lot = "0.12"
 protobuf = "3.7"
 http = "1"
 bytes = "1"

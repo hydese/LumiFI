@@ -60,6 +60,39 @@ pub fn cover(path: Option<&Path>, size: Option<f32>, radius: f32, theme: &Theme)
     }
 }
 
+/// A queue row's cover: with the mouse on the row (`group`) it darkens and shows what a click
+/// does, "play" or "pause".
+pub fn cover_with_action(
+    path: Option<&Path>,
+    size: f32,
+    radius: f32,
+    action: &'static str,
+    group: &SharedString,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(cover(path, Some(size), radius, theme))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius))
+                .bg(gpui::rgba(0x0000008c))
+                .opacity(0.)
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .child(icon(action, 18., gpui::rgb(0xffffff))),
+        )
+}
+
+/// How much a queue row's text fades under the mouse.
+pub const HOVERED_TEXT: f32 = 0.65;
+
 /// The round accent button shown over covers under the mouse.
 pub fn play_dot(size: f32, theme: &Theme) -> gpui::Div {
     div()

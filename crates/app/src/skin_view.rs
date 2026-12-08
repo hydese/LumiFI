@@ -150,7 +150,7 @@ impl MiniPlayer {
                         .size_full()
                         .rounded(u(*radius))
                         .overflow_hidden()
-                        .child(self.cover(theme, cx)),
+                        .child(self.cover(px(radius * self.scale), theme, cx)),
                     cx,
                 )
                 .into_any_element(),

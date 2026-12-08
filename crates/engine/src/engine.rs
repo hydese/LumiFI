@@ -7,15 +7,15 @@
 //! pause is resampled so the music does not stop.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, StreamTrait};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::dsp::{EqSettings, Equalizer, ReplayGain, Resampler};
+use crate::dsp::{EqSettings, Equalizer, ReplayGain, Resampler, Varispeed};
 use crate::output::{self, MAX_CHANNELS};
 use crate::{Artwork, EngineError, Result, Source, TrackInfo, TrackTags};
 
@@ -33,14 +33,19 @@ pub struct Loaded {
     pub artwork: Option<Artwork>,
 }
 
+/// A track opened and already at its place, ready for [`Engine::load_opened`].
+pub struct Opened {
+    path: PathBuf,
+    start: Duration,
+    source: Source,
+}
+
 /// State shared with the audio callback and the decoder.
 struct Shared {
     paused: AtomicBool,
     volume: AtomicU32,
     /// Stream frames sent to the device since the last flush.
     played: AtomicU64,
-    /// Stream frames the decoder has queued since the last flush.
-    written: AtomicU64,
     /// Where the callback reads from; swapped on every flush.
     consumer: Mutex<Option<Consumer<f32>>>,
     eq: Mutex<EqSettings>,
@@ -49,6 +54,8 @@ struct Shared {
     scope: crate::spectrum::Scope,
     /// How long one track fades into the next, in milliseconds (0: straight on, gapless).
     crossfade_ms: AtomicU32,
+    /// How much faster (or slower) than normal it plays, in millionths.
+    nudge: AtomicI32,
 }
 
 /// One track in the stream, from the frame it starts at.
@@ -64,6 +71,8 @@ struct Timeline {
     entries: Vec<Entry>,
     /// The track to go on with when the current one ends.
     next: Option<PathBuf>,
+    /// Stream frames queued in all, once `done`.
+    written: u64,
     /// The decoder has nothing more to write.
     done: bool,
 }
@@ -79,13 +88,14 @@ struct Output {
 
 struct Decoder {
     stop: Arc<AtomicBool>,
-    handle: JoinHandle<()>,
 }
 
 pub struct Engine {
     device: Option<String>,
     output: Option<Output>,
     shared: Arc<Shared>,
+    /// Each decoder has its own: one told to stop may still be waiting for the network, and
+    /// must not touch what plays after it.
     timeline: Arc<Mutex<Timeline>>,
     decoder: Option<Decoder>,
     replaygain: ReplayGain,
@@ -107,12 +117,12 @@ impl Engine {
                 paused: AtomicBool::new(true),
                 volume: AtomicU32::new(1.0f32.to_bits()),
                 played: AtomicU64::new(0),
-                written: AtomicU64::new(0),
                 consumer: Mutex::new(None),
                 eq: Mutex::new(EqSettings::default()),
                 eq_version: AtomicU64::new(0),
                 scope: crate::spectrum::Scope::default(),
                 crossfade_ms: AtomicU32::new(0),
+                nudge: AtomicI32::new(0),
             }),
             timeline: Arc::new(Mutex::new(Timeline::default())),
             decoder: None,
@@ -181,10 +191,31 @@ impl Engine {
     /// (paused unless `play`).
     pub fn load(&mut self, path: &Path, start: Duration, play: bool) -> Result<Loaded> {
         self.stop_decoder();
+        self.load_opened(Self::open(path, start)?, play)
+    }
+
+    /// Opens `path` at `start` without playing it. For a remote track this waits for the
+    /// network: call it off the main thread, then hand the result to [`Engine::load_opened`].
+    pub fn open(path: &Path, start: Duration) -> Result<Opened> {
         let mut source = Source::open(path)?;
         if !start.is_zero() {
             source.seek(start)?;
         }
+        Ok(Opened {
+            path: path.to_path_buf(),
+            start,
+            source,
+        })
+    }
+
+    /// Like `load`, with a track already opened.
+    pub fn load_opened(&mut self, opened: Opened, play: bool) -> Result<Loaded> {
+        self.stop_decoder();
+        let Opened {
+            path,
+            start,
+            source,
+        } = opened;
         let info = source.info().clone();
         let tags = source.tags().clone();
         let artwork = source.artwork().cloned();
@@ -202,25 +233,21 @@ impl Engine {
         let capacity = rate as usize * out_channels * BUFFER_SECONDS;
         let (producer, consumer) = RingBuffer::<f32>::new(capacity);
         self.shared.paused.store(!play, Ordering::Relaxed);
+        self.set_nudge(0);
         if let Ok(mut slot) = self.shared.consumer.lock() {
             *slot = None;
             self.shared.played.store(0, Ordering::Relaxed);
-            self.shared.written.store(0, Ordering::Relaxed);
             *slot = Some(consumer);
         }
-        {
-            // What comes next is decided again by the caller after a load.
-            let mut timeline = self.timeline.lock().unwrap_or_else(|e| e.into_inner());
-            *timeline = Timeline {
-                entries: vec![Entry {
-                    path: path.to_path_buf(),
-                    start_frame: 0,
-                    start_pos: start,
-                }],
-                next: None,
-                done: false,
-            };
-        }
+        // What comes next is decided again by the caller after a load.
+        self.timeline = Arc::new(Mutex::new(Timeline {
+            entries: vec![Entry {
+                path: path.clone(),
+                start_frame: 0,
+                start_pos: start,
+            }],
+            ..Timeline::default()
+        }));
 
         let stop = Arc::new(AtomicBool::new(false));
         let job = DecodeJob {
@@ -235,12 +262,12 @@ impl Engine {
             gapless: self.gapless,
             start,
         };
-        let handle = thread::Builder::new()
+        thread::Builder::new()
             .name("lumifi-decoder".into())
             .spawn(move || job.run())?;
-        self.decoder = Some(Decoder { stop, handle });
+        self.decoder = Some(Decoder { stop });
         Ok(Loaded {
-            path: path.to_path_buf(),
+            path,
             info,
             tags,
             artwork,
@@ -274,6 +301,14 @@ impl Engine {
         self.shared.paused.store(false, Ordering::Relaxed);
     }
 
+    /// Plays faster (or slower) than normal by this many millionths: up to 1%, too little to
+    /// hear. Zero, and every `load`, goes back to normal. The position stays right.
+    pub fn set_nudge(&self, millionths: i32) {
+        self.shared
+            .nudge
+            .store(millionths.clamp(-10_000, 10_000), Ordering::Relaxed);
+    }
+
     pub fn is_paused(&self) -> bool {
         self.shared.paused.load(Ordering::Relaxed)
     }
@@ -284,9 +319,7 @@ impl Engine {
         if let Ok(mut slot) = self.shared.consumer.lock() {
             *slot = None;
         }
-        if let Ok(mut timeline) = self.timeline.lock() {
-            *timeline = Timeline::default();
-        }
+        self.timeline = Arc::new(Mutex::new(Timeline::default()));
         self.shared.paused.store(true, Ordering::Relaxed);
     }
 
@@ -333,9 +366,10 @@ impl Engine {
 
     /// True once everything decoded has been heard and nothing comes next.
     pub fn is_finished(&self) -> bool {
-        let done = self.timeline.lock().map(|t| t.done).unwrap_or(false);
-        done && self.shared.played.load(Ordering::Relaxed)
-            >= self.shared.written.load(Ordering::Relaxed)
+        let played = self.shared.played.load(Ordering::Relaxed);
+        self.timeline
+            .lock()
+            .is_ok_and(|t| t.done && played >= t.written)
     }
 
     /// The device the sound goes to, and the rate the stream runs at.
@@ -347,10 +381,10 @@ impl Engine {
 
     // Inside ----------------------------------------------------------------------------------
 
+    /// Tells the decoder to stop, without waiting: it may be reading from the network.
     fn stop_decoder(&mut self) {
         if let Some(decoder) = self.decoder.take() {
             decoder.stop.store(true, Ordering::Relaxed);
-            let _ = decoder.handle.join();
         }
     }
 
@@ -426,6 +460,7 @@ fn build_stream(
     let rate = config.stream.sample_rate;
     let mut eq_version = u64::MAX;
     let mut equalizer = Equalizer::new(&EqSettings::default(), channels, rate);
+    let mut varispeed = Varispeed::default();
     shared.scope.set_rate(rate);
     let stream = device.build_output_stream(
         config.stream,
@@ -453,15 +488,26 @@ fn build_stream(
             };
             let volume = f32::from_bits(state.volume.load(Ordering::Relaxed));
             let scope = state.scope.is_on();
+            let speed = 1.0 + f64::from(state.nudge.load(Ordering::Relaxed)) / 1e6;
             let mut played = 0_u64;
+            if state.played.load(Ordering::Relaxed) == 0 {
+                // Another track: nothing left of the one before.
+                varispeed = Varispeed::default();
+            }
             for frame in data.chunks_mut(channels) {
-                if consumer.slots() < channels {
+                let taken = varispeed.frame(speed, frame, |f| {
+                    if consumer.slots() < f.len() {
+                        return false;
+                    }
+                    for sample in f.iter_mut() {
+                        *sample = consumer.pop().unwrap_or(0.0);
+                    }
+                    true
+                });
+                let Some(taken) = taken else {
                     frame.fill(0.0);
                     continue;
-                }
-                for sample in frame.iter_mut() {
-                    *sample = consumer.pop().unwrap_or(0.0);
-                }
+                };
                 equalizer.process_frame(frame);
                 if scope {
                     state.scope.push(frame);
@@ -470,7 +516,7 @@ fn build_stream(
                 if volume != 1.0 {
                     frame.iter_mut().for_each(|sample| *sample *= volume);
                 }
-                played += 1;
+                played += taken;
             }
             state.played.fetch_add(played, Ordering::Relaxed);
         },
@@ -670,7 +716,9 @@ impl DecodeJob {
                     return;
                 }
                 written += (out.len() / channels) as u64;
-                self.shared.written.store(written, Ordering::Relaxed);
+            }
+            if self.stop.load(Ordering::Relaxed) {
+                return;
             }
             // The track ended. If the next one was fading in, it simply goes on.
             if let Some(inc) = incoming.take() {
@@ -678,7 +726,6 @@ impl DecodeJob {
                     return;
                 }
                 written += (inc.ahead.len() / channels) as u64;
-                self.shared.written.store(written, Ordering::Relaxed);
                 current = inc.track;
                 continue 'tracks;
             }
@@ -708,6 +755,7 @@ impl DecodeJob {
             }
         }
         if let Ok(mut timeline) = self.timeline.lock() {
+            timeline.written = written;
             timeline.done = true;
         }
     }

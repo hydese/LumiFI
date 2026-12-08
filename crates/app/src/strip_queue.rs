@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::library::{Library, LibraryData, library};
-use crate::library_window::parts::{cover, label};
+use crate::library_window::parts::{HOVERED_TEXT, cover_with_action, label};
 use crate::playback::{Playback, playback};
 use crate::queue_drag::QueueDrag;
 use crate::settings::settings;
@@ -277,16 +277,19 @@ impl StripQueue {
                         .cursor_pointer()
                         .when(current, |d| d.bg(theme.accent_soft))
                         .when(!current, |d| d.hover(|d| d.bg(theme.hover)))
-                        .child(cover(
+                        .child(cover_with_action(
                             info.cover.as_deref(),
-                            Some(40.0 * scale),
+                            40. * scale,
                             10. * scale,
+                            if current && playing { "pause" } else { "play" },
+                            &group,
                             &theme,
                         ))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .group_hover(group.clone(), |s| s.opacity(HOVERED_TEXT))
                                 .flex()
                                 .flex_col()
                                 .gap(u(2.))
@@ -457,10 +460,12 @@ impl StripQueue {
                 .map(|row| {
                     let item = &played[row];
                     let info = label(&data, &item.path);
+                    let group = SharedString::from(format!("strip-history-{row}"));
                     let path = item.path.clone();
                     let replay = this.clone();
                     div()
                         .id(("strip-history-row", row))
+                        .group(group.clone())
                         .w_full()
                         .h(u(ROW))
                         .px(u(8.))
@@ -470,16 +475,19 @@ impl StripQueue {
                         .rounded(u(14.))
                         .cursor_pointer()
                         .hover(|d| d.bg(theme.hover))
-                        .child(cover(
+                        .child(cover_with_action(
                             info.cover.as_deref(),
-                            Some(40.0 * scale),
+                            40. * scale,
                             10. * scale,
+                            "play",
+                            &group,
                             &theme,
                         ))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .group_hover(group.clone(), |s| s.opacity(HOVERED_TEXT))
                                 .flex()
                                 .flex_col()
                                 .gap(u(2.))

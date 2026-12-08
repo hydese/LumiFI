@@ -314,7 +314,7 @@ impl LibraryWindow {
         let no_pins = pinned.is_empty();
         let sp_section = div().flex().flex_col().gap(px(1.)).when(sp_known, |d| {
             d.child(super_folder)
-                .when(!compact && !no_pins, |d| d.child(label("FISSATE")))
+                .when(!compact && !no_pins, |d| d.child(label(crate::i18n::t("FISSATE"))))
                 .children(pinned)
                 .when(!compact && no_pins, |d| {
                     d.child(

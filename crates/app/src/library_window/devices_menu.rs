@@ -101,7 +101,7 @@ impl LibraryWindow {
             if sent.is_ok() {
                 self.playback.update(cx, |p, cx| {
                     if !p.is_paused() {
-                        p.toggle_play(cx);
+                        p.act_here(|p| p.toggle_play(cx));
                     }
                 });
             }

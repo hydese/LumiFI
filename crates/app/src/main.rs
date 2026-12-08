@@ -6,6 +6,7 @@
 mod actions;
 mod assets;
 mod eq_panel;
+mod handoff;
 mod history;
 mod i18n;
 mod jam;
@@ -68,8 +69,18 @@ fn file_url_to_path(url: &str) -> Option<PathBuf> {
 
 fn main() {
     logfile::init();
-    // Files passed on the command line (and by "Open with" on Windows).
-    let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    // Files and links passed on the command line (and by the system on Windows).
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if handoff::give(&args) {
+        return;
+    }
+    let (links, files): (Vec<String>, Vec<String>) =
+        args.into_iter().partition(|a| handoff::is_link(a));
+    let files: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
+    handoff::open(links);
 
     let app = Application::new().with_assets(assets::Assets);
     // macOS "Open with LumiFi" and double-clicked files arrive as file:// URLs, possibly before
@@ -77,6 +88,7 @@ fn main() {
     app.on_open_urls(|urls| {
         let paths = urls.iter().filter_map(|u| file_url_to_path(u)).collect();
         playback::queue_opened_paths(paths);
+        handoff::open(urls.into_iter().filter(|u| handoff::is_link(u)).collect());
     });
     app.run(move |cx: &mut App| {
         theme::install_fonts(cx);
@@ -117,6 +129,7 @@ fn main() {
         skin::install_active(cx);
         spotify::Spotify::install(cx);
         jam::install(cx);
+        handoff::install(cx);
         updates::Updates::install(check_updates, beta, cx);
 
         actions::bind_keys(cx);
