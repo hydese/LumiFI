@@ -360,22 +360,25 @@ impl Default for Settings {
 pub struct Paths;
 
 impl Paths {
+    /// Where the system keeps this kind of file, or a folder inside `LUMIFI_PROFILE` when that is
+    /// set: a separate LumiFi for trying things, which never touches the real one.
+    fn place(system: fn() -> Option<PathBuf>, name: &str) -> PathBuf {
+        match std::env::var_os("LUMIFI_PROFILE").filter(|p| !p.is_empty()) {
+            Some(profile) => PathBuf::from(profile).join(name),
+            None => system().unwrap_or_else(std::env::temp_dir).join("LumiFi"),
+        }
+    }
+
     pub fn config_dir() -> PathBuf {
-        dirs::config_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("LumiFi")
+        Self::place(dirs::config_dir, "config")
     }
 
     pub fn data_dir() -> PathBuf {
-        dirs::data_local_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("LumiFi")
+        Self::place(dirs::data_local_dir, "data")
     }
 
     pub fn cache_dir() -> PathBuf {
-        dirs::cache_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("LumiFi")
+        Self::place(dirs::cache_dir, "cache")
     }
 
     fn settings_file() -> PathBuf {

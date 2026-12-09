@@ -999,7 +999,7 @@ impl Render for LibraryWindow {
                     .min_h_0()
                     .child(body),
             )
-            .child(self.render_player_bar(&theme, compact, cx))
+            .child(self.render_player_bar(&theme, window, cx))
             .children(self.render_overlays(&theme, cx))
     }
 }
@@ -1298,9 +1298,12 @@ impl LibraryWindow {
     fn render_player_bar(
         &self,
         theme: &Theme,
-        compact: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let width = f32::from(window.viewport_size().width);
+        // A little before the rest of the library: the buttons need the room.
+        let compact = width < 1000.;
         let playback = self.playback.read(cx);
         let show_quality = self.settings.read(cx).value.show_quality;
         // Another device is playing Spotify: the bar shows it and controls it.
@@ -1484,6 +1487,12 @@ impl LibraryWindow {
                 ))
         };
 
+        // The middle takes what the buttons on the right leave on both sides, so play stays in the
+        // centre of the window; below about 860 there is no room for that and the title gives way.
+        let room = width - 2. * (14. + 14. + 20.);
+        let side = if compact { 282. } else { 340. };
+        let middle = (room * 0.4).min(room - 2. * side).max(204.);
+
         // A pill floating over the library, the cover's colour showing through a little.
         div()
             .h(px(PLAYER_BAR_HEIGHT))
@@ -1638,7 +1647,7 @@ impl LibraryWindow {
             // Controls and progress.
             .child(
                 div()
-                    .w(gpui::relative(if compact { 0.3 } else { 0.38 }))
+                    .w(px(middle))
                     .flex_none()
                     .flex()
                     .flex_col()
@@ -1746,7 +1755,6 @@ impl LibraryWindow {
                 div()
                     .flex_1()
                     .flex_basis(px(0.))
-                    .pr(px(if compact { 4. } else { 12. }))
                     .flex()
                     .items_center()
                     .justify_end()
@@ -1817,7 +1825,9 @@ impl LibraryWindow {
                                 let _ = vol.update(cx, |this, cx| this.slide_volume(event, cx));
                             },
                         )),
-                    ),
+                    )
+                    // Room at the end. Not padding: that would count as this side's own width.
+                    .child(div().flex_none().w(px(if compact { 2. } else { 6. }))),
             )
     }
 }

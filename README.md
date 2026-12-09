@@ -11,7 +11,7 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 </div>
 
 > [!NOTE]
-> LumiFi è in beta (Beta 0.15.1). Ci sono Spotify (account Premium), la libreria del computer, le
+> LumiFi è in beta (Beta 0.15.2). Ci sono Spotify (account Premium), la libreria del computer, le
 > playlist, la ricerca unica, i testi, il mini player con le skin, l'equalizzatore e la
 > riproduzione senza pause. Le beta si aggiornano da sole; la release vera è la 1.0.
 

@@ -2,6 +2,18 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.15.2-beta",
+      "date": "2026-12-09",
+      "title": "LumiFi Beta 0.15.2",
+      "items": [
+        {
+          "tag": "fixed",
+          "title": "Barra del player al centro",
+          "text": "Nella 0.15.1 i comandi erano ancora un po' spostati a sinistra, di più con la finestra stretta. Ora play sta al centro della finestra a ogni larghezza."
+        }
+      ]
+    },
+    {
       "version": "0.15.1-beta",
       "date": "2026-12-09",
       "title": "LumiFi Beta 0.15.1",
