@@ -14,6 +14,7 @@ mod library;
 mod library_window;
 mod logfile;
 mod lyrics;
+mod media_keys;
 mod mini_menu;
 mod mini_player;
 mod platform;
@@ -125,9 +126,11 @@ fn main() {
         .detach();
         // The play/pause button on the taskbar preview follows the music.
         cx.observe(&playback, |audio, cx| {
-            taskbar::set_playing(!audio.read(cx).is_paused());
+            taskbar::set_playing(!audio.read(cx).shown_paused());
         })
         .detach();
+        // F7 / F8 / F9 on the Mac, and "Now Playing" in Control Centre.
+        media_keys::install(cx);
         Library::install(folders, cx);
         playlists::Playlists::install(cx);
         lyrics::LyricsModel::install(cx);

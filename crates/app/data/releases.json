@@ -2,6 +2,33 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.15.3-beta",
+      "date": "2026-12-09",
+      "title": "LumiFi Beta 0.15.3",
+      "items": [
+        {
+          "tag": "new",
+          "title": "Tasti del Mac",
+          "text": "Sul Mac F7, F8 e F9 mandano indietro, mettono in pausa e mandano avanti le canzoni di LumiFi, anche dalle cuffie. LumiFi compare anche in «In riproduzione» nel Centro di Controllo."
+        },
+        {
+          "tag": "fixed",
+          "title": "Striscia e player con Soloist",
+          "text": "Con Soloist la striscia, le skin e la coda mostrano il brano che suona davvero, con copertina e tempo che scorre. Pausa, volume, posizione e casuale rispondono subito invece di aspettare Spotify, e un secondo clic non annulla più il primo."
+        },
+        {
+          "tag": "fixed",
+          "title": "Volume con Soloist",
+          "text": "La rotella e i tasti del volume partono dal volume di Soloist e non restano più fermi; il muto lo porta a zero e indietro."
+        },
+        {
+          "tag": "better",
+          "title": "Più veloce con Soloist",
+          "text": "Ogni brano scelto va subito a Soloist, senza aspettare prima il rifiuto di Spotify."
+        }
+      ]
+    },
+    {
       "version": "0.15.2-beta",
       "date": "2026-12-09",
       "title": "LumiFi Beta 0.15.2",

@@ -81,11 +81,11 @@ pub fn register_global(cx: &mut App) {
     cx.on_action(|_: &SeekForward, cx| playback(cx).update(cx, |p, cx| p.seek_by(10, cx)));
     cx.on_action(|_: &SeekBack, cx| playback(cx).update(cx, |p, cx| p.seek_by(-10, cx)));
     cx.on_action(|_: &VolumeUp, cx| {
-        playback(cx).update(cx, |p, cx| p.set_volume(p.volume() + 0.05, cx));
+        playback(cx).update(cx, |p, cx| p.set_volume(p.shown_volume() + 0.05, cx));
         save_volume(cx);
     });
     cx.on_action(|_: &VolumeDown, cx| {
-        playback(cx).update(cx, |p, cx| p.set_volume(p.volume() - 0.05, cx));
+        playback(cx).update(cx, |p, cx| p.set_volume(p.shown_volume() - 0.05, cx));
         save_volume(cx);
     });
     cx.on_action(|_: &Open, cx| {

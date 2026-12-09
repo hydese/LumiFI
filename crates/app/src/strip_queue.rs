@@ -233,7 +233,7 @@ impl StripQueue {
     fn render_next(&self, theme: &Theme, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = *theme;
         let (queue, at) = self.playback.read(cx).upcoming();
-        let playing = !self.playback.read(cx).is_paused();
+        let playing = !self.playback.read(cx).shown_paused();
         let data = self.library.read(cx).data();
         // From the playing track on: what is still to come.
         let rest: Vec<_> = queue.iter().skip(at).cloned().collect();

@@ -92,7 +92,38 @@ pub struct Playback {
     prepared_ahead: Vec<PathBuf>,
     executor: gpui::BackgroundExecutor,
     cover_ticks: u32,
+    /// The music on another device that LumiFi's buttons control (Soloist, the phone…): what
+    /// the windows show instead of LumiFi's own.
+    elsewhere: Option<Elsewhere>,
+    /// The other device's volume before the mute button put it at zero.
+    unmute_to: f32,
     _ticker: Task<()>,
+}
+
+/// What another device plays, as the windows show it.
+pub struct Elsewhere {
+    pub device: String,
+    state: crate::spotify::connect::RemoteNow,
+    now: Option<NowPlaying>,
+    volume: f32,
+}
+
+impl Elsewhere {
+    /// What changes on screen: a new value means a redraw.
+    fn look(&self) -> (Option<String>, bool, i32, bool, i64, bool) {
+        (
+            self.state.track.clone(),
+            self.state.paused,
+            (self.volume * 100.).round() as i32,
+            self.state.shuffle,
+            self.state.position_now_ms() / 1000,
+            self.now.as_ref().is_some_and(|n| n.cover.is_some()),
+        )
+    }
+
+    fn position(&self) -> Duration {
+        Duration::from_millis(self.state.position_now_ms().max(0) as u64)
+    }
 }
 
 /// Lets any part of the app reach the one `Playback`.
@@ -152,6 +183,8 @@ impl Playback {
             prepared_ahead: Vec::new(),
             executor: cx.background_executor().clone(),
             cover_ticks: 0,
+            elsewhere: None,
+            unmute_to: 0.5,
             _ticker: ticker,
         }
     }
@@ -244,6 +277,149 @@ impl Playback {
             }
             _ => 0.0,
         }
+    }
+
+    // What the windows show ----------------------------------------------------------------
+    //
+    // LumiFi's own music, or the music of the device its buttons control.
+
+    pub fn elsewhere(&self) -> Option<&Elsewhere> {
+        self.elsewhere.as_ref()
+    }
+
+    pub fn shown_now(&self) -> Option<&NowPlaying> {
+        match &self.elsewhere {
+            Some(e) => e.now.as_ref(),
+            None => self.now.as_ref(),
+        }
+    }
+
+    pub fn shown_paused(&self) -> bool {
+        self.elsewhere
+            .as_ref()
+            .map_or(self.paused, |e| e.state.paused)
+    }
+
+    pub fn shown_position(&self) -> Duration {
+        self.elsewhere
+            .as_ref()
+            .map_or_else(|| self.position(), Elsewhere::position)
+    }
+
+    pub fn shown_progress(&self) -> f32 {
+        match &self.elsewhere {
+            Some(e) if e.state.duration_ms > 0 => {
+                (e.state.position_now_ms() as f32 / e.state.duration_ms as f32).clamp(0.0, 1.0)
+            }
+            Some(_) => 0.0,
+            None => self.progress(),
+        }
+    }
+
+    /// The volume set, ignoring mute.
+    pub fn shown_volume(&self) -> f32 {
+        self.elsewhere.as_ref().map_or(self.volume, |e| e.volume)
+    }
+
+    pub fn shown_muted(&self) -> bool {
+        self.elsewhere.is_none() && self.muted
+    }
+
+    pub fn shown_shuffled(&self) -> bool {
+        self.elsewhere
+            .as_ref()
+            .map_or_else(|| self.is_shuffled(), |e| e.state.shuffle)
+    }
+
+    /// Catches up with the device LumiFi's buttons control: what it plays, and the queue here
+    /// moves to the same track, so the queue shows it and taking the music back goes on from
+    /// there. Redraws when something on screen changes, the clock included.
+    pub fn follow_elsewhere(&mut self, cx: &mut Context<Self>) {
+        let remote = if self.controls_remote() {
+            crate::spotify::connect::in_charge()
+        } else {
+            None
+        };
+        let before = self.elsewhere.as_ref().map(Elsewhere::look);
+        let Some((device, state)) = remote else {
+            if self.elsewhere.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        let path = state.track.as_deref().map(crate::spotify::track_path);
+        let mut shown = self.elsewhere.take().and_then(|e| e.now);
+        // A new track, or one whose title or cover wasn't known yet (looked up in the
+        // background); not more than about once a second for those.
+        self.cover_ticks = self.cover_ticks.wrapping_add(1);
+        let stale = match (&shown, &path) {
+            (Some(now), Some(path)) => {
+                &now.path != path || (now.cover.is_none() && self.cover_ticks.is_multiple_of(4))
+            }
+            (None, Some(_)) => true,
+            (_, None) => false,
+        };
+        if stale && let Some(path) = &path {
+            if let Some(id) = state.track.as_deref() {
+                crate::spotify::ensure_track_known(id);
+            }
+            let mut fresh = describe_remote(path);
+            if let Some(now) = &mut fresh
+                && state.duration_ms > 0
+            {
+                now.duration = Some(Duration::from_millis(state.duration_ms as u64));
+            }
+            if fresh.is_some() || shown.as_ref().is_some_and(|n| &n.path != path) {
+                if let Some(cover) = shown.take().and_then(|n| n.cover)
+                    && self.now.as_ref().and_then(|n| n.cover.as_ref()) != Some(&cover)
+                {
+                    cover.remove_asset(cx);
+                }
+                shown = fresh;
+            }
+        }
+        if path.is_none() {
+            shown = None;
+        }
+        // The queue here goes to the same track, if it has it.
+        if let Some(path) = &path {
+            if self.current_path() != Some(path.as_path()) {
+                let (list, at) = self.queue.upcoming();
+                let found = list
+                    .iter()
+                    .enumerate()
+                    .skip(at + 1)
+                    .chain(list.iter().enumerate().take(at).rev())
+                    .find(|(_, p)| **p == path.as_path())
+                    .map(|(i, _)| i);
+                if let Some(i) = found {
+                    let _ = self.queue.jump_to(i);
+                    if self.loaded {
+                        self.engine.clear();
+                        self.loaded = false;
+                    }
+                    self.paused = true;
+                    self.set_now(describe_remote(path), cx);
+                    self.queue_gapless();
+                    self.save_session();
+                    cx.notify();
+                }
+            }
+            if self.current_path() == Some(path.as_path()) && !self.loaded {
+                let at = Duration::from_millis(state.position_now_ms().max(0) as u64);
+                self.parked = Some((path.clone(), at));
+            }
+        }
+        let elsewhere = Elsewhere {
+            device: device.name,
+            volume: device.volume,
+            state,
+            now: shown,
+        };
+        if before != Some(elsewhere.look()) {
+            cx.notify();
+        }
+        self.elsewhere = Some(elsewhere);
     }
 
     // Starting music ----------------------------------------------------------------------
@@ -392,6 +568,14 @@ impl Playback {
             }
             self.paused = !play;
             self.error = None;
+            // Spotify has already refused this account and Soloist plays for it: asking again
+            // would only make every click wait for the same answer.
+            if crate::spotify::soloist::takes_over() {
+                self.pending = None;
+                self._pending = None;
+                self.refused(path.to_path_buf(), start, play, cx);
+                return;
+            }
             self.pending = Some(path.to_path_buf());
             let wanted = path.to_path_buf();
             let job = {
@@ -895,6 +1079,7 @@ impl Playback {
             if let Err(error) = sent {
                 log::warn!("spotify connect: {error:#}");
             }
+            self.follow_elsewhere(cx);
             return;
         }
         if self.pending.is_some() {
@@ -962,6 +1147,7 @@ impl Playback {
         let on = !self.queue.is_shuffled();
         if self.controls_remote() {
             let _ = crate::spotify::connect::remote_shuffle(on);
+            self.follow_elsewhere(cx);
         }
         self.queue.set_shuffle(on);
         self.queue_gapless();
@@ -978,6 +1164,18 @@ impl Playback {
     }
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        // The other device has no mute: its volume goes to zero and back.
+        if self.controls_remote() {
+            let volume = self.shown_volume();
+            let to = if volume > 0.0 {
+                self.unmute_to = volume;
+                0.0
+            } else {
+                self.unmute_to.max(0.1)
+            };
+            self.set_volume(to, cx);
+            return;
+        }
         self.muted = !self.muted;
         self.apply_volume(cx);
     }
@@ -995,14 +1193,15 @@ impl Playback {
             return;
         }
         self.wheel -= steps;
-        let volume = ((self.volume * 50.0).round() + steps) / 50.0;
+        // From the volume shown: the other device's, when the buttons control it.
+        let volume = ((self.shown_volume() * 50.0).round() + steps) / 50.0;
         self.set_volume(volume, cx);
     }
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
         if self.controls_remote() {
             let _ = crate::spotify::connect::remote_volume(volume.clamp(0.0, 1.0));
-            cx.notify();
+            self.follow_elsewhere(cx);
             return;
         }
         self.volume = volume.clamp(0.0, 1.0);
@@ -1021,6 +1220,7 @@ impl Playback {
         }
         if self.controls_remote() {
             let _ = crate::spotify::connect::remote_seek(position.as_millis() as u64);
+            self.follow_elsewhere(cx);
             return;
         }
         let Some(now) = &self.now else {
@@ -1063,6 +1263,7 @@ impl Playback {
                 let ms = now.duration_ms.max(0) as f32 * fraction.clamp(0.0, 1.0);
                 let _ = crate::spotify::connect::remote_seek(ms as u64);
             }
+            self.follow_elsewhere(cx);
             return;
         }
         if let Some(total) = self.now.as_ref().and_then(|n| n.duration) {

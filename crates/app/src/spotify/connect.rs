@@ -88,6 +88,13 @@ pub struct RemoteNow {
 }
 
 impl RemoteNow {
+    /// Paused or going on from where it is now.
+    fn set_paused(&mut self, paused: bool) {
+        self.position_ms = self.position_now_ms();
+        self.at_ms = now_ms();
+        self.paused = paused;
+    }
+
     pub fn position_now_ms(&self) -> i64 {
         if self.paused {
             self.position_ms
@@ -155,6 +162,67 @@ struct Shared {
     out: Option<mpsc::UnboundedSender<Out>>,
     /// The worker ended by itself: not again before this moment.
     retry_at: Option<Instant>,
+    asked: Asked,
+}
+
+/// What LumiFi just asked of the device in charge. It shows at once; until the device has done
+/// it (a second or two, through Spotify's servers), what Spotify says is old news.
+#[derive(Default)]
+struct Asked {
+    paused: Option<(bool, Instant)>,
+    shuffle: Option<(bool, Instant)>,
+    /// The position asked, and when (milliseconds since 1970).
+    seek: Option<(i64, i64)>,
+    volume: Option<(String, f32, Instant)>,
+}
+
+/// How long LumiFi waits for the device before believing Spotify again.
+const ASKED_FOR: Duration = Duration::from_secs(4);
+
+impl Asked {
+    /// Puts what was asked over what Spotify says, until the two agree or it is too late.
+    fn over(&mut self, devices: &mut [Remote], remote: Option<&mut RemoteNow>) {
+        let fresh = |at: Instant| at.elapsed() < ASKED_FOR;
+        if let Some((id, volume, at)) = self.volume.take()
+            && fresh(at)
+            && let Some(d) = devices.iter_mut().find(|d| d.id == id)
+            && (d.volume - volume).abs() > 0.01
+        {
+            d.volume = volume;
+            self.volume = Some((id, volume, at));
+        }
+        let Some(remote) = remote else {
+            return;
+        };
+        if let Some((paused, at)) = self.paused.take()
+            && fresh(at)
+            && remote.paused != paused
+        {
+            remote.set_paused(paused);
+            self.paused = Some((paused, at));
+        }
+        if let Some((shuffle, at)) = self.shuffle.take()
+            && fresh(at)
+            && remote.shuffle != shuffle
+        {
+            remote.shuffle = shuffle;
+            self.shuffle = Some((shuffle, at));
+        }
+        if let Some((ms, at)) = self.seek.take()
+            && now_ms() - at < ASKED_FOR.as_millis() as i64
+        {
+            let expected = if remote.paused {
+                ms
+            } else {
+                ms + now_ms() - at
+            };
+            if (remote.position_now_ms() - expected).abs() > 1500 {
+                remote.position_ms = ms;
+                remote.at_ms = at;
+                self.seek = Some((ms, at));
+            }
+        }
+    }
 }
 
 static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(Mutex::default);
@@ -306,12 +374,34 @@ fn to_remote(command: serde_json::Value) -> anyhow::Result<()> {
     send(Out::Command { to, command })
 }
 
+/// Shows at once what was asked of the device in charge (see `Asked`).
+fn show_asked(change: impl FnOnce(&mut Asked, &mut RemoteNow)) {
+    {
+        let mut s = shared();
+        let s = &mut *s;
+        if let Some(remote) = s.remote.as_mut() {
+            change(&mut s.asked, remote);
+        }
+    }
+    super::changed();
+}
+
 pub fn remote_pause() -> anyhow::Result<()> {
-    to_remote(command("pause", serde_json::json!({})))
+    to_remote(command("pause", serde_json::json!({})))?;
+    show_asked(|asked, remote| {
+        remote.set_paused(true);
+        asked.paused = Some((true, Instant::now()));
+    });
+    Ok(())
 }
 
 pub fn remote_resume() -> anyhow::Result<()> {
-    to_remote(command("resume", serde_json::json!({})))
+    to_remote(command("resume", serde_json::json!({})))?;
+    show_asked(|asked, remote| {
+        remote.set_paused(false);
+        asked.paused = Some((false, Instant::now()));
+    });
+    Ok(())
 }
 
 pub fn remote_next() -> anyhow::Result<()> {
@@ -323,23 +413,40 @@ pub fn remote_previous() -> anyhow::Result<()> {
 }
 
 pub fn remote_seek(ms: u64) -> anyhow::Result<()> {
-    to_remote(command("seek_to", serde_json::json!({ "value": ms })))
+    to_remote(command("seek_to", serde_json::json!({ "value": ms })))?;
+    show_asked(|asked, remote| {
+        let at = now_ms();
+        remote.position_ms = ms as i64;
+        remote.at_ms = at;
+        asked.seek = Some((ms as i64, at));
+    });
+    Ok(())
 }
 
 pub fn remote_shuffle(on: bool) -> anyhow::Result<()> {
     to_remote(command(
         "set_shuffling_context",
         serde_json::json!({ "value": on }),
-    ))
+    ))?;
+    show_asked(|asked, remote| {
+        remote.shuffle = on;
+        asked.shuffle = Some((on, Instant::now()));
+    });
+    Ok(())
 }
 
 pub fn remote_volume(volume: f32) -> anyhow::Result<()> {
     let to = in_charge()
         .map(|(d, _)| d.id)
         .ok_or_else(|| anyhow!("nessun dispositivo sta suonando"))?;
-    if let Some(d) = shared().devices.iter_mut().find(|d| d.id == to) {
-        d.volume = volume;
+    {
+        let mut s = shared();
+        if let Some(d) = s.devices.iter_mut().find(|d| d.id == to) {
+            d.volume = volume;
+        }
+        s.asked.volume = Some((to.clone(), volume, Instant::now()));
     }
+    super::changed();
     send(Out::Volume { to, volume })
 }
 
@@ -580,9 +687,11 @@ fn apply_cluster(cluster: &Cluster, me: &str, we_were_active: bool) -> bool {
                 shuffle: state.options.as_ref().is_some_and(|o| o.shuffling_context),
             })
         });
+    let mut remote = remote;
     let took_over = we_were_active && remote.as_ref().is_some_and(|r| !r.paused);
     {
         let mut s = shared();
+        s.asked.over(&mut devices, remote.as_mut());
         s.devices = devices;
         s.active = active;
         s.remote = remote;
@@ -1184,6 +1293,54 @@ mod tests {
         assert_eq!(of("pause"), Again::Yes);
         assert_eq!(of("skip_next"), Again::No);
         assert_eq!(of("skip_prev"), Again::No);
+    }
+
+    #[test]
+    fn what_was_asked_shows_until_the_device_has_done_it() {
+        let mut asked = Asked {
+            paused: Some((true, Instant::now())),
+            shuffle: Some((true, Instant::now())),
+            volume: Some(("soloist".into(), 0.3, Instant::now())),
+            seek: None,
+        };
+        let mut devices = vec![Remote {
+            id: "soloist".into(),
+            name: "LumiFi Soloist".into(),
+            kind: Kind::Computer,
+            volume: 0.8,
+            is_spotify_app: false,
+        }];
+        // Spotify still says what it was before: what was asked stays.
+        let mut old = RemoteNow {
+            device: "soloist".into(),
+            paused: false,
+            position_ms: 10_000,
+            at_ms: now_ms(),
+            duration_ms: 200_000,
+            ..Default::default()
+        };
+        asked.over(&mut devices, Some(&mut old));
+        assert!(old.paused && old.shuffle);
+        assert_eq!(devices[0].volume, 0.3);
+        // Done: Spotify is believed again, and from then on.
+        let mut done = RemoteNow {
+            paused: true,
+            shuffle: true,
+            ..old.clone()
+        };
+        devices[0].volume = 0.3;
+        asked.over(&mut devices, Some(&mut done));
+        assert!(asked.paused.is_none() && asked.shuffle.is_none() && asked.volume.is_none());
+        let mut later = RemoteNow {
+            paused: false,
+            ..done
+        };
+        asked.over(&mut devices, Some(&mut later));
+        assert!(!later.paused);
+        // Asked too long ago: Spotify wins.
+        asked.paused = Some((true, Instant::now() - ASKED_FOR));
+        asked.over(&mut devices, Some(&mut later));
+        assert!(!later.paused);
     }
 
     #[test]

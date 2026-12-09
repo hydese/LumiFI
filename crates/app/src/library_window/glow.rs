@@ -54,7 +54,7 @@ pub fn playing(
     playback: &gpui::Entity<Playback>,
     cx: &gpui::App,
 ) -> Option<(PathBuf, std::sync::Arc<gpui::Image>)> {
-    let now = playback.read(cx).now()?;
+    let now = playback.read(cx).shown_now()?;
     Some((now.path.clone(), now.cover.clone()?))
 }
 

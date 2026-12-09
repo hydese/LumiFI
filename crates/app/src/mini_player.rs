@@ -637,7 +637,7 @@ impl MiniPlayer {
         if let Drag::Seek(fraction) = self.drag {
             return fraction;
         }
-        self.playback.read(cx).progress()
+        self.playback.read(cx).shown_progress()
     }
 
     fn slide_volume(&mut self, event: SlideEvent, cx: &mut Context<Self>) {
@@ -658,7 +658,7 @@ impl MiniPlayer {
         if self
             .playback
             .read(cx)
-            .now()
+            .shown_now()
             .and_then(|n| n.duration)
             .is_none()
         {
@@ -827,7 +827,12 @@ fn button(
 impl MiniPlayer {
     /// The cover, with its own corners: gpui clips only to rectangles.
     fn cover(&self, radius: gpui::Pixels, theme: &Theme, cx: &Context<Self>) -> AnyElement {
-        match self.playback.read(cx).now().and_then(|n| n.cover.clone()) {
+        match self
+            .playback
+            .read(cx)
+            .shown_now()
+            .and_then(|n| n.cover.clone())
+        {
             Some(cover) => img(cover)
                 .size_full()
                 .rounded(radius)
@@ -850,7 +855,25 @@ impl MiniPlayer {
     }
 
     fn titles(&self, cx: &Context<Self>) -> (SharedString, SharedString) {
-        match self.playback.read(cx).now() {
+        let playback = self.playback.read(cx);
+        // Played by another device: which one, as in the library.
+        if let Some(elsewhere) = playback.elsewhere() {
+            let device = &elsewhere.device;
+            return match playback.shown_now() {
+                Some(now) => {
+                    let artist = now.artist.clone().unwrap_or_else(|| now.subtitle.clone());
+                    (
+                        now.title.clone(),
+                        crate::tr!("{artist} · su {device}", "{artist} · on {device}").into(),
+                    )
+                }
+                None => (
+                    crate::i18n::t("Spotify").into(),
+                    crate::tr!("In riproduzione su {device}", "Playing on {device}").into(),
+                ),
+            };
+        }
+        match playback.shown_now() {
             Some(now) => (
                 now.title.clone(),
                 now.artist.clone().unwrap_or_else(|| now.subtitle.clone()),
@@ -869,7 +892,7 @@ impl MiniPlayer {
         theme: &Theme,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let paused = self.playback.read(cx).is_paused();
+        let paused = self.playback.read(cx).shown_paused();
         button(
             "play",
             size,
@@ -888,10 +911,10 @@ impl MiniPlayer {
     /// The volume slider of the design: a 4-point track with a round knob.
     fn volume_slider(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let playback = self.playback.read(cx);
-        let volume = if playback.is_muted() {
+        let volume = if playback.shown_muted() {
             0.0
         } else {
-            playback.volume()
+            playback.shown_volume()
         };
         let this = cx.entity().downgrade();
         slider(
@@ -910,7 +933,7 @@ impl MiniPlayer {
     }
 
     fn mute_button(&self, points: f32, theme: &Theme, cx: &Context<Self>) -> impl IntoElement {
-        let muted = self.playback.read(cx).is_muted();
+        let muted = self.playback.read(cx).shown_muted();
         button(
             "mute",
             points + 8.,
@@ -965,10 +988,10 @@ impl MiniPlayer {
 
     fn times(&self, theme: &Theme, cx: &Context<Self>) -> impl IntoElement {
         let playback = self.playback.read(cx);
-        let total = playback.now().and_then(|n| n.duration);
+        let total = playback.shown_now().and_then(|n| n.duration);
         let position = match (self.drag, total) {
             (Drag::Seek(at), Some(total)) => total.mul_f32(at),
-            _ => playback.position(),
+            _ => playback.shown_position(),
         };
         div()
             .flex()
@@ -994,19 +1017,19 @@ impl MiniPlayer {
         // turns the bar beside it into the volume's. A click on the title opens the queue.
         let (title, artist) = self.titles(cx);
         let playback = self.playback.read(cx);
-        let paused = playback.is_paused();
-        let shuffled = playback.is_shuffled();
+        let paused = playback.shown_paused();
+        let shuffled = playback.shown_shuffled();
         let repeat = playback.repeat();
-        let muted = playback.is_muted();
-        let volume = if muted { 0.0 } else { playback.volume() };
+        let muted = playback.shown_muted();
+        let volume = if muted { 0.0 } else { playback.shown_volume() };
         let progress = match self.drag {
             Drag::Seek(at) => at,
             _ => self.progress(cx),
         };
-        let total = playback.now().and_then(|n| n.duration);
+        let total = playback.shown_now().and_then(|n| n.duration);
         let gone = match (self.drag, total) {
             (Drag::Seek(at), Some(total)) => total.mul_f32(at),
-            _ => playback.position(),
+            _ => playback.shown_position(),
         };
         let time_label: SharedString = match (self.remaining, total) {
             (true, Some(total)) => format!("−{}", format_time(total.saturating_sub(gone))).into(),
@@ -1015,7 +1038,7 @@ impl MiniPlayer {
         // The cover's colour, when the setting is on and it is known.
         let glow_on = self.settings.read(cx).value.cover_glow > 0;
         let glow = playback
-            .now()
+            .shown_now()
             .filter(|_| glow_on)
             .and_then(|now| {
                 let cover = now.cover.clone()?;
@@ -1027,7 +1050,7 @@ impl MiniPlayer {
             .map(|[a, _]| Rgba::from(a));
         // It dissolves from the last song's colour: `strength` scales the glow while it fades.
         let glow = self.strip_glow.at(glow, window);
-        let cover_image = playback.now().and_then(|n| n.cover.clone());
+        let cover_image = playback.shown_now().and_then(|n| n.cover.clone());
         // What is under a point of the strip, `x` points from the left: the surface with the glow
         // fading over it. The title's soft edges are painted in this colour.
         let ground_at = |x: f32| match glow {
@@ -1514,7 +1537,7 @@ impl MiniPlayer {
     }
 
     fn render_tiny(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let paused = self.playback.read(cx).is_paused();
+        let paused = self.playback.read(cx).shown_paused();
         let white = gpui::rgb(0xffffff);
         div()
             .absolute()
@@ -1590,11 +1613,11 @@ impl MiniPlayer {
     fn render_square(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (title, artist) = self.titles(cx);
         let playback = self.playback.read(cx);
-        let subtitle = match playback.now() {
+        let subtitle = match playback.shown_now() {
             Some(now) => now.subtitle.clone(),
             None => artist,
         };
-        let shuffle = if playback.is_shuffled() {
+        let shuffle = if playback.shown_shuffled() {
             theme.accent
         } else {
             theme.muted
@@ -1604,10 +1627,10 @@ impl MiniPlayer {
             Repeat::All => ("repeat", theme.accent),
             Repeat::One => ("repeat-one", theme.accent),
         };
-        let volume = if playback.is_muted() {
+        let volume = if playback.shown_muted() {
             0
         } else {
-            (playback.volume() * 100.0).round() as u32
+            (playback.shown_volume() * 100.0).round() as u32
         };
         let chip = gpui::rgba(0x080809a8);
         let white = gpui::rgb(0xffffff);

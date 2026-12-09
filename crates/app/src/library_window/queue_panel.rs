@@ -17,7 +17,7 @@ impl LibraryWindow {
     pub(super) fn render_queue(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (queue, at) = self.playback.read(cx).upcoming();
         let data = self.library.read(cx).data();
-        let playing = !self.playback.read(cx).is_paused();
+        let playing = !self.playback.read(cx).shown_paused();
         let count = queue.len();
         let this = cx.entity().downgrade();
         let theme = *theme;

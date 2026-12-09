@@ -26,7 +26,7 @@ impl MiniPlayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let paused = self.playback.read(cx).is_paused();
+        let paused = self.playback.read(cx).shown_paused();
         let hovered = self.hovered;
         let visible = move |e: &Element| match e.show {
             Show::Always => true,
@@ -249,10 +249,10 @@ impl MiniPlayer {
             }
             Kind::Volume(bar) => {
                 let playback = self.playback.read(cx);
-                let volume = if playback.is_muted() {
+                let volume = if playback.shown_muted() {
                     0.0
                 } else {
-                    playback.volume()
+                    playback.shown_volume()
                 };
                 let this = cx.entity().downgrade();
                 slider(
@@ -317,11 +317,11 @@ impl MiniPlayer {
 
     fn skin_text(&self, source: &TextSource, cx: &Context<Self>) -> SharedString {
         let playback = self.playback.read(cx);
-        let now = playback.now();
+        let now = playback.shown_now();
         let total = now.and_then(|n| n.duration);
         let gone = match (self.drag, total) {
             (Drag::Seek(at), Some(total)) => total.mul_f32(at),
-            _ => playback.position(),
+            _ => playback.shown_position(),
         };
         let (title, artist) = self.titles(cx);
         match source {
@@ -468,10 +468,10 @@ impl MiniPlayer {
         let playback = self.playback.read(cx);
         let repeat = playback.repeat();
         let on = match button.action {
-            Action::PlayPause => !playback.is_paused(),
-            Action::Shuffle => playback.is_shuffled(),
+            Action::PlayPause => !playback.shown_paused(),
+            Action::Shuffle => playback.shown_shuffled(),
             Action::Repeat => repeat != Repeat::Off,
-            Action::Mute => playback.is_muted(),
+            Action::Mute => playback.shown_muted(),
             Action::Pin => self.settings.read(cx).value.always_on_top,
             Action::Equalizer => crate::windows::equalizer_is_open(cx),
             _ => false,

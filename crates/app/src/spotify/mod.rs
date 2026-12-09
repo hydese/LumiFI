@@ -672,6 +672,8 @@ impl Spotify {
             self.connect_sent = Some((mine.clone(), std::time::Instant::now()));
             connect::publish(mine);
         }
+        // The windows follow the device LumiFi's buttons control, its clock included.
+        playback.update(cx, |p, cx| p.follow_elsewhere(cx));
     }
 
     /// Spotify doesn't let this account play inside LumiFi: the music goes to Soloist, if it is
