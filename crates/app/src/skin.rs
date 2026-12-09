@@ -1414,6 +1414,12 @@ pub fn take_dropped(paths: &[PathBuf], cx: &mut gpui::App) -> bool {
                 v.skin_folder = None;
             })
         });
+        crate::spotify::spotify(cx).update(cx, |s, cx| {
+            s.notify_user(
+                crate::i18n::t("Skin installata: la vedi nel mini player.").into(),
+                cx,
+            )
+        });
         // Reloads even when the same skin was installed again (an update).
         active(cx).update(cx, |a, cx| a.reload(cx));
     }

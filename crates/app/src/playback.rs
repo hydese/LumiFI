@@ -83,6 +83,8 @@ pub struct Playback {
     /// Another device is commanding LumiFi, or LumiFi is being stopped: the controls act here,
     /// never on the device that has the music.
     here: bool,
+    /// A Spotify track this account can't open here, paused: where it was.
+    parked: Option<(PathBuf, Duration)>,
     /// Spotify tracks skipped in a row because they would not open (as Spotify skips them).
     skipped: u8,
     _prefetch: Option<Task<()>>,
@@ -144,6 +146,7 @@ impl Playback {
             pending: None,
             _pending: None,
             here: false,
+            parked: None,
             skipped: 0,
             _prefetch: None,
             prepared_ahead: Vec::new(),
@@ -221,7 +224,10 @@ impl Playback {
         if self.loaded {
             self.engine.position()
         } else {
-            Duration::ZERO
+            self.parked
+                .as_ref()
+                .filter(|(path, _)| self.current_path() == Some(path))
+                .map_or(Duration::ZERO, |(_, at)| *at)
         }
     }
 
@@ -374,6 +380,7 @@ impl Playback {
     /// Opens `path` at `start`. Keeps the player paused when `play` is false.
     fn load(&mut self, path: &Path, start: Duration, play: bool, cx: &mut Context<Self>) {
         log::info!("load {} at {:?} (play: {play})", path.display(), start);
+        self.parked = None;
         // Spotify: open it in the background, up to its place (it all needs the network, and the
         // window would stop answering), then load it here.
         if lumifi_engine::is_remote(path) {
@@ -410,16 +417,15 @@ impl Playback {
                             let loaded = this.engine.load_opened(opened, play);
                             this.loaded(&wanted, loaded, play, cx);
                         }
+                        Err(error) if error.is::<crate::spotify::stream::KeyRefused>() => {
+                            this.refused(wanted, start, play, cx)
+                        }
                         Err(error) => {
                             log::warn!("cannot open {}: {error:#}", wanted.display());
                             this.error = Some(SharedString::from(format!("Spotify: {error}")));
                             // While playing, a track that will not open is skipped, as Spotify
-                            // does (not when Spotify refuses the account: that goes through the
-                            // Spotify app). Ten in a row and it stops.
-                            let refused = crate::spotify::stream::KEY_REFUSED
-                                .load(std::sync::atomic::Ordering::Relaxed);
+                            // does. Ten in a row and it stops.
                             if play
-                                && !refused
                                 && this.skipped < 10
                                 && let Some(next) = this.queue.skip_forward().map(Path::to_path_buf)
                             {
@@ -439,10 +445,35 @@ impl Playback {
         }
         self.pending = None;
         self._pending = None;
+        // Soloist plays on this computer too: not both at once.
+        if play && crate::spotify::soloist::is_playing() {
+            let _ = crate::spotify::connect::remote_pause();
+        }
         self.apply_audio_settings(cx);
         self.engine.set_volume(self.effective_volume());
         let loaded = self.engine.load(path, start, play);
         self.loaded(path, loaded, play, cx);
+    }
+
+    /// Spotify doesn't let this account play here: the music goes elsewhere (Soloist or the
+    /// Spotify app), from the same point. Only when it was to play: a track reopened paused waits.
+    fn refused(&mut self, path: PathBuf, start: Duration, play: bool, cx: &mut Context<Self>) {
+        self.skipped = 0;
+        self.paused = true;
+        self.parked = Some((path, start));
+        if self.before_jam.is_some() {
+            self.error = Some(
+                crate::i18n::t(
+                    "In un Jam si sente solo ciò che suona dentro LumiFi, e Spotify non lo permette a questo account.",
+                )
+                .into(),
+            );
+        } else if play {
+            cx.defer(move |cx| {
+                crate::spotify::spotify(cx).update(cx, |s, cx| s.play_elsewhere(start, cx))
+            });
+        }
+        cx.notify();
     }
 
     /// The engine took the track, or could not.
@@ -627,7 +658,12 @@ impl Playback {
             .map(|mut p| std::mem::take(&mut *p))
             .unwrap_or_default();
         if !opened.is_empty() {
-            self.open_paths(opened, cx);
+            // A skin double-clicked installs; music plays.
+            cx.defer(move |cx| {
+                if !crate::skin::take_dropped(&opened, cx) {
+                    playback(cx).update(cx, |p, cx| p.open_paths(opened, cx));
+                }
+            });
         }
         if !self.loaded {
             return;
@@ -869,7 +905,8 @@ impl Playback {
         }
         if !self.loaded {
             if let Some(path) = self.queue.current().map(Path::to_path_buf) {
-                self.load(&path, Duration::ZERO, true, cx);
+                let position = self.position();
+                self.load(&path, position, true, cx);
             }
             return;
         }

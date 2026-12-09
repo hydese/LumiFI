@@ -547,7 +547,10 @@ impl LibraryWindow {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let text = spotify(cx).read(cx).notice.clone()?;
+        let (text, guide) = {
+            let s = spotify(cx).read(cx);
+            (s.notice.clone()?, s.notice_guide)
+        };
         Some(
             div()
                 .absolute()
@@ -580,6 +583,22 @@ impl LibraryWindow {
                         })
                         .child(icon("info", 16., theme.accent))
                         .child(div().flex_1().min_w_0().text_size(px(13.)).child(text))
+                        .when(guide, |d| {
+                            d.child(
+                                super::overlays::button(
+                                    "sp-notice-guide",
+                                    crate::i18n::t("Risolvi"),
+                                    true,
+                                    theme,
+                                )
+                                .h(px(32.))
+                                .flex_none()
+                                .on_click(|_, _, cx| {
+                                    cx.stop_propagation();
+                                    spotify(cx).update(cx, |s, cx| s.open_guide(cx))
+                                }),
+                            )
+                        })
                         .child(icon("close", 12., theme.faint)),
                 )
                 .into_any_element(),

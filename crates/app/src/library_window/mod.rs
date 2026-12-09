@@ -11,6 +11,7 @@ mod pages;
 pub(crate) mod parts;
 mod queue_panel;
 mod sidebar;
+mod soloist_guide;
 mod sp_editor;
 mod spotify_nav;
 mod spotify_pages;
@@ -101,6 +102,8 @@ pub struct LibraryWindow {
     sp_filter: Entity<TextInput>,
     /// The Jam tab's code field.
     jam_code: Entity<TextInput>,
+    /// What the guide to Soloist keeps while it is open.
+    guide: soloist_guide::Guide,
     /// The Spotify playlist details window, while it is open.
     sp_editor: Option<sp_editor::SpEditor>,
     /// Holds the keyboard for the player keys (space, arrows…) whenever the search field does
@@ -130,6 +133,8 @@ pub struct LibraryWindow {
     lyrics_scroll: ScrollHandle,
     home_scroll: ScrollHandle,
     last_lyric_line: Option<usize>,
+    /// What the Mac's title bar was last dressed in: colour, look, full screen or not.
+    title_bar: Option<(gpui::Rgba, Option<bool>, bool)>,
     /// The title last given to the window (the playing track, for the taskbar).
     window_title: String,
     search: Entity<TextInput>,
@@ -177,6 +182,7 @@ impl LibraryWindow {
         let sp_filter = cx.new(|cx| TextInput::new(crate::i18n::t("Cerca tra le playlist"), cx));
         let jam_code =
             cx.new(|cx| TextInput::new(crate::tr!("Codice, es. XDKDZ8", "Code, e.g. XDKDZ8"), cx));
+        let guide = soloist_guide::Guide::new(cx);
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
         // After an update, once: what changed (not on the very first launch).
@@ -222,6 +228,7 @@ impl LibraryWindow {
                 cx.notify();
             }),
             cx.subscribe_in(&search, window, Self::on_search_event),
+            cx.subscribe(guide.field(), Self::on_guide_field),
             cx.subscribe(&sp_filter, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&jam_code, |_, field, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Submit)
@@ -245,6 +252,7 @@ impl LibraryWindow {
             sp_editor: None,
             sp_filter,
             jam_code,
+            guide,
             body_focus,
             playback,
             library,
@@ -266,6 +274,7 @@ impl LibraryWindow {
             list_scroll: UniformListScrollHandle::new(),
             lyrics_scroll: ScrollHandle::new(),
             last_lyric_line: None,
+            title_bar: None,
             window_title: String::new(),
             search,
             settings_page,
@@ -836,8 +845,20 @@ impl Render for LibraryWindow {
             .set_fine_clock(self.page == Page::NowPlaying);
         let theme = Theme::current(window, cx);
         let compact = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
+        let look = (self.settings.read(cx).value.theme != crate::theme::ThemeMode::System)
+            .then_some(theme.dark);
+        let title_bar = Some((theme.ground, look, window.is_fullscreen()));
+        if self.title_bar != title_bar {
+            self.title_bar = title_bar;
+            platform::dress_title_bar(window, theme.ground, look, cx);
+        }
         // The search field follows the theme.
-        for field in [&self.search, &self.sp_filter, &self.jam_code] {
+        for field in [
+            &self.search,
+            &self.sp_filter,
+            &self.jam_code,
+            self.guide.field(),
+        ] {
             field.update(cx, |input, _| {
                 input.placeholder_color = theme.faint.into();
                 input.cursor_color = theme.accent.into();
@@ -1108,10 +1129,13 @@ impl LibraryWindow {
                     .flex()
                     // A spacer rather than padding: with padding the flex sides would not
                     // share the room equally and the search field would sit off centre.
-                    .child(div().flex_none().w(px(if cfg!(target_os = "macos") {
-                        86.
-                    } else {
+                    .child(div().flex_none().w(px(if !cfg!(target_os = "macos") {
                         16.
+                    } else if window.is_fullscreen() {
+                        // No window buttons there: the logo goes to the edge.
+                        14.
+                    } else {
+                        80.
                     })))
                     .child(left_item),
             )
@@ -1260,8 +1284,9 @@ impl LibraryWindow {
                                 )),
                         )
                     })
+                    // With the row's gap, the gear ends where the player bar does.
                     .when(cfg!(target_os = "macos"), |d| {
-                        d.child(div().flex_none().w(px(16.)))
+                        d.child(div().flex_none().w(px(2.)))
                     }),
             )
     }
@@ -1299,6 +1324,12 @@ impl LibraryWindow {
             (Drag::Seek(at), Some(total), _) => total.mul_f32(at),
             (_, _, Some((_, n))) => Duration::from_millis(n.position_now_ms().max(0) as u64),
             _ => playback.position(),
+        };
+        // "1:03:57" needs more room than "3:57"; both ends the same, for the middle to stay there.
+        let time_width = if total.is_some_and(|t| t.as_secs() >= 3600) {
+            50.
+        } else {
+            36.
         };
         let paused = match &remote {
             Some((_, n)) => n.paused,
@@ -1482,7 +1513,9 @@ impl LibraryWindow {
             // Now playing: the cover opens "In riproduzione", the title the album.
             .child(
                 div()
-                    .w(gpui::relative(if compact { 0.32 } else { 0.28 }))
+                    // The two sides share the room equally, so play sits in the middle.
+                    .flex_1()
+                    .flex_basis(px(0.))
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -1605,8 +1638,8 @@ impl LibraryWindow {
             // Controls and progress.
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .w(gpui::relative(if compact { 0.3 } else { 0.38 }))
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -1677,7 +1710,9 @@ impl LibraryWindow {
                             .text_color(theme.muted)
                             .child(
                                 div()
-                                    .w(px(36.))
+                                    .w(px(time_width))
+                                    .flex_none()
+                                    .whitespace_nowrap()
                                     .flex()
                                     .justify_end()
                                     .child(format_time(position)),
@@ -1699,7 +1734,9 @@ impl LibraryWindow {
                             )
                             .child(
                                 div()
-                                    .w(px(36.))
+                                    .w(px(time_width))
+                                    .flex_none()
+                                    .whitespace_nowrap()
                                     .child(total.map(format_time).unwrap_or_else(|| "–:––".into())),
                             ),
                     ),
@@ -1707,12 +1744,13 @@ impl LibraryWindow {
             // Mini player, equalizer, lyrics, queue and volume.
             .child(
                 div()
-                    .w(gpui::relative(if compact { 0.26 } else { 0.3 }))
-                    .pr(px(16.))
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .pr(px(if compact { 4. } else { 12. }))
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(6.))
+                    .gap(px(if compact { 2. } else { 6. }))
                     .child(
                         div()
                             .id("bar-mini")

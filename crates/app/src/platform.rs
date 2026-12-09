@@ -5,7 +5,135 @@
 // The objc 0.2 macros test a `feature` cfg that this crate does not declare.
 #![allow(unexpected_cfgs)]
 
-use gpui::Window;
+use gpui::{App, Window};
+
+#[cfg(target_os = "macos")]
+#[path = "platform_mac.rs"]
+mod mac;
+
+#[cfg(target_os = "macos")]
+use mac::{NSPoint, NSRect};
+
+/// Acts on the window once gpui is done with what it is doing (see `platform_mac`).
+#[cfg(target_os = "macos")]
+fn later(window: &Window, cx: &App, act: impl FnOnce(&mac::Held) + 'static) {
+    let Some(ns_window) = ns_window(window) else {
+        return;
+    };
+    // SAFETY: this window's live NSWindow.
+    let held = unsafe { mac::Held::new(ns_window) };
+    cx.spawn(async move |_| act(&held)).detach();
+}
+
+/// A window was just opened: on the Mac its scale is read again once it is on its screen.
+pub fn opened(window: &Window, cx: &App) {
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        // SAFETY: this window's live NSWindow.
+        let held = unsafe { mac::Held::new(ns_window) };
+        cx.spawn(async move |cx| {
+            for wait in [0, 100, 600] {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(wait))
+                    .await;
+                held.read_scale();
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, cx);
+}
+
+/// The colour and look of the title bar macOS slides in at full screen. `dark` is `None` when
+/// LumiFi follows the system.
+pub fn dress_title_bar(window: &Window, colour: gpui::Rgba, dark: Option<bool>, cx: &App) {
+    #[cfg(target_os = "macos")]
+    later(window, cx, move |w| {
+        w.dress((colour.r, colour.g, colour.b), dark)
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, colour, dark, cx);
+}
+
+/// The queue attached to the strip goes `gap` under it (or above). False where windows aren't
+/// attached and LumiFi moves one after the other itself.
+pub fn place_attached(
+    window: &Window,
+    height: gpui::Pixels,
+    gap: gpui::Pixels,
+    above: bool,
+    cx: &App,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let (height, gap) = (f64::from(f32::from(height)), f64::from(f32::from(gap)));
+        later(window, cx, move |w| w.place_by_parent(height, gap, above));
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, height, gap, above, cx);
+        false
+    }
+}
+
+/// Before an attached window closes.
+pub fn detach(window: &Window) {
+    #[cfg(target_os = "macos")]
+    if let Some(ns_window) = ns_window(window) {
+        // SAFETY: this window's live NSWindow.
+        unsafe { mac::detach(ns_window) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+}
+
+/// A console program started by LumiFi opens no black window.
+pub fn without_console(command: &mut std::process::Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = command;
+}
+
+/// The program ends when LumiFi does, however LumiFi ends (Windows only).
+pub fn end_with_us(child: &std::process::Child) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        // One job for all of them, never closed: Windows closes it when LumiFi is gone.
+        static JOB: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: a new unnamed job, set up from a correctly sized struct.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                job as usize
+            }
+        });
+        // SAFETY: both handles are live; a job that could not be made is refused harmlessly.
+        unsafe {
+            AssignProcessToJobObject(*JOB as _, child.as_raw_handle() as _);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = child;
+}
 
 /// Keeps the window above all others, or puts it back among them.
 #[cfg(target_os = "windows")]
@@ -37,25 +165,12 @@ pub fn keep_on_top(window: &Window, on_top: bool) {
 
 #[cfg(target_os = "macos")]
 pub fn keep_on_top(window: &Window, on_top: bool) {
-    use objc::runtime::Object;
-    use objc::{msg_send, sel, sel_impl};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     // NSFloatingWindowLevel and NSNormalWindowLevel.
     const FLOATING: isize = 3;
     const NORMAL: isize = 0;
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-        let view = appkit.ns_view.as_ptr() as *mut Object;
-        // SAFETY: the view belongs to this live window.
-        unsafe {
-            let ns_window: *mut Object = msg_send![view, window];
-            if !ns_window.is_null() {
-                let level = if on_top { FLOATING } else { NORMAL };
-                let _: () = msg_send![ns_window, setLevel: level];
-            }
-        }
+    if let Some(ns_window) = ns_window(window) {
+        // SAFETY: this window's live NSWindow.
+        unsafe { mac::set_level(ns_window, if on_top { FLOATING } else { NORMAL }) }
     }
 }
 
@@ -65,26 +180,9 @@ pub fn keep_on_top(_window: &Window, _on_top: bool) {}
 /// Starts moving the window with the mouse button that is down right now.
 pub fn start_drag(window: &Window) {
     #[cfg(target_os = "macos")]
-    {
-        use objc::runtime::Object;
-        use objc::{class, msg_send, sel, sel_impl};
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return;
-        };
-        if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-            let view = appkit.ns_view.as_ptr() as *mut Object;
-            // SAFETY: the view belongs to this live window; the current event is the mouse-down
-            // that gpui is handling, which is what performWindowDragWithEvent expects.
-            unsafe {
-                let ns_window: *mut Object = msg_send![view, window];
-                let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
-                let event: *mut Object = msg_send![app, currentEvent];
-                if !ns_window.is_null() && !event.is_null() {
-                    let _: () = msg_send![ns_window, performWindowDragWithEvent: event];
-                }
-            }
-        }
+    if let Some(ns_window) = ns_window(window) {
+        // SAFETY: this window's live NSWindow.
+        unsafe { mac::drag(ns_window) }
     }
     // Windows: hand the mouse to the system's own "move window" loop. The message is posted,
     // not sent, so the loop starts after gpui has finished handling this click.
@@ -315,7 +413,15 @@ pub fn no_system_frame(window: &Window) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub fn no_system_frame(window: &Window) {
+    if let Some(ns_window) = ns_window(window) {
+        // SAFETY: this window's live NSWindow.
+        unsafe { mac::no_shadow(ns_window) }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn no_system_frame(_window: &Window) {}
 
 /// The window's system handle as a number, to make it the owner of another window.
@@ -324,15 +430,21 @@ pub fn raw_handle(window: &Window) -> Option<isize> {
     hwnd(window).map(|h| h as isize)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub fn raw_handle(window: &Window) -> Option<isize> {
+    ns_window(window).map(|w| w as isize)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn raw_handle(_window: &Window) -> Option<isize> {
     None
 }
 
 /// Makes `window` owned by the window `owner` (from [`raw_handle`]): Windows then keeps the two
-/// together in front of or behind other windows, as one, and the owned one always above.
+/// together in front of or behind other windows, as one, and the owned one always above. The Mac
+/// also moves them together.
 #[cfg(target_os = "windows")]
-pub fn set_owner(window: &Window, owner: isize) {
+pub fn set_owner(window: &Window, owner: isize, _cx: &App) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW};
     let Some(hwnd) = hwnd(window) else {
         return;
@@ -344,8 +456,15 @@ pub fn set_owner(window: &Window, owner: isize) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn set_owner(_window: &Window, _owner: isize) {}
+#[cfg(target_os = "macos")]
+pub fn set_owner(window: &Window, owner: isize, cx: &App) {
+    // SAFETY: `owner` comes from `raw_handle` of a window open right now.
+    let owner = unsafe { mac::Held::new(owner as *mut objc::runtime::Object) };
+    later(window, cx, move |w| w.attach_to(&owner));
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn set_owner(_window: &Window, _owner: isize, _cx: &App) {}
 
 /// Whether the mouse pointer is over what the user sees of the window. On Windows gpui does
 /// not always hear the mouse leave a small borderless window, so the mini player asks.
@@ -466,24 +585,6 @@ pub fn move_to(window: &Window, origin: gpui::Point<gpui::Pixels>) {
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn move_to(_window: &Window, _origin: gpui::Point<gpui::Pixels>) {}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct NSPoint {
-    x: f64,
-    y: f64,
-}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct NSRect {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-}
 
 #[cfg(target_os = "macos")]
 fn ns_window(window: &Window) -> Option<*mut objc::runtime::Object> {

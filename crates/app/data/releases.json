@@ -2,6 +2,53 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.15.1-beta",
+      "date": "2026-12-09",
+      "title": "LumiFi Beta 0.15.1",
+      "items": [
+        {
+          "tag": "new",
+          "title": "Spotify anche per gli account bloccati",
+          "text": "Se Spotify non lascia suonare il tuo account dentro LumiFi, ora c'è Soloist, il lettore ufficiale di Spotify. Una guida dentro LumiFi ti porta passo passo: prendi la tua chiave, la incolli, scegli il dispositivo nell'app Spotify una volta sola. Poi LumiFi lo accende, lo spegne e lo aggiorna da solo. Se il tuo account suona già, non cambia niente."
+        },
+        {
+          "tag": "new",
+          "title": "Aggiungi cartella",
+          "text": "Sotto «Sul computer», nella barra laterale, un tasto aggiunge subito una cartella di musica."
+        },
+        {
+          "tag": "better",
+          "title": "Benvenuto rifatto",
+          "text": "Al primo avvio scegli la lingua, entri davvero in Spotify, aggiungi le cartelle e decidi come aggiornare LumiFi; alla fine, quattro cose da provare."
+        },
+        {
+          "tag": "better",
+          "title": "LumiFi su Mac",
+          "text": "A tutto schermo la barra in alto ha il colore di LumiFi e logo e impostazioni stanno ai bordi. Striscia, coda e menu hanno un bordo solo, e la coda si muove insieme alla striscia."
+        },
+        {
+          "tag": "better",
+          "title": "Barra del player",
+          "text": "I comandi stanno al centro della finestra e le durate oltre l'ora stanno su una riga."
+        },
+        {
+          "tag": "better",
+          "title": "Skin con un doppio clic",
+          "text": "I file .lumiskin hanno l'icona di LumiFi e si installano aprendoli."
+        },
+        {
+          "tag": "fixed",
+          "title": "Schermi non Retina",
+          "text": "Su Mac, con uno schermo non Retina, LumiFi veniva disegnato a metà grandezza."
+        },
+        {
+          "tag": "fixed",
+          "title": "Prima lettura della musica",
+          "text": "Al primissimo avvio la lettura delle cartelle poteva fermarsi con un errore."
+        }
+      ]
+    },
+    {
       "version": "0.14.0-beta",
       "date": "2026-12-08",
       "title": "LumiFi Beta 0.14",

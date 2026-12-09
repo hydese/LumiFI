@@ -11,7 +11,7 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 </div>
 
 > [!NOTE]
-> LumiFi è in beta (Beta 0.14). Ci sono Spotify (account Premium), la libreria del computer, le
+> LumiFi è in beta (Beta 0.15.1). Ci sono Spotify (account Premium), la libreria del computer, le
 > playlist, la ricerca unica, i testi, il mini player con le skin, l'equalizzatore e la
 > riproduzione senza pause. Le beta si aggiornano da sole; la release vera è la 1.0.
 
@@ -34,21 +34,55 @@ Un music player piccolo e leggero, con audio lossless in alta qualità.
 
 ## Provare LumiFi
 
-Su Windows scarica l'installer `LumiFi-Setup-windows-x64.exe` dalla pagina
-[Releases](https://github.com/hydese/LumiFI/releases): si installa per il tuo utente, senza
-permessi da amministratore, e poi si aggiorna da solo. Sui Mac con Apple Silicon
-scarica `LumiFi-macos-arm64.dmg` e trascina LumiFi in Applicazioni. Oppure compilalo (serve
-[Rust](https://rustup.rs)):
+### Windows
+
+1. Dalla pagina [Releases](https://github.com/hydese/LumiFI/releases) scarica
+   **`LumiFi-Setup-windows-x64.exe`**.
+2. Aprilo: si installa per il tuo utente, senza permessi da amministratore. Se Windows dice
+   **"PC protetto da Windows"** (l'installer non è ancora firmato), scegli
+   **Ulteriori informazioni › Esegui comunque**.
+3. Fatto: da qui in poi LumiFi si aggiorna da solo.
+
+### Mac
+
+Per i Mac con Apple Silicon, da macOS 13 in su.
+
+1. Dalla pagina [Releases](https://github.com/hydese/LumiFI/releases) scarica
+   **`LumiFi-macos-arm64.dmg`**, aprilo e trascina LumiFi in Applicazioni.
+2. Apri LumiFi. Non è firmato da Apple, quindi la prima volta il Mac dice che non può
+   verificarlo: premi **Fine**.
+3. Vai in **Impostazioni di Sistema › Privacy e sicurezza**, scorri in basso, premi
+   **Apri comunque** e conferma con il Touch ID o la password del Mac.
+
+Serve solo la prima volta. Su Mac gli aggiornamenti si scaricano dalla stessa pagina.
+
+> [!TIP]
+> **L'icona è nel Dock ma non si apre nessuna finestra?** La conferma non è arrivata in fondo.
+> Chiudi LumiFi (tasto destro sull'icona nel Dock › Uscita forzata), riaprilo e ripeti il punto 3.
+> Su un Mac con macOS 27 la conferma con la password si bloccava e quella con il **Touch ID** ha
+> funzionato.
+
+### Se Spotify non suona
+
+Spotify non lascia suonare alcuni account dentro programmi come LumiFi, anche con Premium. In quel
+caso LumiFi apre una guida e usa **Soloist**, il lettore ufficiale di Spotify (Windows e Mac Apple
+Silicon):
+
+1. Crei la tua chiave sulla [pagina di Spotify](https://developer.spotify.com/dashboard/soloist).
+2. La incolli in LumiFi, che scarica Soloist da Spotify.
+3. Scegli una volta «LumiFi Soloist» tra i dispositivi nell'app Spotify.
+
+La guida è anche in **Impostazioni › Servizi**. Con Soloist i brani Spotify non passano
+dall'equalizzatore e dalla dissolvenza di LumiFi e non si sentono nei Jam.
+
+### Compilarlo
+
+Serve [Rust](https://rustup.rs):
 
 ```sh
 cargo run --release -p lumifi                      # si apre sulla libreria
 cargo run --release -p lumifi -- ~/Music/Album     # parte subito con una cartella o dei file
 ```
-
-> [!TIP]
-> **macOS:** l'app non è firmata da Apple. Se il Mac la blocca al primo avvio: Impostazioni
-> di Sistema › Privacy e sicurezza › Apri comunque, oppure esegui
-> `xattr -dr com.apple.quarantine /Applications/LumiFi.app`.
 
 | Tasto | Cosa fa |
 | --- | --- |

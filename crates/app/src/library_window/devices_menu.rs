@@ -19,7 +19,15 @@ impl LibraryWindow {
             self.open_menu(position, items, cx);
             return;
         }
-        let remote = connect::remote_now().map(|(d, _)| d.id);
+        // For an account that plays through Soloist, Soloist is this computer.
+        let here = crate::spotify::soloist::takes_over()
+            .then(crate::spotify::soloist::device)
+            .flatten()
+            .map(|d| d.id);
+        let remote = connect::remote_now()
+            .map(|(d, _)| d.id)
+            .filter(|id| Some(id) != here.as_ref());
+        let soloist = here.clone();
         items.push(MenuItem::new(
             if remote.is_none() {
                 crate::i18n::t("Questo computer · LumiFi ✓")
@@ -28,6 +36,10 @@ impl LibraryWindow {
             },
             Some("computer"),
             move |this, _, cx| {
+                if let Some(id) = &soloist {
+                    this.play_on_device(id, cx);
+                    return;
+                }
                 if connect::remote_now().is_some()
                     && let Err(error) = connect::transfer_to(None)
                 {
@@ -37,7 +49,8 @@ impl LibraryWindow {
                 }
             },
         ));
-        let devices = connect::devices();
+        let mut devices = connect::devices();
+        devices.retain(|d| Some(&d.id) != here.as_ref());
         if !connect::online() {
             items.push(
                 MenuItem::new(

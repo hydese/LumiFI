@@ -3,6 +3,7 @@
 //!
 //! - [`core`]: the librespot session and the sign-in (OAuth in the browser, Premium only).
 //! - [`web`]: the Web API, for the library, search and the heart.
+//! - [`soloist`]: Spotify's own player, for accounts that can't play in the engine.
 //! - [`stream`]: opens a track for the engine (Ogg Vorbis 320, decrypted as it streams).
 //! - [`catalog`]: what is known about tracks, playlists, albums and artists, saved between
 //!   launches so the library shows at once.
@@ -18,6 +19,7 @@ pub mod home;
 pub mod internal;
 pub mod oauth;
 pub mod playlists;
+pub mod soloist;
 pub mod stream;
 
 use std::path::{Path, PathBuf};
@@ -125,6 +127,18 @@ pub enum Status {
     Failed(String),
 }
 
+/// The guide to Soloist, step by step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuideStep {
+    /// Why it is needed, what it takes.
+    Why,
+    /// The key from Spotify's page.
+    Key,
+    /// Download, start, and the device to pick in the Spotify app.
+    Link,
+    Done,
+}
+
 /// What a Spotify search found.
 #[derive(Debug, Clone, Default)]
 pub struct Found {
@@ -143,7 +157,13 @@ pub struct Spotify {
     pub found: Option<Found>,
     /// What went wrong with the last change to a playlist (shown for a few seconds).
     pub notice: Option<String>,
+    /// The notice has a button that opens the guide to Soloist.
+    pub notice_guide: bool,
     notice_count: u64,
+    /// The guide to Soloist is open, at this step.
+    pub guide: Option<GuideStep>,
+    /// Waiting for Soloist to start, to give it the music.
+    _handover: Option<Task<()>>,
     /// The last searches' answers.
     search_cache: Vec<Found>,
     /// What was last told to Spotify Connect, and when.
@@ -190,6 +210,13 @@ impl Spotify {
                         if this.status == Status::SignedIn {
                             this.connect_tick(cx);
                         }
+                        // Linked, and among the account's devices: the guide is over.
+                        if this.guide == Some(GuideStep::Link)
+                            && soloist::phase() == soloist::Phase::Linked
+                            && soloist::device().is_some()
+                        {
+                            this.set_guide(Some(GuideStep::Done), cx);
+                        }
                         if let Some(text) = PENDING_NOTICE.lock().ok().and_then(|mut n| n.take()) {
                             this.notify_user(text, cx);
                         }
@@ -218,7 +245,10 @@ impl Spotify {
                 syncing: false,
                 found: None,
                 notice: None,
+                notice_guide: false,
                 notice_count: 0,
+                guide: None,
+                _handover: None,
                 connect_sent: None,
                 search_cache: Vec::new(),
                 connect_claimed: false,
@@ -285,6 +315,9 @@ impl Spotify {
         match result {
             Ok(()) => {
                 self.status = Status::SignedIn;
+                if soloist::takes_over() {
+                    soloist::start();
+                }
                 self.sync(cx);
             }
             Err(error) => {
@@ -298,7 +331,10 @@ impl Spotify {
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         self._job = None;
         self._sync = None;
+        self._handover = None;
         core::sign_out();
+        // Both are about the account that leaves.
+        soloist::forget(false);
         catalog::clear();
         self.found = None;
         self.status = Status::SignedOut;
@@ -314,6 +350,7 @@ impl Spotify {
         cx.notify();
         let job = cx.background_spawn(async move {
             let library = internal::sync_library();
+            soloist::check_account();
             // Home after the library, so its cards find the playlists already there.
             if let Err(error) = home::load() {
                 log::warn!("spotify home: {error:#}");
@@ -324,6 +361,11 @@ impl Spotify {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.syncing = false;
+                // Found out just now: the guide opens by itself (the welcome has its own button).
+                let welcomed = crate::settings::settings(cx).read(cx).value.welcome_done;
+                if welcomed && soloist::refused() && !soloist::has_key() && soloist::offer_once() {
+                    this.open_guide(cx);
+                }
                 if let Err(error) = result {
                     log::warn!("spotify library: {error:#}");
                 }
@@ -476,6 +518,7 @@ impl Spotify {
 
     pub fn notify_user_for(&mut self, text: String, seconds: u64, cx: &mut Context<Self>) {
         self.notice = Some(text);
+        self.notice_guide = false;
         self.notice_count += 1;
         let count = self.notice_count;
         cx.notify();
@@ -498,9 +541,6 @@ impl Spotify {
     fn connect_tick(&mut self, cx: &mut Context<Self>) {
         connect::ensure_running();
         let playback = crate::playback::playback(cx);
-        if stream::KEY_REFUSED.swap(false, Ordering::Relaxed) {
-            self.play_through_app(&playback, cx);
-        }
         for event in connect::take_events() {
             log::info!("spotify connect: {event:?}");
             if matches!(event, connect::Event::Play { .. }) {
@@ -634,24 +674,73 @@ impl Spotify {
         }
     }
 
-    /// Spotify refused this account the key to play inside LumiFi: the music goes to the
-    /// Spotify app (on this computer or the phone) and LumiFi controls it from here.
-    fn play_through_app(
-        &mut self,
-        playback: &Entity<crate::playback::Playback>,
-        cx: &mut Context<Self>,
-    ) {
-        let (list, position) = playback.read(cx).upcoming();
-        let mut start = 0;
-        let mut ids = Vec::new();
-        for (i, path) in list.iter().enumerate() {
-            if let Some(id) = track_id(path) {
-                if i == position {
-                    start = ids.len();
-                }
-                ids.push(id.to_owned());
-            }
+    /// Spotify doesn't let this account play inside LumiFi: the music goes to Soloist, if it is
+    /// set up, or to the Spotify app (on this computer or the phone), and LumiFi controls it.
+    pub fn play_elsewhere(&mut self, position: Duration, cx: &mut Context<Self>) {
+        self.connect_claimed = false;
+        if !soloist::takes_over() {
+            self.play_through_app(position, cx);
+            return;
         }
+        if let Some(device) = soloist::device() {
+            self.send_queue_to(&device, position, cx);
+            return;
+        }
+        // Still starting (LumiFi was just opened): wait for it.
+        soloist::start();
+        self._handover = Some(cx.spawn(async move |this, cx| {
+            for _ in 0..100 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                if let Some(device) = soloist::device() {
+                    let _ = this.update(cx, |this, cx| this.send_queue_to(&device, position, cx));
+                    return;
+                }
+                if matches!(soloist::phase(), soloist::Phase::Failed(_)) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.notify_user_for(
+                    crate::i18n::t(
+                        "Soloist, il lettore di Spotify che suona per LumiFi, non risponde.",
+                    )
+                    .into(),
+                    20,
+                    cx,
+                );
+                this.notice_guide = true;
+            });
+        }));
+    }
+
+    /// LumiFi's queue goes on there, from the current track. False when it has no Spotify track.
+    fn send_queue_to(
+        &mut self,
+        device: &connect::Remote,
+        position: Duration,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let playback = crate::playback::playback(cx);
+        let (list, current) = playback.read(cx).upcoming();
+        if !list.get(current).is_some_and(|p| is_spotify(p)) {
+            return false;
+        }
+        let start = list[..current].iter().filter(|p| is_spotify(p)).count();
+        let ids: Vec<String> = list
+            .iter()
+            .filter_map(|p| track_id(p).map(str::to_owned))
+            .collect();
+        let sent = connect::remote_play(&device.id, &ids, start, position.as_millis() as u64);
+        if let Err(error) = sent {
+            self.notify_user(format!("Spotify Connect: {error}"), cx);
+            return false;
+        }
+        true
+    }
+
+    fn play_through_app(&mut self, position: Duration, cx: &mut Context<Self>) {
         let target = connect::devices()
             .into_iter()
             .filter(|d| d.is_spotify_app)
@@ -660,27 +749,41 @@ impl Spotify {
                 connect::Kind::Phone => 1,
                 _ => 2,
             });
-        match target {
-            Some(device) if !ids.is_empty() => {
-                self.connect_claimed = false;
-                match connect::remote_play(&device.id, &ids, start, 0) {
-                    Ok(()) => self.notify_user_for(
-                        format!(
-                            "Attenzione: Spotify non lascia suonare questo account dentro LumiFi. La musica va all'app Spotify su «{}» e la comandi da qui. Tieni aperta l'app Spotify; l'equalizzatore di LumiFi non agisce.",
-                            device.name
-                        ),
-                        20,
-                        cx,
-                    ),
-                    Err(error) => self.notify_user(format!("Spotify Connect: {error}"), cx),
+        let text = match target {
+            Some(device) => {
+                if !self.send_queue_to(&device, position, cx) {
+                    return;
                 }
+                crate::tr!(
+                    "Spotify non lascia suonare questo account dentro LumiFi: la musica va all'app Spotify su «{}» e la comandi da qui.",
+                    "Spotify doesn't let this account play inside LumiFi: the music goes to the Spotify app on “{}” and you control it from here.",
+                    device.name
+                )
             }
-            _ => self.notify_user_for(
-                crate::i18n::t("Attenzione: Spotify non lascia suonare questo account dentro LumiFi. Apri l'app Spotify sul computer o sul telefono e riprova: LumiFi la comanderà da qui.").into(),
-                20,
-                cx,
-            ),
+            None => crate::i18n::t("Spotify non lascia suonare questo account dentro LumiFi. Apri l'app Spotify sul computer o sul telefono e riprova: LumiFi la comanderà da qui.").into(),
+        };
+        self.notify_user_for(text, 20, cx);
+        self.notice_guide = soloist::supported();
+        if soloist::offer_once() {
+            self.open_guide(cx);
         }
+    }
+
+    /// The guide to Soloist, from where the user left it.
+    pub fn open_guide(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.guide = Some(if !soloist::has_key() {
+            GuideStep::Why
+        } else {
+            soloist::start();
+            GuideStep::Link
+        });
+        cx.notify();
+    }
+
+    pub fn set_guide(&mut self, step: Option<GuideStep>, cx: &mut Context<Self>) {
+        self.guide = step;
+        cx.notify();
     }
 
     /// The heart: adds the track to (or takes it out of) "Brani che ti piacciono" on Spotify.

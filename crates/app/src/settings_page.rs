@@ -1566,6 +1566,103 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
         .into_any_element()
 }
 
+/// Soloist, for the accounts that can't play inside LumiFi (see `spotify::soloist`).
+fn soloist_row(theme: &Theme, cx: &mut Context<SettingsPage>) -> Option<AnyElement> {
+    use crate::spotify::soloist::{self, Phase};
+    use crate::spotify::spotify;
+    if !soloist::supported() || !spotify(cx).read(cx).signed_in() {
+        return None;
+    }
+    let refused = soloist::refused();
+    let ready = soloist::takes_over();
+    let line = if !refused {
+        crate::i18n::t(
+            "Non ti serve: il tuo account suona dentro LumiFi. È il piano B se un giorno Spotify lo blocca.",
+        )
+    } else if !ready {
+        crate::i18n::t(
+            "Spotify non lascia suonare il tuo account dentro LumiFi. Con Soloist, il suo lettore ufficiale, funziona: ti guido io, 3 minuti.",
+        )
+    } else {
+        match soloist::phase() {
+            Phase::Linked => {
+                crate::i18n::t("Acceso: i brani Spotify suonano su questo computer con Soloist.")
+            }
+            Phase::Downloading(_) => crate::i18n::t("Lo sto aggiornando…"),
+            Phase::Failed(_) => crate::i18n::t("Non parte. Apri la guida per vedere perché."),
+            Phase::Waiting => crate::i18n::t("Va scelto di nuovo nell'app Spotify: apri la guida."),
+            Phase::Off | Phase::Starting => crate::i18n::t("Lo sto accendendo…"),
+        }
+    };
+    let open = outline_button(
+        "soloist-guide",
+        if refused && !ready {
+            crate::i18n::t("Sistemiamolo")
+        } else {
+            crate::i18n::t("Guida")
+        },
+        theme,
+    )
+    .when(refused && !ready, |b| {
+        b.bg(theme.accent)
+            .text_color(theme.on_accent)
+            .font_weight(FontWeight::SEMIBOLD)
+    })
+    .on_click(|_, _, cx: &mut App| spotify(cx).update(cx, |s, cx| s.open_guide(cx)));
+    Some(
+        div()
+            .px(px(18.))
+            .py(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(
+                div()
+                    .size(px(36.))
+                    .flex_none()
+                    .rounded(px(9.))
+                    .bg(theme.field)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("speaker", 17., theme.muted)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Soloist"))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted)
+                            .line_height(px(17.))
+                            .child(line),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(8.))
+                    .when(soloist::has_key(), |d| {
+                        d.child(
+                            outline_button("soloist-remove", crate::i18n::t("Rimuovi"), theme)
+                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    soloist::forget(true);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(open),
+            )
+            .into_any_element(),
+    )
+}
+
 fn services(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
     let spotify = spotify_card(theme, cx);
     let list = [
@@ -1597,7 +1694,14 @@ fn services(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
                 crate::i18n::t("Spotify è la parte principale di LumiFi; gli altri servizi arrivano più avanti."),
             )),
         )
-        .child(group("", theme, vec![spotify]))
+        .child(group(
+            "",
+            theme,
+            [Some(spotify), soloist_row(theme, cx)]
+                .into_iter()
+                .flatten()
+                .collect(),
+        ))
         .child(group(
             "",
             theme,

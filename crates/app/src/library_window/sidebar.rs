@@ -457,6 +457,30 @@ impl LibraryWindow {
                                 this.go_root(page.clone(), cx)
                             }))
                     }),
+            )
+            .child(
+                div()
+                    .id("nav-add-folder")
+                    .h(px(34.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .when(compact, |d| d.justify_center())
+                    .gap(px(8.))
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .text_color(theme.faint)
+                    .hover(|d| d.bg(theme.hover).text_color(theme.text))
+                    .child(icon("plus", 14., theme.muted))
+                    .when(!compact, |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(crate::i18n::t("Aggiungi cartella")),
+                        )
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_folder(cx))),
             );
 
         div()

@@ -221,6 +221,7 @@ pub fn open(at: Point<Pixels>, area: Option<Bounds<Pixels>>, cx: &mut App) {
         ..Default::default()
     };
     if let Err(error) = cx.open_window(options, |window, cx| {
+        crate::platform::opened(window, cx);
         cx.new(|cx| MiniMenu::new(skins, upward, window, cx))
     }) {
         log::warn!("cannot open the mini player menu: {error}");

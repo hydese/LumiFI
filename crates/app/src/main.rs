@@ -79,7 +79,12 @@ fn main() {
     }
     let (links, files): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|a| handoff::is_link(a));
-    let files: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
+    let (skins, files): (Vec<PathBuf>, Vec<PathBuf>) =
+        files.into_iter().map(PathBuf::from).partition(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lumiskin"))
+        });
+    playback::queue_opened_paths(skins);
     handoff::open(links);
 
     let app = Application::new().with_assets(assets::Assets);
@@ -140,6 +145,11 @@ fn main() {
         cx.on_action(|_: &ToggleLibrary, cx| cx.defer(windows::toggle_library));
         cx.on_action(|_: &OpenSettings, cx| cx.defer(|cx| windows::open_settings(None, cx)));
         cx.on_action(|_: &FocusSearch, cx| cx.defer(windows::focus_search));
+        cx.on_app_quit(|_| {
+            spotify::soloist::stop();
+            async {}
+        })
+        .detach();
         // Closing the player (the library's close button) quits, like any music app; the
         // settings window alone does not keep LumiFi open.
         cx.on_window_closed(|cx| {

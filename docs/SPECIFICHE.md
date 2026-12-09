@@ -267,6 +267,17 @@ Proposte di interfaccia: https://claude.ai/artifact/QFMyBe8ADRjPBmhuPZGjZj
 - Editor delle skin: corretti il crash eliminando l'elemento in cima, selezione, annulla/ripeti, valori scritti, trascinamento, immagini, esportazione, "Usa questa skin" che creava copie, traduzioni.
 - Jam: ritocco di velocità ±0,5% tra 40 ms e 0,5 s di scarto (`Varispeed` in `dsp.rs`); link `lumifi://jam/CODICE` registrati dall'installer e dal Mac. Gira un solo LumiFi alla volta: il secondo passa file e link al primo (`handoff.rs`).
 - Coda (Leo, 8/12): col mouse su un brano la riga si attenua e sulla copertina compare play (pausa sul brano che suona).
-- Mac: la release pubblica anche `LumiFi-macos-arm64.dmg` (solo Apple Silicon, firma ad hoc). Su Mac l'aggiornamento apre la pagina della release. Mai provata su un Mac vero.
+- Mac: la release pubblica anche `LumiFi-macos-arm64.dmg` (solo Apple Silicon, firma ad hoc). Su Mac l'aggiornamento apre la pagina della release. Provata l'8/12 su un MacBook M1 Max con macOS 27.2.1: all'inizio il processo restava fermo prima di partire (`_dyld_start`, 96 KB, nessun log) perché la conferma di "Apri comunque" non andava a buon fine con la password; con il Touch ID si è aperta. Passaggi nel README. Da correggere: sugli schermi non Retina l'interfaccia esce a metà grandezza (visto nella foto di GitHub).
+- Primo avvio su Windows (visto su GitHub): la scansione può fallire con "database is locked" su un'installazione nuova. Da correggere.
 - La release avvia LumiFi una volta su Windows e su Mac prima di pubblicare e conserva una foto dello schermo nella run.
 - Uscita senza anteprima sul PC di Leo (scelta sua). Da provare: Connect con un altro dispositivo, editor delle skin, Jam con un amico, Mac.
+
+## Beta 0.15.1 — note (9 dic 2026)
+- Account bloccati: Spotify rifiuta la chiave audio a sempre più account (anche vecchi, anche Premium). Deciso da Leo: **Soloist**, il lettore ufficiale di Spotify senza finestre, su Windows e Mac. Chi NON è bloccato continua col motore di LumiFi: Soloist non si accende mai per loro.
+- Come funziona (`spotify/soloist.rs`): LumiFi lo scarica dal sito di Spotify quando l'utente lo chiede (i termini vietano di includerlo), lo avvia nascosto, lo chiude all'uscita, lo riscarica dopo 60 giorni o se è scaduto (le build durano 90 giorni, codice di uscita 10). La musica gli arriva via Spotify Connect; il suo WebSocket locale serve solo a sapere se è collegato. La chiave è dell'utente, sta in `soloist/setup.json` nei dati di LumiFi e non finisce mai nel registro.
+- Guida (`library_window/soloist_guide.rs`): perché, chiave, scelta del dispositivo nell'app Spotify, fatto; va avanti da sola. Si apre da sola una volta quando l'account risulta bloccato (controllo dopo il primo accesso), poi da Impostazioni › Servizi, dal benvenuto e dal pulsante "Risolvi" nell'avviso.
+- Limiti con Soloist: niente equalizzatore, dissolvenza e Jam per i brani Spotify.
+- Esclusi: chiavi API personali (il blocco è sull'account), Web Playback SDK (5 utenti), eSDK (solo aziende), aggirare la protezione (PlayPlay, CDM).
+- Mac: barra a tutto schermo col colore della finestra (come LumiPDF), coda agganciata come finestra figlia della striscia, niente ombra di sistema su striscia, coda e menu, scala riletta sugli schermi non Retina. Codice in `platform_mac.rs`.
+- Da provare: Soloist dall'inizio alla fine con un account bloccato (Mac del padre), tutte le correzioni Mac su un Mac vero.
+- Numero deciso da Leo: 0.15.1 (la 0.15.0 non è mai uscita). Uscita senza anteprima sul PC di Leo (scelta sua).

@@ -9,6 +9,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -20,11 +21,25 @@ use lumifi_engine::dsp::GainTags;
 use lumifi_engine::{Artwork, RemoteOpener, RemoteStream, TrackTags};
 use symphonia::core::io::MediaSource;
 
-use super::{TRACK_PREFIX, catalog, core, covers};
+use super::{TRACK_PREFIX, catalog, core, covers, soloist};
 
-/// Spotify refused the key to play a track here (some accounts can't play outside Spotify's
-/// apps): LumiFi then plays through the Spotify app (see `connect`).
-pub static KEY_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Spotify refuses this account the keys to play here (some accounts can't play outside
+/// Spotify's own programs): the music goes to Soloist or to the Spotify app.
+#[derive(Debug)]
+pub struct KeyRefused;
+
+impl std::fmt::Display for KeyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::i18n::t(
+            "Spotify non lascia suonare questo account dentro LumiFi",
+        ))
+    }
+}
+
+impl std::error::Error for KeyRefused {}
+
+/// Spotify gave a key since LumiFi started: the account isn't blocked, whatever goes wrong later.
+static KEY_GIVEN: AtomicBool = AtomicBool::new(false);
 
 /// Spotify's Ogg files start with a header of its own; the Ogg stream begins here.
 const OGG_START: u64 = 0xa7;
@@ -168,6 +183,10 @@ async fn playable(session: &librespot_core::Session, uri: SpotifyUri) -> anyhow:
 }
 
 fn build(name: &str) -> anyhow::Result<RemoteStream> {
+    // Known not to work: Soloist plays it, without asking in vain first.
+    if soloist::takes_over() {
+        return Err(KeyRefused.into());
+    }
     let session = core::session()?;
     let uri = SpotifyUri::from_uri(name).map_err(|e| anyhow!("{e}"))?;
     let base_id = name.trim_start_matches(TRACK_PREFIX).to_owned();
@@ -185,6 +204,7 @@ fn build(name: &str) -> anyhow::Result<RemoteStream> {
         let id = SpotifyId::try_from(&item.track_id)?;
         // Without its key the file is noise: ask again a couple of times, then say so.
         let mut key = None;
+        let mut refusals = 0;
         for attempt in 0..3 {
             match session.audio_key().request(id, file_id).await {
                 Ok(found) => {
@@ -193,17 +213,22 @@ fn build(name: &str) -> anyhow::Result<RemoteStream> {
                 }
                 Err(error) => {
                     log::warn!("spotify: no key for {name} (attempt {attempt}): {error}");
+                    // A real "no", not a connection that dropped.
+                    if error.to_string().contains("audio key error") {
+                        refusals += 1;
+                    }
                     tokio::time::sleep(Duration::from_millis(400)).await;
                 }
             }
         }
-        if key.is_none() {
-            KEY_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
-            super::changed();
+        if key.is_some() {
+            KEY_GIVEN.store(true, Ordering::Relaxed);
+        } else if refusals == 3 && !KEY_GIVEN.load(Ordering::Relaxed) {
+            soloist::note_refused();
+            return Err(KeyRefused.into());
+        } else {
+            bail!("Spotify non ha dato la chiave di questo brano");
         }
-        let key = Some(key.ok_or_else(|| {
-            anyhow!("Spotify non dà a questo account la chiave per suonare fuori dalla sua app (capita agli account più recenti, con qualsiasi programma come LumiFi; non dipende dal PC)")
-        })?);
         log::info!("spotify: {name} → {format:?}, {kbps} kbps");
         Ok::<_, anyhow::Error>((item, format, kbps, file, key))
     })?;

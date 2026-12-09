@@ -90,6 +90,7 @@ pub fn open_mini(cx: &mut App) {
         ..Default::default()
     };
     match cx.open_window(options, |window, cx| {
+        crate::platform::opened(window, cx);
         cx.new(|cx| MiniPlayer::new(window, cx))
     }) {
         Ok(handle) => windows(cx).mini = Some(handle),
@@ -134,6 +135,7 @@ pub fn open_library(cx: &mut App) {
         // The system's close (the red light on the Mac, Alt+F4) follows the same rule as the
         // library's own ×.
         window.on_window_should_close(cx, |window, cx| !close_library(window, cx));
+        crate::platform::opened(window, cx);
         cx.new(|cx| LibraryWindow::new(window, cx))
     }) {
         Ok(handle) => windows(cx).library = Some(handle),
@@ -259,6 +261,10 @@ fn strip_queue_bounds(strip: Bounds<Pixels>, scale: f32, above: bool) -> Bounds<
 /// The strip follows its docked queue when the queue is dragged: it goes back to where the
 /// queue says it is (just above it, or under it when the queue opens above the strip).
 pub fn strip_follows_queue(queue: Bounds<Pixels>, cx: &mut App) {
+    // The Mac keeps them together by itself.
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let Some(mini) = windows(cx).mini else {
         return;
     };
@@ -288,12 +294,19 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
     match (strip, open) {
         (None, Some(handle)) => {
             windows(cx).strip_queue = None;
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
+            let _ = handle.update(cx, |_, window, _| {
+                crate::platform::detach(window);
+                window.remove_window()
+            });
         }
         (None, None) => windows(cx).strip_queue = None,
         (Some(strip), Some(handle)) => {
             let bounds = strip_queue_bounds(strip, scale, above);
-            let _ = handle.update(cx, |_, window, _| {
+            let gap = px((crate::strip_queue::GAP * scale).round());
+            let _ = handle.update(cx, |_, window, cx| {
+                if crate::platform::place_attached(window, bounds.size.height, gap, above, cx) {
+                    return;
+                }
                 // Exactly under (or over) what the user sees of the strip, same width, set in
                 // the system's own pixels: gpui's sizes left it a few pixels narrower and off
                 // to one side on Windows.
@@ -326,6 +339,7 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
                 ..Default::default()
             };
             match cx.open_window(options, |window, cx| {
+                crate::platform::opened(window, cx);
                 cx.new(|cx| crate::strip_queue::StripQueue::new(window, cx))
             }) {
                 Ok(handle) => {
@@ -340,7 +354,8 @@ pub fn sync_strip_queue(strip: Option<Bounds<Pixels>>, scale: f32, above: bool, 
                         })
                         .flatten();
                     if let Some(owner) = owner {
-                        let _ = handle.update(cx, |_, w, _| crate::platform::set_owner(w, owner));
+                        let _ =
+                            handle.update(cx, |_, w, cx| crate::platform::set_owner(w, owner, cx));
                     }
                     // Checked again once it is on screen: where the system really put it is
                     // corrected to the pixel.
@@ -383,6 +398,7 @@ pub fn open_skin_editor(folder: PathBuf, cx: &mut App) {
         ..Default::default()
     };
     match cx.open_window(options, |window, cx| {
+        crate::platform::opened(window, cx);
         cx.new(|cx| crate::skin_editor::SkinEditor::new(folder, window, cx))
     }) {
         Ok(handle) => windows(cx).editor = Some(handle),
@@ -445,6 +461,7 @@ fn open_equalizer_window(cx: &mut App) {
         ..Default::default()
     };
     match cx.open_window(options, |window, cx| {
+        crate::platform::opened(window, cx);
         cx.new(|cx| crate::eq_panel::EqWindow::new(window, cx))
     }) {
         Ok(handle) => windows(cx).equalizer = Some(handle),

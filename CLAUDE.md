@@ -23,7 +23,7 @@ lì.
 1. **"Non fare niente" / "segna" / "aspetta" / "parlami"** = solo parlare o prendere nota, NON
    toccare codice. Si parte solo quando Leo dice di partire ("falla", "inizia", "parti").
 2. **Build/release solo quando Leo dice "builda"** (o "buildalo", "fai builda da git").
-3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.14.0-beta**). La release vera è
+3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.15.1-beta**). La release vera è
    solo la 1.0. Il numero si alza quando si fa la release.
 4. Le release pubblicano **solo l'installer** NSIS (`LumiFi-Setup-windows-x64.exe` + `.sha256`),
    mai un exe portable.
@@ -53,7 +53,7 @@ lì.
   Le note di rilascio sono in italiano, tag `new` / `better` / `fixed`.
 - Aggiornamenti: LumiFi controlla le release GitHub; le copie installate scaricano l'installer e
   lo lanciano in silenzio alla chiusura.
-- macOS: la release fa anche `LumiFi-macos-arm64.dmg` (dalla CI, firma ad hoc); ancora da provare su un Mac vero.
+- macOS: la release fa anche `LumiFi-macos-arm64.dmg` (dalla CI, firma ad hoc); si apre su un Mac vero, passaggi del primo avvio nel README.
 
 ### Vedere l'app senza schermo (Linux)
 
@@ -111,13 +111,16 @@ Rust, workspace con tre crate. UI con **gpui 0.2.2** (da crates.io).
   - `spotify/` (librespot-core 0.8 patchato in `patches/`): `core.rs` sessione, `stream.rs`
     (apertura brani, `prepare`), `internal.rs`, `catalog.rs`, `home.rs` (casita, ricerca
     searchview, recently-played), `playlists.rs` (gestione playlist), `connect.rs` (Spotify
-    Connect, dealer + connect-state), `mod.rs`.
+    Connect, dealer + connect-state), `soloist.rs` (lettore ufficiale di Spotify per gli account
+    bloccati; guida in `library_window/soloist_guide.rs`), `mod.rs`.
   - `lyrics.rs` (LRC, anche con i tempi per parola), `updates.rs`, `whatsnew.rs`, `widgets.rs`,
     `text_input.rs`.
 
-## Stato (8 dicembre 2026)
+## Stato (9 dicembre 2026)
 
-Ultima release: **Beta 0.14** (`v0.14.0-beta`): Jam, prima versione Mac (dmg), Connect ed editor delle skin corretti, play sulla coda col mouse. Dettagli e cose da provare in fondo a `docs/SPECIFICHE.md`.
+Ultima release: **Beta 0.15.1** (`v0.15.1-beta`): Soloist per gli account bloccati, benvenuto nuovo, correzioni Mac. Uscita senza anteprima: da provare a schermo, Soloist e Mac compresi.
+
+Prima: **Beta 0.14** (`v0.14.0-beta`): Jam, prima versione Mac (dmg), Connect ed editor delle skin corretti, play sulla coda col mouse. Dettagli e cose da provare in fondo a `docs/SPECIFICHE.md`.
 Prima: 0.13: striscia rifatta e simmetrica, coda agganciata nuova (clic sul titolo), menu del tasto destro compatto. Prima: 0.12, che conteneva: colore della copertina vivace,
 striscia nuova a pillola (C2), quadrato → skin "Quadrato", skin con immagini animate e più skin
 installabili, precarica 3 brani Spotify, menu del mini player corretto.
@@ -155,7 +158,7 @@ timer per dormire, testi sincronizzati a tap. Roadmap completa in `docs/SPECIFIC
 
 - Spotify: tutto passa dai servizi interni della sessione librespot (niente Web API: quota
   esaurita). Alcuni account nuovi ricevono "audio key" rifiutata (problema noto di librespot):
-  per loro LumiFi fa da telecomando dell'app Spotify via Connect.
+  per loro c'è Soloist (guida dentro LumiFi), o in mancanza l'app Spotify comandata via Connect.
 - Endpoint interni usati: casita home, searchview v3 (header `app-platform: Linux`),
   recently-played, user-profile-view, playlist/v2 changes, rootlist changes, image-upload,
   connect-state (command / transfer / volume). Riferimento: progetto Sonora (GPL-3.0).

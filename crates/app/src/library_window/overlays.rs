@@ -11,9 +11,9 @@ use super::parts::thousands;
 use crate::settings::Settings;
 use crate::theme::{Theme, ThemeMode};
 use crate::updates::{CURRENT, Install, label};
-use crate::widgets::{badge, icon, logo};
+use crate::widgets::{icon, logo, segment, segments};
 
-const WELCOME_STEPS: usize = 5;
+const WELCOME_STEPS: usize = 6;
 
 impl LibraryWindow {
     pub(super) fn render_overlays(
@@ -39,6 +39,9 @@ impl LibraryWindow {
         }
         if let Some(step) = self.welcome {
             layers.push(self.render_welcome(step, theme, cx));
+        }
+        if let Some(step) = self.spotify.read(cx).guide {
+            layers.push(self.render_guide(step, theme, cx));
         }
         layers
     }
@@ -438,7 +441,7 @@ impl LibraryWindow {
             .into_any_element()
     }
 
-    fn add_folder(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_folder(&mut self, cx: &mut Context<Self>) {
         let answer = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -478,19 +481,6 @@ impl LibraryWindow {
                     theme.switch_off
                 })
         });
-        let h1 = |text: &'static str| {
-            div()
-                .text_size(px(22.))
-                .font_weight(FontWeight::BOLD)
-                .child(text)
-        };
-        let p = |text: &'static str| {
-            div()
-                .text_size(px(13.5))
-                .line_height(px(20.))
-                .text_color(theme.muted)
-                .child(text)
-        };
         let body: AnyElement = match step {
             0 => div()
                 .flex_1()
@@ -513,8 +503,27 @@ impl LibraryWindow {
                         .text_size(px(14.))
                         .line_height(px(21.))
                         .text_color(theme.muted)
-                        .child(crate::i18n::t("Piccolo, leggero, con audio lossless in alta qualità. Quattro scelte veloci e si parte; puoi cambiarle tutte dopo.")),
+                        .child(crate::i18n::t("Spotify e la musica sul tuo computer, in un player piccolo e leggero. Poche scelte veloci e si parte; puoi cambiarle tutte dopo.")),
                 )
+                .child({
+                    let mut choices = segments(theme);
+                    for (id, label, code) in [
+                        ("w-lang-system", crate::i18n::t("Sistema"), ""),
+                        ("w-lang-it", "Italiano", "it"),
+                        ("w-lang-en", "English", "en"),
+                    ] {
+                        choices = choices.child(
+                            segment(id, label, value.language == code, theme).on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.settings.update(cx, |s, cx| {
+                                        s.update(cx, |v| v.language = code.to_owned())
+                                    })
+                                },
+                            )),
+                        );
+                    }
+                    choices.mt(px(8.))
+                })
                 .into_any_element(),
             1 => {
                 let card = |id: &'static str, label: &'static str, mode: ThemeMode, left: gpui::Rgba, right: gpui::Rgba, bar: gpui::Rgba, cx: &mut Context<Self>| {
@@ -573,7 +582,7 @@ impl LibraryWindow {
                     .flex_col()
                     .gap(px(14.))
                     .child(h1(crate::i18n::t("Chiaro o scuro?")))
-                    .child(p(crate::i18n::t("L'aspetto di LumiFi, nel mini player e nell'app.")))
+                    .child(p(crate::i18n::t("L'aspetto di LumiFi, nel mini player e nell'app."), theme))
                     .child(
                         div()
                             .flex()
@@ -584,7 +593,8 @@ impl LibraryWindow {
                     )
                     .into_any_element()
             }
-            2 => {
+            2 => self.welcome_spotify(theme, cx),
+            3 => {
                 let data = self.library.read(cx).data();
                 let scanning = self.library.read(cx).scan_progress();
                 let found = match scanning {
@@ -597,7 +607,7 @@ impl LibraryWindow {
                     .flex_col()
                     .gap(px(14.))
                     .child(h1(crate::i18n::t("Dov'è la tua musica?")))
-                    .child(p(crate::i18n::t("LumiFi legge le cartelle che scegli. Vanno bene anche dischi esterni e NAS.")))
+                    .child(p(crate::i18n::t("LumiFi legge le cartelle che scegli. Vanno bene anche dischi esterni e NAS."), theme))
                     .child(
                         div()
                             .rounded(px(10.))
@@ -658,102 +668,8 @@ impl LibraryWindow {
                     .child(div().text_size(px(12.)).text_color(theme.muted).child(found))
                     .into_any_element()
             }
-            3 => div()
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .child(h1(crate::i18n::t("Colleghi i tuoi account?")))
-                .child(p(crate::i18n::t("Le tue playlist accanto alla musica sul computer. Quello che non colleghi non compare nell'app.")))
-                .child(
-                    div()
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(theme.hairline)
-                        .overflow_hidden()
-                        .children(
-                            [
-                                (crate::i18n::t("Spotify"), crate::i18n::t("Playlist e brani che ti piacciono. Serve Premium.")),
-                                (crate::i18n::t("Apple Music"), crate::i18n::t("Le playlist di Music.app. Solo su Mac.")),
-                                (crate::i18n::t("YouTube Music"), crate::i18n::t("Allo studio.")),
-                                (crate::i18n::t("Last.fm"), crate::i18n::t("Registra quello che ascolti.")),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, (name, hint))| {
-                                div()
-                                    .px(px(14.))
-                                    .py(px(8.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(12.))
-                                    .when(i > 0, |d| d.border_t_1().border_color(theme.hairline))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(2.))
-                                            .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                                            .child(div().text_size(px(12.)).text_color(theme.muted).child(hint)),
-                                    )
-                                    .child(badge(crate::i18n::t("In arrivo"), theme))
-                            }),
-                        ),
-                )
-                .child(div().text_size(px(12.)).text_color(theme.muted).child(crate::i18n::t("Quando arrivano li trovi in Impostazioni › Servizi.")))
-                .into_any_element(),
-            _ => {
-                let mode_card = |id: &'static str, title: &'static str, hint: &'static str, on: bool, soon: bool| {
-                    div()
-                        .id(id)
-                        .px(px(14.))
-                        .py(px(12.))
-                        .rounded(px(10.))
-                        .border(px(if on { 2. } else { 1. }))
-                        .border_color(if on { theme.accent } else { theme.hairline })
-                        .when(on, |d| d.bg(theme.accent_soft))
-                        .when(soon, |d| d.opacity(0.6))
-                        .when(!soon, |d| d.cursor_pointer())
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.))
-                                .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(title))
-                                .child(div().text_size(px(12.5)).line_height(px(18.)).text_color(theme.muted).child(hint)),
-                        )
-                        .when(soon, |d| d.child(badge(crate::i18n::t("In arrivo"), theme)))
-                };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(h1(crate::i18n::t("Come deve aggiornarsi LumiFi?")))
-                    .child(p(crate::i18n::t("Le nuove versioni portano correzioni e novità. Musica e playlist restano sempre.")))
-                    .child(mode_card(
-                        "w-auto",
-                        crate::i18n::t("Automaticamente"),
-                        crate::i18n::t("Scaricate in silenzio e installate quando chiudi LumiFi. Non devi pensarci."),
-                        false,
-                        true,
-                    ))
-                    .child(
-                        mode_card(
-                            "w-ask",
-                            crate::i18n::t("Chiedimi prima"),
-                            crate::i18n::t("LumiFi ti avvisa di una nuova versione con il pulsante Aggiorna."),
-                            true,
-                            false,
-                        ),
-                    )
-                    .child(div().text_size(px(12.)).text_color(theme.muted).child(crate::i18n::t("Puoi cambiarlo in Impostazioni › Generale.")))
-                    .into_any_element()
-            }
+            4 => self.welcome_updates(&value, theme, cx),
+            _ => self.welcome_tips(theme),
         };
         let next_label: SharedString = match step {
             0 => crate::i18n::t("Iniziamo").into(),
@@ -765,9 +681,10 @@ impl LibraryWindow {
                 div()
                     .id("welcome")
                     .occlude()
-                    .w(px(540.))
+                    .w(px(560.))
+                    .max_h(gpui::relative(0.96))
                     // Fixed, so the buttons stay where they are from one step to the next.
-                    .h(px(520.))
+                    .h(px(560.))
                     .px(px(32.))
                     .pt(px(28.))
                     .pb(px(24.))
@@ -787,7 +704,16 @@ impl LibraryWindow {
                             .gap(px(6.))
                             .children(dots),
                     )
-                    .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+                    .child(
+                        div()
+                            .id(("w-body", step))
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .child(body),
+                    )
                     .child(
                         div()
                             .flex()
@@ -821,6 +747,15 @@ impl LibraryWindow {
                                         this.settings.update(cx, |s, cx| {
                                             s.update(cx, |v| v.welcome_done = true)
                                         });
+                                        // Skipped over in the Spotify step: once more, then
+                                        // it waits in the settings.
+                                        use crate::spotify::soloist;
+                                        if soloist::refused()
+                                            && !soloist::has_key()
+                                            && soloist::offer_once()
+                                        {
+                                            this.spotify.update(cx, |s, cx| s.open_guide(cx));
+                                        }
                                     } else {
                                         this.welcome = Some(step + 1);
                                     }
@@ -831,6 +766,278 @@ impl LibraryWindow {
             )
             .into_any_element()
     }
+
+    /// Signing in to Spotify, as it goes; and what to do if Spotify blocks this account.
+    fn welcome_spotify(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::spotify::{Status, soloist, spotify};
+        let (status, user) = {
+            let s = self.spotify.read(cx);
+            (s.status.clone(), s.user_name())
+        };
+        let (title, line): (SharedString, SharedString) = match &status {
+            Status::SignedOut => (
+                "Spotify".into(),
+                crate::i18n::t("Si apre il browser sulla pagina di Spotify: entri lì, LumiFi non vede la tua password.").into(),
+            ),
+            Status::SigningIn => (
+                crate::i18n::t("Ti aspetto nel browser").into(),
+                crate::spotify::core::phase().into(),
+            ),
+            Status::Connecting => (
+                "Spotify".into(),
+                crate::i18n::t("Collegamento a Spotify…").into(),
+            ),
+            Status::SignedIn => (
+                match user {
+                    Some(name) => crate::tr!("Ciao {name}!", "Hi {name}!").into(),
+                    None => "Spotify".into(),
+                },
+                crate::i18n::t("Sei collegato. Le tue playlist stanno arrivando.").into(),
+            ),
+            Status::Failed(error) => (
+                crate::i18n::t("Non ci sono riuscito").into(),
+                error.clone().into(),
+            ),
+        };
+        let action = match &status {
+            Status::SignedOut | Status::Failed(_) => Some(
+                button("w-sp-in", crate::i18n::t("Accedi con Spotify"), true, theme)
+                    .on_click(|_, _, cx| spotify(cx).update(cx, |s, cx| s.sign_in(cx))),
+            ),
+            Status::SigningIn => Some(
+                button("w-sp-cancel", crate::i18n::t("Annulla"), false, theme)
+                    .on_click(|_, _, cx| spotify(cx).update(cx, |s, cx| s.cancel_sign_in(cx))),
+            ),
+            Status::Connecting | Status::SignedIn => None,
+        };
+        let blocked = status == Status::SignedIn && soloist::supported() && soloist::refused();
+        column()
+            .child(h1(crate::i18n::t("Usi Spotify?")))
+            .child(p(
+                crate::i18n::t("Playlist, brani che ti piacciono e ricerca, tutto dentro LumiFi. Serve Spotify Premium. Se non lo usi, vai avanti: LumiFi va benissimo anche senza."),
+                theme,
+            ))
+            .child(
+                div()
+                    .p(px(18.))
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme.hairline)
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(round_icon(
+                        if status == Status::SignedIn {
+                            "check"
+                        } else {
+                            "note"
+                        },
+                        theme,
+                    ))
+                    .child(two_lines(title, line, theme))
+                    .children(action.map(|a| a.flex_none())),
+            )
+            .when(blocked, |d| {
+                d.child(
+                    div()
+                        .p(px(18.))
+                        .rounded(px(12.))
+                        .bg(theme.accent_soft)
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(two_lines(
+                            crate::i18n::t("Per il tuo account serve un passo in più"),
+                            crate::i18n::t("Spotify non lo lascia suonare dentro altri programmi. Si risolve in 3 minuti, una volta sola."),
+                            theme,
+                        ))
+                        .child(
+                            button("w-guide", crate::i18n::t("Guidami"), true, theme)
+                                .flex_none()
+                                .on_click(|_, _, cx| {
+                                    spotify(cx).update(cx, |s, cx| s.open_guide(cx))
+                                }),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn welcome_updates(
+        &self,
+        value: &Settings,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let card = |id: &'static str, title: &'static str, hint: &'static str, on: bool| {
+            div()
+                .id(id)
+                .px(px(14.))
+                .py(px(12.))
+                .rounded(px(10.))
+                .border(px(if on { 2. } else { 1. }))
+                .border_color(if on { theme.accent } else { theme.hairline })
+                .when(on, |d| d.bg(theme.accent_soft))
+                .cursor_pointer()
+                .flex()
+                .child(two_lines(title, hint, theme))
+        };
+        let choose = |auto: bool| {
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.settings
+                    .update(cx, |s, cx| s.update(cx, |v| v.auto_update = auto))
+            })
+        };
+        column()
+            .child(h1(crate::i18n::t("Come deve aggiornarsi LumiFi?")))
+            .child(p(
+                crate::i18n::t("LumiFi è in beta: esce spesso una versione nuova, con correzioni e novità. Musica, playlist e impostazioni restano sempre."),
+                theme,
+            ))
+            .map(|d| {
+                if cfg!(target_os = "windows") {
+                    d.child(
+                        card(
+                            "w-auto",
+                            crate::i18n::t("Automaticamente"),
+                            crate::i18n::t("Scaricate in silenzio e installate quando chiudi LumiFi. Non devi pensarci."),
+                            value.auto_update,
+                        )
+                        .on_click(choose(true)),
+                    )
+                    .child(
+                        card(
+                            "w-ask",
+                            crate::i18n::t("Chiedimi prima"),
+                            crate::i18n::t("LumiFi ti avvisa di una nuova versione con il pulsante Aggiorna."),
+                            !value.auto_update,
+                        )
+                        .on_click(choose(false)),
+                    )
+                } else {
+                    d.child(
+                        div()
+                            .p(px(18.))
+                            .rounded(px(12.))
+                            .border_1()
+                            .border_color(theme.hairline)
+                            .flex()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(round_icon("download", theme))
+                            .child(two_lines(
+                                crate::i18n::t("Ti avviso io"),
+                                crate::i18n::t("Quando c'è una versione nuova compare Aggiorna in alto: apre la pagina da cui scaricarla, poi la trascini in Applicazioni come la prima volta."),
+                                theme,
+                            )),
+                    )
+                }
+            })
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.muted)
+                    .child(crate::i18n::t("Puoi cambiarlo in Impostazioni › Generale.")),
+            )
+            .into_any_element()
+    }
+
+    /// What is worth knowing before starting.
+    fn welcome_tips(&self, theme: &Theme) -> AnyElement {
+        let keys = if cfg!(target_os = "macos") {
+            "⌘L"
+        } else {
+            "Ctrl+L"
+        };
+        let tip = |name: &'static str, title: SharedString, hint: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(round_icon(name, theme))
+                .child(two_lines(title, hint, theme))
+        };
+        column()
+            .child(h1(crate::i18n::t("Tutto pronto. Da provare:")))
+            .child(tip(
+                "minimize",
+                crate::tr!("Mini player · {keys}", "Mini player · {keys}").into(),
+                crate::i18n::t("La libreria diventa una striscia sul desktop. Tasto destro per misura, posizione e skin."),
+            ))
+            .child(tip(
+                "eq",
+                crate::i18n::t("Equalizzatore").into(),
+                crate::i18n::t("Una curva per ogni uscita audio: cuffie e casse hanno ciascuna la sua."),
+            ))
+            .child(tip(
+                "artist",
+                crate::i18n::t("Jam: ascoltate insieme").into(),
+                crate::i18n::t("Apri la coda, scheda Jam: dai il codice a un amico e sentite la stessa musica, ognuno a casa sua."),
+            ))
+            .child(tip(
+                "devices",
+                crate::i18n::t("Telefono, casse e TV").into(),
+                crate::i18n::t("Con Spotify, dall'icona dei dispositivi passi la musica da uno all'altro."),
+            ))
+            .into_any_element()
+    }
+}
+
+fn column() -> gpui::Div {
+    div().flex().flex_col().gap(px(14.))
+}
+
+fn h1(text: &'static str) -> gpui::Div {
+    div()
+        .text_size(px(22.))
+        .font_weight(FontWeight::BOLD)
+        .child(text)
+}
+
+fn p(text: &'static str, theme: &Theme) -> gpui::Div {
+    div()
+        .text_size(px(13.5))
+        .line_height(px(20.))
+        .text_color(theme.muted)
+        .child(text)
+}
+
+fn two_lines(
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    theme: &Theme,
+) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(
+            div()
+                .text_size(px(13.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(18.))
+                .text_color(theme.muted)
+                .child(hint.into()),
+        )
+}
+
+fn round_icon(name: &'static str, theme: &Theme) -> gpui::Div {
+    div()
+        .size(px(40.))
+        .flex_none()
+        .rounded_full()
+        .bg(theme.accent_soft)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(name, 18., theme.accent_text))
 }
 
 /// A dark veil over the window with its content centred.

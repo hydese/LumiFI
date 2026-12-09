@@ -115,6 +115,11 @@ Section "LumiFi" Main
   WriteRegStr HKCU "Software\Classes\lumifi" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\lumifi\DefaultIcon" "" "$INSTDIR\LumiFi.exe,0"
   WriteRegStr HKCU "Software\Classes\lumifi\shell\open\command" "" '"$INSTDIR\LumiFi.exe" "%1"'
+  ; Skins have LumiFi's icon and open with it.
+  WriteRegStr HKCU "Software\Classes\.lumiskin" "" "LumiFi.Skin"
+  WriteRegStr HKCU "Software\Classes\LumiFi.Skin" "" "Skin di LumiFi"
+  WriteRegStr HKCU "Software\Classes\LumiFi.Skin\DefaultIcon" "" "$INSTDIR\LumiFi.exe,0"
+  WriteRegStr HKCU "Software\Classes\LumiFi.Skin\shell\open\command" "" '"$INSTDIR\LumiFi.exe" "%1"'
   ${GetSize} "$INSTDIR" "/S=0K" $1 $2 $3
   IntFmt $1 "0x%08X" $1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" "$1"
@@ -144,5 +149,7 @@ Section "Uninstall"
   Delete "$DESKTOP\LumiFi.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   DeleteRegKey HKCU "Software\Classes\lumifi"
+  DeleteRegKey HKCU "Software\Classes\LumiFi.Skin"
+  DeleteRegKey HKCU "Software\Classes\.lumiskin"
   ; Settings, playlists, the Spotify sign-in and the skins stay (in AppData), as in LumiPDF.
 SectionEnd

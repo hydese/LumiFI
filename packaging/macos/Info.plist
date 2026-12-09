@@ -21,8 +21,32 @@
       <key>CFBundleURLSchemes</key><array><string>lumifi</string></array>
     </dict>
   </array>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Per farsi trovare dall'app Spotify sulla tua rete, quando usi Soloist.</string>
+  <key>NSBonjourServices</key>
+  <array><string>_spotify-connect._tcp</string></array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.hydese.lumifi.skin</string>
+      <key>UTTypeDescription</key><string>Skin di LumiFi</string>
+      <key>UTTypeIconFile</key><string>LumiFi</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>lumiskin</string></array>
+      </dict>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Skin di LumiFi</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleTypeIconFile</key><string>LumiFi</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSItemContentTypes</key><array><string>com.hydese.lumifi.skin</string></array>
+    </dict>
     <dict>
       <key>CFBundleTypeName</key><string>Audio</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>

@@ -34,7 +34,12 @@ impl Db {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
+        // One at a time: on the first launch the window and the scan open it together, and while
+        // one sets the file up the other is told "database is locked" without waiting.
+        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(15))?;
         Self::with_connection(conn)
     }
 
