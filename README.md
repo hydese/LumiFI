@@ -54,7 +54,8 @@ Per i Mac con Apple Silicon, da macOS 13 in su.
 3. Vai in **Impostazioni di Sistema › Privacy e sicurezza**, scorri in basso, premi
    **Apri comunque** e conferma con il Touch ID o la password del Mac.
 
-Serve solo la prima volta. Su Mac gli aggiornamenti si scaricano dalla stessa pagina.
+Serve solo la prima volta. Poi LumiFi si aggiorna da solo, come su Windows (dalla Beta 0.15.4;
+chi ha una versione precedente la scarica da qui un'ultima volta).
 
 > [!TIP]
 > **L'icona è nel Dock ma non si apre nessuna finestra?** La conferma non è arrivata in fondo.

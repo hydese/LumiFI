@@ -8,6 +8,11 @@
       "items": [
         {
           "tag": "new",
+          "title": "Il Mac si aggiorna da solo",
+          "text": "Come su Windows: LumiFi su Mac scarica la versione nuova e la installa quando lo chiudi, oppure subito con «Riavvia per aggiornare». Serve che LumiFi sia in Applicazioni. Questa versione va scaricata da GitHub un'ultima volta."
+        },
+        {
+          "tag": "new",
           "title": "Il player prende il colore della canzone",
           "text": "La barra del player in basso prende i colori della copertina, come la striscia: uno da sinistra e uno da destra. Si può spegnere in Impostazioni › Aspetto › «Colore della copertina sul player»."
         },

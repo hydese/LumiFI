@@ -52,7 +52,8 @@ lì.
   `crates/app/data/releases.json` (un test controlla che ci sia la voce della versione di Cargo).
   Le note di rilascio sono in italiano, tag `new` / `better` / `fixed`.
 - Aggiornamenti: LumiFi controlla le release GitHub; le copie installate scaricano l'installer e
-  lo lanciano in silenzio alla chiusura.
+  lo lanciano in silenzio alla chiusura. Su Mac (dalla 0.15.4) scarica il `.dmg`, ne estrae l'app e
+  alla chiusura uno script la mette al posto di quella in Applicazioni (come LumiPDF).
 - macOS: la release fa anche `LumiFi-macos-arm64.dmg` (dalla CI, firma ad hoc); si apre su un Mac vero, passaggi del primo avvio nel README.
 
 ### Profilo di prova su Windows
@@ -126,7 +127,7 @@ Rust, workspace con tre crate. UI con **gpui 0.2.2** (da crates.io).
 
 ## Stato (9 dicembre 2026)
 
-Ultima release: **Beta 0.15.4** (`v0.15.4-beta`): la barra del player prende i colori della copertina come la striscia (disattivabile, `bar_colour`); con copertine bianche o grigio chiaro il player (barra, striscia, coda) diventa chiaro con sfumatura bianca (`glow::light_now`, `Theme::for_player`, `LIGHT_BASE`); visto a schermo su Windows. Prima, 0.15.3: la striscia e il player seguono Soloist (brano, comandi subito, volume), tasti multimediali del Mac (`media_keys.rs`). Da provare sul Mac con l'account bloccato. Prima, 0.15.2: barra del player davvero al centro. Prima, 0.15.1: Soloist per gli account bloccati, benvenuto nuovo, correzioni Mac. Visti a schermo su Windows (benvenuto, guida di Soloist con stati finti, player, striscia, coda, menu); da provare: Soloist vero con un account bloccato e tutto il Mac.
+Ultima release: **Beta 0.15.4** (`v0.15.4-beta`): aggiornamento automatico anche su Mac (`updates.rs`, modulo `mac`; non ancora provato su un Mac vero); la barra del player prende i colori della copertina come la striscia (disattivabile, `bar_colour`); con copertine bianche o grigio chiaro il player (barra, striscia, coda) diventa chiaro con sfumatura bianca (`glow::light_now`, `Theme::for_player`, `LIGHT_BASE`); visto a schermo su Windows. Prima, 0.15.3: la striscia e il player seguono Soloist (brano, comandi subito, volume), tasti multimediali del Mac (`media_keys.rs`). Da provare sul Mac con l'account bloccato. Prima, 0.15.2: barra del player davvero al centro. Prima, 0.15.1: Soloist per gli account bloccati, benvenuto nuovo, correzioni Mac. Visti a schermo su Windows (benvenuto, guida di Soloist con stati finti, player, striscia, coda, menu); da provare: Soloist vero con un account bloccato e tutto il Mac.
 
 Prima: **Beta 0.14** (`v0.14.0-beta`): Jam, prima versione Mac (dmg), Connect ed editor delle skin corretti, play sulla coda col mouse. Dettagli e cose da provare in fondo a `docs/SPECIFICHE.md`.
 Prima: 0.13: striscia rifatta e simmetrica, coda agganciata nuova (clic sul titolo), menu del tasto destro compatto. Prima: 0.12, che conteneva: colore della copertina vivace,

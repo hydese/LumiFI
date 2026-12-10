@@ -167,7 +167,7 @@ jobs:
           lines.append("")
           lines.append("**Windows**: scarica LumiFi-Setup-windows-x64.exe e installalo (niente permessi da amministratore). Le copie già installate si aggiornano da sole.")
           lines.append("")
-          lines.append("**Mac** (Apple Silicon, macOS 13 o successivo): apri LumiFi-macos-arm64.dmg e trascina LumiFi in Applicazioni. Non è firmato da Apple: se il Mac lo blocca al primo avvio, vai in Impostazioni di Sistema › Privacy e sicurezza e scegli Apri comunque. Gli aggiornamenti su Mac si scaricano da questa pagina.")
+          lines.append("**Mac** (Apple Silicon, macOS 13 o successivo): apri LumiFi-macos-arm64.dmg e trascina LumiFi in Applicazioni. Non è firmato da Apple: se il Mac lo blocca al primo avvio, vai in Impostazioni di Sistema › Privacy e sicurezza e scegli Apri comunque. Dalla Beta 0.15.4 LumiFi su Mac si aggiorna da solo (se è in Applicazioni); dalle versioni precedenti va scaricato da qui un'ultima volta.")
           open("notes.md", "w", encoding="utf-8").write("\n".join(lines))
           title = entry["title"] if entry else f"LumiFi {version}"
           open("title.txt", "w", encoding="utf-8").write(title)

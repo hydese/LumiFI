@@ -1,16 +1,20 @@
 //! New versions, as LumiPDF does it: look at the releases on GitHub (at launch, every few hours
 //! and on "Cerca ora"), show "Aggiorna" when there is something newer, and install it.
 //!
-//! Installing (Windows, for now), as LumiPDF does it: the release carries the installer
-//! `LumiFi-Setup-windows-x64.exe` and its SHA-256. An installed LumiFi (the installer's
-//! uninstall.exe sits next to it) downloads both, checks the installer against the hash and runs
-//! it silently as it closes; the installer replaces the program and, after "Riavvia per
-//! aggiornare", starts it again.
+//! Installing, as LumiPDF does it: the release carries the installer and its SHA-256, which an
+//! installed LumiFi downloads and checks.
+//!  - Windows: `LumiFi-Setup-windows-x64.exe`, for a copy installed with it (its uninstall.exe
+//!    sits next to the program); run silently as LumiFi closes, it replaces the program and,
+//!    after "Riavvia per aggiornare", starts it again.
+//!  - macOS: `LumiFi-macos-arm64.dmg`, for a LumiFi.app in a folder it can write to (not run from
+//!    the disk image or a translocated copy). The new app is taken out of the image right after
+//!    the download; as LumiFi closes, a small script waits for it to quit, puts the new app in
+//!    place of the old one and, after "Riavvia per aggiornare", opens it.
 //!  - Automatically: downloaded in the background, installed when LumiFi closes (or on
 //!    "Riavvia per aggiornare").
 //!  - Ask first: the "Aggiorna" window downloads, installs and restarts when you click.
 //!
-//! A copy that wasn't installed (an exe on its own, macOS for now, Linux builds) opens the
+//! A copy that can't (an exe on its own, an app run from the disk image, Linux builds) opens the
 //! release page instead.
 
 use std::io::Read;
@@ -29,6 +33,8 @@ const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 /// The installer this build updates with, by platform.
 const ASSET: Option<&str> = if cfg!(target_os = "windows") {
     Some("LumiFi-Setup-windows-x64.exe")
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some("LumiFi-macos-arm64.dmg")
 } else {
     None
 };
@@ -221,14 +227,20 @@ fn fetch(include_beta: bool) -> anyhow::Result<Option<Release>> {
     Ok(newest(releases, include_beta))
 }
 
-/// This copy can update itself: there is an installer for this platform and this copy was
-/// installed with it (its uninstaller sits next to the program), as in LumiPDF.
+/// This copy can update itself, as in LumiPDF: there is an installer for this platform and this
+/// copy was installed with it (Windows: its uninstaller sits next to the program; macOS: an app
+/// in a folder LumiFi can write to).
 pub fn installable() -> bool {
-    ASSET.is_some()
-        && std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|d| d.join("uninstall.exe").exists()))
-            .unwrap_or(false)
+    if ASSET.is_none() {
+        return false;
+    }
+    if cfg!(target_os = "macos") {
+        return mac::bundle().is_some();
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("uninstall.exe").exists()))
+        .unwrap_or(false)
 }
 
 fn updates_dir() -> PathBuf {
@@ -305,9 +317,131 @@ fn download(asset: &Asset, progress: impl Fn(Option<f32>)) -> anyhow::Result<Pat
     }
     let dir = updates_dir();
     std::fs::create_dir_all(&dir)?;
+    if cfg!(target_os = "macos") {
+        let image = dir.join("LumiFi.dmg");
+        std::fs::write(&image, bytes)?;
+        // Ready to put in place: the new app, out of the disk image.
+        return mac::unpack(&image, &dir);
+    }
     let target = dir.join("LumiFi-Setup.exe");
     std::fs::write(&target, bytes)?;
     Ok(target)
+}
+
+/// macOS: where LumiFi.app is, taking the new one out of the disk image, and swapping them.
+mod mac {
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    /// Whether `exe` is inside an app that can replace itself: not run from the disk image
+    /// (/Volumes, read-only) nor from a translocated copy (macOS runs an app that wasn't moved
+    /// out of Downloads from a hidden read-only folder), as in LumiPDF.
+    pub fn can_update(exe: &str) -> bool {
+        exe.contains(".app/Contents/MacOS")
+            && !exe.starts_with("/Volumes/")
+            && !exe.contains("/AppTranslocation/")
+    }
+
+    /// The running LumiFi.app, when it can be replaced (its folder can be written to).
+    pub fn bundle() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        if !can_update(&exe.to_string_lossy()) {
+            return None;
+        }
+        // …/LumiFi.app/Contents/MacOS/lumifi
+        let app = exe.parent()?.parent()?.parent()?.to_path_buf();
+        let folder = app.parent()?;
+        let probe = folder.join(".lumifi-update-check");
+        std::fs::write(&probe, b"").ok()?;
+        let _ = std::fs::remove_file(&probe);
+        Some(app)
+    }
+
+    /// Takes the app out of the disk image `image` into `dir`; returns where it is.
+    pub fn unpack(image: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
+        let mount = dir.join("mount");
+        let staged = dir.join("new").join("LumiFi.app");
+        let _ = std::fs::remove_dir_all(dir.join("new"));
+        std::fs::create_dir_all(&mount)?;
+        std::fs::create_dir_all(dir.join("new"))?;
+        let attach = Command::new("/usr/bin/hdiutil")
+            .args([
+                "attach",
+                "-nobrowse",
+                "-readonly",
+                "-noautoopen",
+                "-mountpoint",
+            ])
+            .arg(&mount)
+            .arg(image)
+            .stdin(Stdio::null())
+            .output()?;
+        if !attach.status.success() {
+            anyhow::bail!(
+                "hdiutil attach: {}",
+                String::from_utf8_lossy(&attach.stderr).trim()
+            );
+        }
+        let found = std::fs::read_dir(&mount)?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "app"));
+        let copied = found
+            .ok_or_else(|| anyhow::anyhow!("nessuna app nell'immagine"))
+            .and_then(|app| {
+                // ditto keeps the signature and everything else in the bundle as it is.
+                let status = Command::new("/usr/bin/ditto")
+                    .arg(&app)
+                    .arg(&staged)
+                    .status()?;
+                anyhow::ensure!(status.success(), "ditto non riuscito");
+                Ok(())
+            });
+        let _ = Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-force"])
+            .arg(&mount)
+            .stdin(Stdio::null())
+            .output();
+        let _ = std::fs::remove_file(image);
+        copied?;
+        anyhow::ensure!(
+            staged.join("Contents/MacOS/lumifi").is_file(),
+            "l'app nuova è incompleta"
+        );
+        Ok(staged)
+    }
+
+    /// Waits for LumiFi (`$1`) to quit, puts the new app (`$2`) where the old one is (`$3`),
+    /// putting the old one back if that fails, and opens it when `$4` is 1.
+    const SWAP: &str = r#"
+while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+old="$3.old-update"
+rm -rf "$old"
+if mv "$3" "$old"; then
+  if mv "$2" "$3"; then rm -rf "$old"; else mv "$old" "$3"; fi
+fi
+xattr -dr com.apple.quarantine "$3" 2>/dev/null
+if [ "$4" = 1 ]; then open "$3"; fi
+"#;
+
+    /// Starts the swap for the new app at `staged`; it waits in the background for LumiFi to
+    /// quit.
+    pub fn swap(staged: &Path, restart: bool) -> anyhow::Result<()> {
+        let app = bundle().ok_or_else(|| anyhow::anyhow!("LumiFi.app non si può sostituire"))?;
+        Command::new("/bin/sh")
+            .arg("-c")
+            .arg(SWAP)
+            .arg("lumifi-update")
+            .arg(std::process::id().to_string())
+            .arg(staged)
+            .arg(app)
+            .arg(if restart { "1" } else { "0" })
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
 }
 
 pub struct Updates {
@@ -506,12 +640,16 @@ impl Updates {
         let Install::Ready(setup) = self.install.clone() else {
             return false;
         };
-        let mut command = std::process::Command::new(&setup);
-        command.arg("/S");
-        if restart {
-            command.arg("/RUN");
-        }
-        let result = command.spawn().map(|_| ()).map_err(anyhow::Error::from);
+        let result = if cfg!(target_os = "macos") {
+            mac::swap(&setup, restart)
+        } else {
+            let mut command = std::process::Command::new(&setup);
+            command.arg("/S");
+            if restart {
+                command.arg("/RUN");
+            }
+            command.spawn().map(|_| ()).map_err(anyhow::Error::from)
+        };
         match result {
             Ok(()) => {
                 self.install = Install::Installing;
@@ -640,6 +778,23 @@ mod tests {
         } else {
             assert_eq!(stable.version, "98.1.0");
         }
+    }
+
+    #[test]
+    fn mac_updates_only_from_a_writable_app() {
+        assert!(mac::can_update(
+            "/Applications/LumiFi.app/Contents/MacOS/lumifi"
+        ));
+        assert!(mac::can_update(
+            "/Users/me/Applications/LumiFi.app/Contents/MacOS/lumifi"
+        ));
+        assert!(!mac::can_update(
+            "/Volumes/LumiFi/LumiFi.app/Contents/MacOS/lumifi"
+        ));
+        assert!(!mac::can_update(
+            "/private/var/folders/x/T/AppTranslocation/ABC/d/LumiFi.app/Contents/MacOS/lumifi"
+        ));
+        assert!(!mac::can_update("/usr/local/bin/lumifi"));
     }
 
     #[test]

@@ -140,7 +140,10 @@ impl LibraryWindow {
             let u = self.updates.read(cx);
             (u.can_install(), u.install.clone())
         };
-        let footer: SharedString = if !can_install {
+        let footer: SharedString = if !can_install && cfg!(target_os = "macos") {
+            crate::i18n::t("Questa copia di LumiFi non si aggiorna da sola: scaricala da GitHub e trascinala in Applicazioni, da lì in poi si aggiorna da sola.")
+                .into()
+        } else if !can_install {
             crate::i18n::t("Questa copia di LumiFi non è installata: scarica l'installer da GitHub, da lì in poi si aggiorna da sola.")
                 .into()
         } else {
@@ -895,7 +898,7 @@ impl LibraryWindow {
                 theme,
             ))
             .map(|d| {
-                if cfg!(target_os = "windows") {
+                if cfg!(any(target_os = "windows", target_os = "macos")) {
                     d.child(
                         card(
                             "w-auto",
