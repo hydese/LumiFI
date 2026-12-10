@@ -43,7 +43,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.platform != 'windows') ||
       contains(github.event.head_commit.message, '[build]')
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
