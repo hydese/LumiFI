@@ -313,6 +313,9 @@ pub struct Settings {
     /// The colour of the cover playing behind the library and the mini player: 0 off,
     /// 1 tenue, 2 normale, 3 forte.
     pub cover_glow: u8,
+    /// The player bar at the bottom of the library takes the cover's colours too (white over a
+    /// white cover), while `cover_glow` is on.
+    pub bar_colour: bool,
     /// The interface's language: "it", "en", or empty to follow the computer.
     pub language: String,
 }
@@ -350,6 +353,7 @@ impl Default for Settings {
             library_theme: String::new(),
             accent: String::new(),
             cover_glow: 2,
+            bar_colour: true,
             crossfade: 0,
             language: String::new(),
         }

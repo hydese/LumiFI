@@ -112,10 +112,14 @@ impl Render for StripQueue {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = settings(cx).read(cx).value.mini_scale;
         window.set_rem_size(gpui::px(16.0 * scale));
-        let theme = Theme::current(window, cx);
-        let strength = crate::library_window::glow::strength(
+        // Light over a white or pale grey cover, as the strip is.
+        let light = crate::library_window::glow::light_now(&self.playback, cx);
+        let theme = Theme::current(window, cx).for_player(light, cx);
+        let strength = crate::library_window::glow::strength_now(
             settings(cx).read(cx).value.cover_glow,
             theme.dark,
+            &self.playback,
+            cx,
         );
         let now = crate::library_window::glow::playing(&self.playback, cx);
         self.glow.radius = RADIUS * scale;

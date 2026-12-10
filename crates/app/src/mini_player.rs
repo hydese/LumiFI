@@ -68,7 +68,7 @@ fn ease_out(t: f32) -> f32 {
 }
 
 /// `base` with `over` laid on it at `alpha`.
-fn mix(base: Rgba, over: Rgba, alpha: f32) -> Rgba {
+pub(crate) fn mix(base: Rgba, over: Rgba, alpha: f32) -> Rgba {
     Rgba {
         r: base.r + (over.r - base.r) * alpha,
         g: base.g + (over.g - base.g) * alpha,
@@ -80,7 +80,7 @@ fn mix(base: Rgba, over: Rgba, alpha: f32) -> Rgba {
 /// The strip's cover colour, dissolving from one song's to the next over half a second (as the
 /// library's glow does): the colour slides across, and fades in or out when there is none.
 #[derive(Default)]
-struct StripGlow {
+pub(crate) struct StripGlow {
     from: Option<Rgba>,
     to: Option<Rgba>,
     since: Option<std::time::Instant>,
@@ -90,7 +90,7 @@ impl StripGlow {
     const DISSOLVE: Duration = Duration::from_millis(500);
 
     /// The colour to draw now and how strongly (0–1), for the colour `wanted`.
-    fn at(&mut self, wanted: Option<Rgba>, window: &mut Window) -> Option<(Rgba, f32)> {
+    pub(crate) fn at(&mut self, wanted: Option<Rgba>, window: &mut Window) -> Option<(Rgba, f32)> {
         if wanted != self.to {
             // Start from wherever the last dissolve had got to.
             self.from = self.current().map(|(c, k)| Rgba { a: k, ..c });
@@ -720,7 +720,9 @@ impl MiniPlayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = *theme;
+        // Over a white or pale grey cover the player turns light, as the cover is.
+        let light = crate::library_window::glow::light_now(&self.playback, cx);
+        let theme = theme.for_player(light, cx);
         let content = match self.style {
             MiniStyle::Strip => self.render_strip(&theme, window, cx),
             MiniStyle::Square if self.is_tiny() => self.render_tiny(&theme, cx),
@@ -730,9 +732,11 @@ impl MiniPlayer {
         let glow = if self.is_tiny() || self.style == MiniStyle::Strip {
             Vec::new()
         } else {
-            let strength = crate::library_window::glow::strength(
+            let strength = crate::library_window::glow::strength_now(
                 crate::settings::settings(cx).read(cx).value.cover_glow,
                 theme.dark,
+                &self.playback,
+                cx,
             );
             let now = crate::library_window::glow::playing(&self.playback, cx);
             self.glow_fade.layers(now, strength, window)
@@ -756,6 +760,7 @@ impl MiniPlayer {
                 |root| root.rounded(u(radius)),
             )
             .bg(match self.style {
+                MiniStyle::Strip if light => crate::library_window::glow::LIGHT_BASE,
                 MiniStyle::Strip => theme.surface,
                 MiniStyle::Square => theme.ground,
             })
@@ -1048,6 +1053,17 @@ impl MiniPlayer {
                 )
             })
             .map(|[a, _]| Rgba::from(a));
+        // A white or pale grey cover: white from behind the cover on a pale grey strip.
+        let light = glow_on && crate::library_window::glow::light_now(&self.playback, cx);
+        let (glow, glow_alpha, base) = if light {
+            (
+                Some(crate::library_window::glow::LIGHT_GLOW),
+                crate::library_window::glow::LIGHT_GLOW_ALPHA,
+                crate::library_window::glow::LIGHT_BASE,
+            )
+        } else {
+            (glow, STRIP_GLOW_ALPHA, theme.surface)
+        };
         // It dissolves from the last song's colour: `strength` scales the glow while it fades.
         let glow = self.strip_glow.at(glow, window);
         let cover_image = playback.shown_now().and_then(|n| n.cover.clone());
@@ -1055,12 +1071,11 @@ impl MiniPlayer {
         // fading over it. The title's soft edges are painted in this colour.
         let ground_at = |x: f32| match glow {
             Some((glow, strength)) => {
-                let alpha = strength
-                    * STRIP_GLOW_ALPHA
-                    * (1.0 - x / (STRIP_GLOW_END * STRIP_WIDTH)).max(0.0);
-                mix(theme.surface, glow, alpha)
+                let alpha =
+                    strength * glow_alpha * (1.0 - x / (STRIP_GLOW_END * STRIP_WIDTH)).max(0.0);
+                mix(base, glow, alpha)
             }
-            None => theme.surface,
+            None => base,
         };
         let (text, soft) = (theme.text, theme.muted);
 
@@ -1383,7 +1398,7 @@ impl MiniPlayer {
                     90.,
                     gpui::linear_color_stop(
                         Rgba {
-                            a: STRIP_GLOW_ALPHA * strength,
+                            a: glow_alpha * strength,
                             ..glow
                         },
                         0.,

@@ -2,6 +2,23 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.15.4-beta",
+      "date": "2026-12-10",
+      "title": "LumiFi Beta 0.15.4",
+      "items": [
+        {
+          "tag": "new",
+          "title": "Il player prende il colore della canzone",
+          "text": "La barra del player in basso prende i colori della copertina, come la striscia: uno da sinistra e uno da destra. Si può spegnere in Impostazioni › Aspetto › «Colore della copertina sul player»."
+        },
+        {
+          "tag": "better",
+          "title": "Copertine bianche",
+          "text": "Con una copertina bianca o grigio chiaro il player diventa chiaro, con il bianco che entra dai lati e testi e icone scuri: la barra in basso, la striscia e la sua coda. In alto nella libreria la sfumatura diventa argento."
+        }
+      ]
+    },
+    {
       "version": "0.15.3-beta",
       "date": "2026-12-09",
       "title": "LumiFi Beta 0.15.3",

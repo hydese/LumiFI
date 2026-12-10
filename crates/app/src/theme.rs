@@ -72,6 +72,16 @@ impl Theme {
         crate::themes::styled(base, &value.library_theme, &value.accent)
     }
 
+    /// The theme for a player while `light_cover` (a white or pale grey cover) plays: on the
+    /// dark theme it turns light, with dark text and the user's accent, as the cover is.
+    pub fn for_player(self, light_cover: bool, cx: &App) -> Self {
+        if !self.dark || !light_cover {
+            return self;
+        }
+        let value = &crate::settings::settings(cx).read(cx).value;
+        crate::themes::styled(Self::light(), "", &value.accent)
+    }
+
     pub fn resolve(mode: ThemeMode, appearance: WindowAppearance) -> Self {
         match mode {
             ThemeMode::Light => Self::light(),

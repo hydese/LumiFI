@@ -43,6 +43,97 @@ pub fn strength(level: u8, dark: bool) -> f32 {
     }
 }
 
+/// Over a white or pale grey cover the players turn light: a pale grey base with white coming in
+/// from the ends, as a coloured cover's colours come in on the dark base.
+pub const LIGHT_BASE: gpui::Rgba = gpui::Rgba {
+    r: 0.878,
+    g: 0.878,
+    b: 0.871,
+    a: 1.0,
+};
+pub const LIGHT_GLOW: gpui::Rgba = gpui::Rgba {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 1.0,
+};
+/// How strong the white is at the ends (the colours are 0.5: white on pale grey needs more).
+pub const LIGHT_GLOW_ALPHA: f32 = 0.95;
+
+/// [`strength`] for the cover playing: a light cover without colour gives a grey wash, which on
+/// the light theme would only look like dirt, so there it is barely drawn.
+pub fn strength_now(
+    level: u8,
+    dark: bool,
+    playback: &gpui::Entity<Playback>,
+    cx: &gpui::App,
+) -> f32 {
+    let strength = strength(level, dark);
+    if !dark && light_now(playback, cx) {
+        strength * 0.3
+    } else {
+        strength
+    }
+}
+
+/// Whether the cover playing is light and without colour (white, grey), with the cover colour
+/// setting on: then the players turn light, with dark text, instead of staying dark.
+pub fn light_now(playback: &gpui::Entity<Playback>, cx: &gpui::App) -> bool {
+    if crate::settings::settings(cx).read(cx).value.cover_glow == 0 {
+        return false;
+    }
+    playing(playback, cx)
+        .is_some_and(|(path, cover)| is_light(key_of(&path), move || cover.bytes.clone()))
+}
+
+static LIGHT: Mutex<Option<HashMap<u64, bool>>> = Mutex::new(None);
+
+/// Whether a cover is light and without colour; worked out in the background the first time,
+/// until then `false`.
+pub fn is_light(id: u64, bytes: impl FnOnce() -> Vec<u8>) -> bool {
+    let Ok(mut map) = LIGHT.lock() else {
+        return false;
+    };
+    let map = map.get_or_insert_with(HashMap::new);
+    if let Some(found) = map.get(&id) {
+        return *found;
+    }
+    map.insert(id, false);
+    let bytes = bytes();
+    std::thread::spawn(move || {
+        let light = image::load_from_memory(&bytes)
+            .map(|cover| light_without_colour(&cover))
+            .unwrap_or(false);
+        if light {
+            if let Ok(mut map) = LIGHT.lock() {
+                map.get_or_insert_with(HashMap::new).insert(id, true);
+            }
+            crate::spotify::changed();
+        }
+    });
+    false
+}
+
+/// Average brightness (relative luminance) above which a cover counts as light: about #aaa.
+const LIGHT_COVER: f32 = 0.4;
+
+/// A white or pale grey cover: no colour of its own, and light on average.
+fn light_without_colour(cover: &image::DynamicImage) -> bool {
+    if !vivid_colours(cover).is_empty() {
+        return false;
+    }
+    let small = cover.thumbnail_exact(24, 24).to_rgb8();
+    let count = small.pixels().len().max(1) as f32;
+    let sum: f32 = small
+        .pixels()
+        .map(|p| {
+            let [r, g, b] = p.0;
+            0.2126 * to_linear(r) + 0.7152 * to_linear(g) + 0.0722 * to_linear(b)
+        })
+        .sum();
+    sum / count >= LIGHT_COVER
+}
+
 /// The key a track's glow is kept under.
 pub fn key_of(path: &std::path::Path) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault};
@@ -146,7 +237,7 @@ pub fn for_cover(id: u64, bytes: impl FnOnce() -> Vec<u8>) -> Option<PathBuf> {
     if let Some(found) = glows.get(&id) {
         return found.clone();
     }
-    let path = folder().join(format!("{id:016x}-5.png"));
+    let path = folder().join(format!("{id:016x}-6.png"));
     if path.is_file() {
         glows.insert(id, Some(path.clone()));
         return Some(path);
@@ -192,6 +283,10 @@ fn to_srgb(c: f32) -> u8 {
 /// How bright the wash is (relative luminance): dark enough that white text stays easy to read
 /// over it in the dark theme, light enough to show; the light theme draws it fainter.
 const TARGET_LUMINANCE: f32 = 0.12;
+
+/// The silver of a light cover without colour: as light as it can be while white text stays
+/// readable over it at the strongest setting.
+const SILVER_LUMINANCE: f32 = 0.22;
 
 static COLOURS: Mutex<Option<HashMap<u64, Option<[gpui::Hsla; 2]>>>> = Mutex::new(None);
 
@@ -312,12 +407,16 @@ fn vivid(rgb: [f32; 3]) -> Rgba<u8> {
 
 /// A wash of the cover's most vivid colours over the whole window: one on the left, one on the
 /// right (or one everywhere), strongest at the top and gone by the bottom, with no edge
-/// anywhere. Always dark enough to read white text on it. A cover without colour gives a faint
-/// grey.
+/// anywhere. Always dark enough to read white text on it. A light cover without colour gives
+/// silver; a dark one a faint grey.
 fn make(bytes: &[u8]) -> anyhow::Result<RgbaImage> {
     let cover = image::load_from_memory(bytes)?;
     let colours = vivid_colours(&cover);
     let (row, strength) = match colours.as_slice() {
+        [] if light_without_colour(&cover) => {
+            let silver = to_srgb(SILVER_LUMINANCE);
+            (vec![Rgba([silver, silver, silver, 255]); 2], 1.0)
+        }
         [] => {
             let grey = to_srgb(TARGET_LUMINANCE);
             (vec![Rgba([grey, grey, grey, 255]); 2], 0.35)
@@ -421,6 +520,7 @@ mod tests {
     #[test]
     fn white_text_stays_readable_on_any_cover() {
         // Light grey and bright yellow covers are the hard ones.
+        let ground = to_linear(0x16);
         for colour in [
             [200, 200, 200],
             [250, 240, 40],
@@ -430,10 +530,36 @@ mod tests {
             let glow = make(&cover(colour)).unwrap();
             let Rgba([r, g, b, a]) = *glow.get_pixel(WIDTH / 2, 0);
             let y = 0.2126 * to_linear(r) + 0.7152 * to_linear(g) + 0.0722 * to_linear(b);
-            assert!(y < 0.14, "{colour:?}: luminance {y}");
-            if colour[0] == colour[1] && colour[1] == colour[2] {
-                assert!(a < 120, "a grey cover gives only a hint ({a})");
+            // Drawn at the strongest setting over the dark theme's ground.
+            let alpha = a as f32 / 255.0 * strength(3, true);
+            let under = y * alpha + ground * (1.0 - alpha);
+            let contrast = 1.05 / (under + 0.05);
+            assert!(contrast >= 4.5, "{colour:?}: contrast {contrast}");
+            if colour == [20, 20, 20] {
+                assert!(a < 120, "a dark grey cover gives only a hint ({a})");
             }
         }
+    }
+
+    #[test]
+    fn white_and_pale_covers_are_light() {
+        let light = |colour: [u8; 3]| {
+            light_without_colour(&image::load_from_memory(&cover(colour)).unwrap())
+        };
+        assert!(light([255, 255, 255]));
+        assert!(light([210, 210, 205]));
+        assert!(!light([20, 20, 20]));
+        assert!(!light([120, 120, 120]));
+        assert!(!light([250, 240, 40]), "a coloured cover keeps its colour");
+        // A white cover with a big black figure on it still counts.
+        let mut picture = image::RgbImage::from_pixel(60, 60, image::Rgb([240, 240, 238]));
+        for y in 20..50 {
+            for x in 22..38 {
+                picture.put_pixel(x, y, image::Rgb([15, 15, 15]));
+            }
+        }
+        assert!(light_without_colour(&image::DynamicImage::ImageRgb8(
+            picture
+        )));
     }
 }

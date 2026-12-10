@@ -49,6 +49,10 @@ const COMPACT_WIDTH: f32 = 960.0;
 const SIDEBAR_COMPACT: f32 = 64.0;
 const CONTENT_PAD: f32 = 28.0;
 const PLAYER_BAR_HEIGHT: f32 = 76.0;
+/// The cover's colours on the player bar: how strong at the ends, and where (0–1 of the width,
+/// from each end) they are gone. As strong as on the strip.
+const BAR_GLOW_ALPHA: f32 = 0.5;
+const BAR_GLOW_END: f32 = 0.45;
 
 /// A section of the search results shown in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +100,8 @@ enum Drag {
 pub struct LibraryWindow {
     /// The colour of the cover playing, dissolving between songs.
     glow_fade: glow::Fade,
+    /// The cover's two colours on the player bar, left and right, dissolving between songs.
+    bar_glow: [crate::mini_player::StripGlow; 2],
     /// The library's folders as a tree, for the sidebar (rebuilt when the library changes).
     folder_tree: spotify_nav::FolderTree,
     /// The field that filters the "Playlist Spotify" page.
@@ -249,6 +255,7 @@ impl LibraryWindow {
         let mut this = Self {
             folder_tree: spotify_nav::FolderTree::default(),
             glow_fade: glow::Fade::default(),
+            bar_glow: Default::default(),
             sp_editor: None,
             sp_filter,
             jam_code,
@@ -844,6 +851,26 @@ impl Render for LibraryWindow {
             .read(cx)
             .set_fine_clock(self.page == Page::NowPlaying);
         let theme = Theme::current(window, cx);
+        // The player bar turns light over a white or pale grey cover, as the cover is.
+        // Unless switched off in the settings.
+        let bar_colour = settings(cx).read(cx).value.bar_colour;
+        let light_cover = bar_colour && glow::light_now(&self.playback, cx);
+        let bar_theme = theme.for_player(light_cover, cx);
+        // The cover's colours on the bar, as on the strip: one from the left, one from the right.
+        let colours = (bar_colour && settings(cx).read(cx).value.cover_glow > 0)
+            .then(|| glow::playing(&self.playback, cx))
+            .flatten()
+            .and_then(|(path, cover)| {
+                glow::colours(glow::key_of(&path), move || cover.bytes.clone())
+            });
+        let bar_glow = [0, 1].map(|side| {
+            let wanted = if light_cover {
+                Some(glow::LIGHT_GLOW)
+            } else {
+                colours.map(|c| gpui::Rgba::from(c[side]))
+            };
+            self.bar_glow[side].at(wanted, window)
+        });
         let compact = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
         let look = (self.settings.read(cx).value.theme != crate::theme::ThemeMode::System)
             .then_some(theme.dark);
@@ -999,7 +1026,7 @@ impl Render for LibraryWindow {
                     .min_h_0()
                     .child(body),
             )
-            .child(self.render_player_bar(&theme, window, cx))
+            .child(self.render_player_bar(&bar_theme, bar_glow, light_cover, window, cx))
             .children(self.render_overlays(&theme, cx))
     }
 }
@@ -1011,7 +1038,8 @@ impl LibraryWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let strength = glow::strength(settings(cx).read(cx).value.cover_glow, theme.dark);
+        let level = settings(cx).read(cx).value.cover_glow;
+        let strength = glow::strength_now(level, theme.dark, &self.playback, cx);
         let now = glow::playing(&self.playback, cx);
         self.glow_fade.layers(now, strength, window)
     }
@@ -1298,6 +1326,8 @@ impl LibraryWindow {
     fn render_player_bar(
         &self,
         theme: &Theme,
+        glow: [Option<(gpui::Rgba, f32)>; 2],
+        light_cover: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1493,7 +1523,35 @@ impl LibraryWindow {
         let side = if compact { 282. } else { 340. };
         let middle = (room * 0.4).min(room - 2. * side).max(204.);
 
-        // A pill floating over the library, the cover's colour showing through a little.
+        // The cover's colours, as on the strip: the first from the left, the second from the
+        // right, both gone before the middle.
+        let glow_layers = glow.into_iter().enumerate().filter_map(|(side, glow)| {
+            let (colour, strength) = glow?;
+            let alpha = if light_cover {
+                glow::LIGHT_GLOW_ALPHA
+            } else {
+                BAR_GLOW_ALPHA
+            };
+            let strong = gpui::Rgba {
+                a: alpha * strength,
+                ..colour
+            };
+            let clear = gpui::Rgba { a: 0.0, ..colour };
+            let angle = if side == 0 { 90. } else { 270. };
+            Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(24.))
+                    .bg(gpui::linear_gradient(
+                        angle,
+                        gpui::linear_color_stop(strong, 0.),
+                        gpui::linear_color_stop(clear, BAR_GLOW_END),
+                    ))
+                    .into_any_element(),
+            )
+        });
+        // A pill floating over the library, in the cover's colours.
         div()
             .h(px(PLAYER_BAR_HEIGHT))
             .flex_none()
@@ -1505,9 +1563,18 @@ impl LibraryWindow {
             .items_center()
             .gap(px(20.))
             .rounded(px(24.))
-            .bg(gpui::Rgba {
-                a: if theme.dark { 0.86 } else { 0.9 },
-                ..theme.raised
+            // Its own text colour: over a light cover the bar is light on a dark library.
+            .text_color(theme.text)
+            .bg(if light_cover {
+                gpui::Rgba {
+                    a: 0.95,
+                    ..glow::LIGHT_BASE
+                }
+            } else {
+                gpui::Rgba {
+                    a: if theme.dark { 0.86 } else { 0.9 },
+                    ..theme.raised
+                }
             })
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.12 }),
@@ -1519,6 +1586,8 @@ impl LibraryWindow {
                 let delta = event.delta;
                 this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));
             }))
+            .relative()
+            .children(glow_layers)
             // Now playing: the cover opens "In riproduzione", the title the album.
             .child(
                 div()

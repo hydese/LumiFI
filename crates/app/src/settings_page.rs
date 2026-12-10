@@ -1123,6 +1123,17 @@ impl SettingsPage {
                         theme,
                     )
                     .into_any_element(),
+                    row(
+                        crate::i18n::t("Colore della copertina sul player"),
+                        Some(crate::i18n::t("Anche la barra del player in basso prende i colori della canzone, e diventa chiara con le copertine bianche.")),
+                        switch(value.bar_colour && value.cover_glow > 0, theme)
+                            .id("bar-colour")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.change(cx, |v| v.bar_colour = !v.bar_colour)
+                            })),
+                        theme,
+                    )
+                    .into_any_element(),
                 ],
             ))
             .child(self.themes_block(value, theme, cx))
