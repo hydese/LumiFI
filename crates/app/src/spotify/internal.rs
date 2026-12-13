@@ -383,6 +383,15 @@ async fn album_full(session: &Session, id: &str) -> anyhow::Result<(SpAlbum, Vec
             id: id.to_owned(),
             name: album.name.clone(),
             artists: album.artists.0.iter().map(|a| a.name.clone()).collect(),
+            artist_ids: album
+                .artists
+                .0
+                .iter()
+                .filter_map(|a| match &a.id {
+                    SpotifyUri::Artist { id } => id.to_base62().ok(),
+                    _ => None,
+                })
+                .collect(),
             image,
             year: album.date.year().to_string(),
             tracks: tracks.clone(),
@@ -482,6 +491,11 @@ pub fn sync_library() -> anyhow::Result<()> {
                     .and_then(|a| a.description.clone())
                     .unwrap_or_default(),
                 public: false,
+                added: item
+                    .attributes
+                    .as_ref()
+                    .and_then(|a| a.timestamp)
+                    .unwrap_or(0),
             });
         }
     }
@@ -625,6 +639,26 @@ pub fn load_playlist(id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Spotify's radio for a track: a playlist of songs like it, made by Spotify. Loads it and
+/// gives its id.
+pub fn radio(track: &str) -> anyhow::Result<String> {
+    let session = core::session()?;
+    let uri =
+        SpotifyUri::from_uri(&format!("spotify:track:{track}")).map_err(|e| anyhow!("{e}"))?;
+    let bytes = run(async { Ok(session.spclient().get_radio_for_track(&uri).await?) })?;
+    let answer: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let id = answer["mediaItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["uri"].as_str())
+        .find_map(|uri| uri.strip_prefix("spotify:playlist:"))
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("no radio for {track}"))?;
+    load_playlist(&id)?;
+    Ok(id)
+}
+
 pub fn load_album(id: &str) -> anyhow::Result<()> {
     let session = core::session()?;
     let (album, tracks) = run(album_full(&session, id))?;
@@ -706,6 +740,7 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
                         id: t.album_id.clone(),
                         name: t.album.clone(),
                         artists: t.artists.iter().take(1).cloned().collect(),
+                        artist_ids: t.artist_ids.iter().take(1).cloned().collect(),
                         image: t.image.clone(),
                         ..Default::default()
                     });

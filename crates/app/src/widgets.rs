@@ -2,10 +2,11 @@
 
 use std::rc::Rc;
 
+use crate::zoom::px;
 use gpui::{
     App, Bounds, CursorStyle, DispatchPhase, ElementId, HitboxBehavior, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, Rgba, SharedString, Styled, Window, canvas, div, prelude::*, px, svg,
+    Point, Rgba, SharedString, Styled, Window, canvas, div, prelude::*, svg,
 };
 
 pub fn icon(name: &str, size: f32, color: Rgba) -> impl IntoElement {
@@ -14,6 +15,25 @@ pub fn icon(name: &str, size: f32, color: Rgba) -> impl IntoElement {
         .size(px(size))
         .flex_none()
         .text_color(color)
+}
+
+/// A soft glow of the accent colour around the play button of the players, `blur` points wide.
+pub fn accent_halo(theme: &crate::theme::Theme, blur: f32) -> Vec<gpui::BoxShadow> {
+    // Two wide, faint layers: a soft light that fades far out, not a ring around the button.
+    let layer = |alpha: f32, blur: f32, spread: f32| gpui::BoxShadow {
+        color: Rgba {
+            a: if theme.dark { alpha } else { alpha * 0.7 },
+            ..theme.accent
+        }
+        .into(),
+        offset: gpui::point(gpui::px(0.), gpui::px(0.)),
+        blur_radius: gpui::px(blur),
+        spread_radius: gpui::px(spread),
+    };
+    vec![
+        layer(0.16, blur * 1.5, blur * 0.15),
+        layer(0.12, blur * 3.5, blur * 0.4),
+    ]
 }
 
 /// An on/off switch as in the design: accent track and dark knob when on.
@@ -223,7 +243,7 @@ fn fraction_up(bounds: Bounds<Pixels>, position: Point<Pixels>) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{point, size};
+    use gpui::{point, px, size};
 
     #[test]
     fn fraction_follows_the_mouse_and_stays_in_range() {

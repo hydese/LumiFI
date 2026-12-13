@@ -209,6 +209,8 @@ pub struct MiniPlayer {
     glow_fade: crate::library_window::glow::Fade,
     /// The strip's cover colour, dissolving between songs.
     strip_glow: StripGlow,
+    /// The strip's fade, worked out to the pixel.
+    strip_fade: crate::library_window::glow::FadeCache,
     focus: FocusHandle,
     playback: Entity<Playback>,
     settings: Entity<SettingsModel>,
@@ -299,6 +301,7 @@ impl MiniPlayer {
         Self {
             glow_fade: Default::default(),
             strip_glow: StripGlow::default(),
+            strip_fade: Default::default(),
             focus,
             playback,
             settings,
@@ -720,9 +723,7 @@ impl MiniPlayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Over a white or pale grey cover the player turns light, as the cover is.
-        let light = crate::library_window::glow::light_now(&self.playback, cx);
-        let theme = theme.for_player(light, cx);
+        let theme = *theme;
         let content = match self.style {
             MiniStyle::Strip => self.render_strip(&theme, window, cx),
             MiniStyle::Square if self.is_tiny() => self.render_tiny(&theme, cx),
@@ -732,13 +733,12 @@ impl MiniPlayer {
         let glow = if self.is_tiny() || self.style == MiniStyle::Strip {
             Vec::new()
         } else {
-            let strength = crate::library_window::glow::strength_now(
+            let strength = crate::library_window::glow::strength(
                 crate::settings::settings(cx).read(cx).value.cover_glow,
                 theme.dark,
-                &self.playback,
-                cx,
             );
             let now = crate::library_window::glow::playing(&self.playback, cx);
+            self.glow_fade.under = Some(theme.ground);
             self.glow_fade.layers(now, strength, window)
         };
         let radius = if self.style == MiniStyle::Strip {
@@ -760,7 +760,6 @@ impl MiniPlayer {
                 |root| root.rounded(u(radius)),
             )
             .bg(match self.style {
-                MiniStyle::Strip if light => crate::library_window::glow::LIGHT_BASE,
                 MiniStyle::Strip => theme.surface,
                 MiniStyle::Square => theme.ground,
             })
@@ -911,6 +910,7 @@ impl MiniPlayer {
         )
         .rounded_full()
         .bg(theme.accent)
+        .shadow(crate::widgets::accent_halo(theme, size * 0.4))
     }
 
     /// The volume slider of the design: a 4-point track with a round knob.
@@ -1053,29 +1053,41 @@ impl MiniPlayer {
                 )
             })
             .map(|[a, _]| Rgba::from(a));
-        // A white or pale grey cover: white from behind the cover on a pale grey strip.
-        let light = glow_on && crate::library_window::glow::light_now(&self.playback, cx);
-        let (glow, glow_alpha, base) = if light {
-            (
-                Some(crate::library_window::glow::LIGHT_GLOW),
-                crate::library_window::glow::LIGHT_GLOW_ALPHA,
-                crate::library_window::glow::LIGHT_BASE,
-            )
-        } else {
-            (glow, STRIP_GLOW_ALPHA, theme.surface)
-        };
+        let (glow_alpha, base) = (STRIP_GLOW_ALPHA, theme.surface);
         // It dissolves from the last song's colour: `strength` scales the glow while it fades.
         let glow = self.strip_glow.at(glow, window);
         let cover_image = playback.shown_now().and_then(|n| n.cover.clone());
         // What is under a point of the strip, `x` points from the left: the surface with the glow
         // fading over it. The title's soft edges are painted in this colour.
+        // The colour comes in from the left as on the library's bar: as strong as white, full
+        // for a while, then a soft fade.
+        let glow_layers: Vec<crate::library_window::glow::Layer> = glow
+            .map(|(glow, strength)| {
+                crate::library_window::glow::edge_layers(
+                    glow,
+                    crate::library_window::glow::edge_alpha(glow_alpha * strength),
+                    STRIP_GLOW_END,
+                    crate::tune::value("white_hold", 0.6),
+                    false,
+                )
+            })
+            .unwrap_or_default();
         let ground_at = |x: f32| match glow {
-            Some((glow, strength)) => {
-                let alpha =
-                    strength * glow_alpha * (1.0 - x / (STRIP_GLOW_END * STRIP_WIDTH)).max(0.0);
-                mix(base, glow, alpha)
-            }
+            Some((glow, _)) => mix(
+                base,
+                glow,
+                crate::library_window::glow::layers_alpha_at(&glow_layers, x / STRIP_WIDTH),
+            ),
             None => base,
+        };
+        // Dark text where the colour behind it is light.
+        let ink = match glow {
+            Some((glow, strength)) => crate::library_window::glow::ink_on(
+                theme,
+                glow,
+                crate::library_window::glow::edge_alpha(glow_alpha * strength),
+            ),
+            None => *theme,
         };
         let (text, soft) = (theme.text, theme.muted);
 
@@ -1391,14 +1403,32 @@ impl MiniPlayer {
             .items_center()
             .pl(u(STRIP_PAD_LEFT))
             .pr(u(STRIP_PAD_RIGHT));
-        // The glow, from behind the cover.
-        if let Some((glow, strength)) = glow {
+        // The glow, from behind the cover: worked out to the pixel once the colour has settled
+        // (no steps), the screen's gradient meanwhile.
+        let fade = glow.and_then(|_| {
+            let scale = window.scale_factor();
+            let size = window.viewport_size();
+            let width = (f32::from(size.width) * scale).round() as u32;
+            let height = (f32::from(size.height) * scale).round() as u32;
+            self.strip_fade
+                .get(&glow_layers, Some(theme.surface), width, height, window, cx)
+        });
+        if let Some(picture) = fade {
+            strip = strip.child(
+                img(picture)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(u(36.))
+                    .object_fit(ObjectFit::Fill),
+            );
+        } else if let Some((glow, strength)) = glow {
             strip = strip.child(div().absolute().inset_0().rounded(u(36.)).bg(
                 gpui::linear_gradient(
                     90.,
                     gpui::linear_color_stop(
                         Rgba {
-                            a: glow_alpha * strength,
+                            a: crate::library_window::glow::edge_alpha(glow_alpha * strength),
                             ..glow
                         },
                         0.,
@@ -1486,7 +1516,7 @@ impl MiniPlayer {
                                         .overflow_hidden()
                                         .text_size(u(14.))
                                         .line_height(u(19.))
-                                        .text_color(text)
+                                        .text_color(ink.text)
                                         .child(title_view)
                                         .when(overflow, |d| d.child(edge(true)).child(edge(false))),
                                 )
@@ -1494,7 +1524,7 @@ impl MiniPlayer {
                                     div()
                                         .text_size(u(12.))
                                         .line_height(u(16.))
-                                        .text_color(soft)
+                                        .text_color(ink.muted)
                                         .truncate()
                                         .child(artist),
                                 ),

@@ -4,10 +4,11 @@
 
 mod themes_block;
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, prelude::*, px,
+    Window, div, prelude::*,
 };
 use lumifi_engine::output::{DeviceInfo, list_devices};
 
@@ -238,7 +239,7 @@ impl SettingsPage {
     /// centred in the window; the list stays put while the content scrolls.
     pub fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::current(window, cx);
-        let available = f32::from(window.viewport_size().width);
+        let available = crate::zoom::width(window);
         let block = available.min(1040.0);
         // Explicit widths: inside a scroll area a "max width" alone lets rows shrink to their
         // text.
@@ -275,6 +276,9 @@ impl SettingsPage {
                             .min_w_0()
                             .h_full()
                             .overflow_y_scroll()
+                            .track_scroll(&crate::library_window::autoscroll::keyed(
+                                "settings-page",
+                            ))
                             .child(
                                 div()
                                     .w(px(content_width))
@@ -1124,8 +1128,38 @@ impl SettingsPage {
                     )
                     .into_any_element(),
                     row(
+                        crate::i18n::t("Zoom"),
+                        Some(crate::i18n::t("La grandezza di tutta la libreria. Anche con Ctrl + e Ctrl −, o Ctrl e la rotella del mouse; Ctrl 0 la riporta al 100 %.")),
+                        {
+                            let mut choices = segments(theme);
+                            for (id, label, step) in [
+                                ("zoom-out", "−".to_owned(), -1i32),
+                                (
+                                    "zoom-reset",
+                                    if (value.zoom - 1.0).abs() < 0.01 {
+                                        crate::i18n::t("100 % (predefinito)").to_string()
+                                    } else {
+                                        format!("{} %", (value.zoom * 100.0).round())
+                                    },
+                                    0,
+                                ),
+                                ("zoom-in", "+".to_owned(), 1),
+                            ] {
+                                choices = choices.child(
+                                    segment(id, label, step == 0 && (value.zoom - 1.0).abs() < 0.01, theme)
+                                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                            crate::actions::zoom_by(step, cx)
+                                        })),
+                                );
+                            }
+                            choices
+                        },
+                        theme,
+                    )
+                    .into_any_element(),
+                    row(
                         crate::i18n::t("Colore della copertina sul player"),
-                        Some(crate::i18n::t("Anche la barra del player in basso prende i colori della canzone, e diventa chiara con le copertine bianche.")),
+                        Some(crate::i18n::t("Anche la barra del player in basso prende i colori della canzone.")),
                         switch(value.bar_colour && value.cover_glow > 0, theme)
                             .id("bar-colour")
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

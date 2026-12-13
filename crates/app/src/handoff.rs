@@ -1,6 +1,7 @@
-//! Files and `lumifi://` links opened from outside. The system starts a new LumiFi for each one:
-//! when another is already running, the new one leaves what it was given in a file and ends, and
-//! the running one picks it up.
+//! One LumiFi at a time. Files and `lumifi://` links opened from outside, and LumiFi opened
+//! again: the system starts a new LumiFi each time; when another is already running, the new one
+//! leaves what it was given in a file (or just asks to be shown) and ends, and the running one
+//! picks it up and comes forward.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -11,6 +12,9 @@ use std::time::Duration;
 use gpui::App;
 
 use crate::settings::Paths;
+
+/// What a second LumiFi opened with nothing to open leaves: "show yourself".
+const SHOW: &str = "lumifi://show";
 
 /// Links that arrived in this LumiFi (on the Mac, or at launch) and are still to open.
 static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -53,8 +57,15 @@ pub fn give(args: &[String]) -> bool {
         std::mem::forget(file);
         return false;
     }
+    // Another LumiFi runs: this one only hands over and ends.
+    crate::platform::allow_others_forward();
     if args.is_empty() {
-        return false;
+        return OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(inbox())
+            .and_then(|mut f| f.write_all(format!("{SHOW}\n").as_bytes()))
+            .is_ok();
     }
     let here = std::env::current_dir().unwrap_or_default();
     let lines: String = args
@@ -107,6 +118,12 @@ pub fn install(cx: &mut App) {
 }
 
 fn take(items: Vec<String>, cx: &mut App) {
+    // Opened again (with or without something to open): the window comes forward.
+    crate::windows::bring_forward(cx);
+    let items: Vec<String> = items
+        .into_iter()
+        .filter(|i| !i.eq_ignore_ascii_case(SHOW))
+        .collect();
     let (links, files): (Vec<String>, Vec<String>) = items.into_iter().partition(|i| is_link(i));
     let files: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
     if !files.is_empty() && !crate::skin::take_dropped(&files, cx) {

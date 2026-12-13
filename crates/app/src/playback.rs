@@ -1230,7 +1230,10 @@ impl Playback {
         let position = position.min(end.saturating_sub(Duration::from_millis(200)));
         if !self.loaded {
             let path = now.path.clone();
-            self.load(&path, position, false, cx);
+            // A Spotify track still opening (right after a seek or a skip) keeps playing; one
+            // waiting from the last session stays paused.
+            let play = self.pending.is_some() && !self.paused;
+            self.load(&path, position, play, cx);
             return;
         }
         // Spotify opens the stream again at the new place, in the background.

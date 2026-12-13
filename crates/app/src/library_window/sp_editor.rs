@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ObjectFit,
     ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, prelude::*, px,
+    StyledImage, Window, div, img, prelude::*,
 };
 
 use super::{LibraryWindow, Page};
@@ -291,6 +292,10 @@ impl LibraryWindow {
             return;
         }
         let id = id.to_owned();
+        // Remembered for the menu's "Add to playlist", most used first.
+        crate::settings::settings(cx).update(cx, |model, cx| {
+            model.update(cx, |s| *s.playlist_use.entry(id.clone()).or_default() += 1)
+        });
         spotify.update(cx, |s, cx| {
             s.change(
                 crate::i18n::t("Aggiunta alla playlist"),
@@ -460,7 +465,10 @@ impl LibraryWindow {
                                         )
                                         .map(|d| match cover {
                                             Some(path) => d.child(
-                                                img(path).size_full().object_fit(ObjectFit::Cover),
+                                                img(path)
+                                                    .size_full()
+                                                    .rounded(px(10.))
+                                                    .object_fit(ObjectFit::Cover),
                                             ),
                                             None => d.child(icon("edit", 26., theme.faint)).child(
                                                 div()

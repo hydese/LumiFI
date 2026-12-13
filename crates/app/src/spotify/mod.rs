@@ -396,17 +396,124 @@ impl Spotify {
         let needed = catalog()
             .read()
             .ok()
-            .and_then(|c| c.album(id).map(|a| a.tracks.is_empty()))
+            // Unknown, empty, or known only by its list (an artist's page lists its albums
+            // without each track's details): load it.
+            .and_then(|c| {
+                c.album(id).map(|a| {
+                    a.tracks.is_empty()
+                        || a.tracks.iter().any(|t| !c.tracks.contains_key(t))
+                        || a.artist_ids.len() != a.artists.len()
+                })
+            })
             .unwrap_or(true);
-        if needed && self.signed_in() {
+        // Once per album while LumiFi runs: a track Spotify does not describe is not asked for
+        // again at every redraw.
+        static ASKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+            std::sync::LazyLock::new(Default::default);
+        if !needed || !self.signed_in() {
+            return;
+        }
+        if ASKED
+            .lock()
+            .is_ok_and(|mut asked| asked.insert(id.to_owned()))
+        {
             let id = id.to_owned();
             cx.background_spawn(async move {
                 if let Err(error) = internal::load_album(&id) {
                     log::warn!("spotify album {id}: {error:#}");
+                    // Failed (the network?): it may be asked again.
+                    if let Ok(mut asked) = ASKED.lock() {
+                        asked.remove(&id);
+                    }
                 }
             })
             .detach();
         }
+    }
+
+    /// A user's profile for their page, asked once while LumiFi runs (again after a failure).
+    pub fn load_user(&mut self, username: &str, cx: &mut Context<Self>) {
+        static ASKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+            std::sync::LazyLock::new(Default::default);
+        if !self.signed_in() {
+            return;
+        }
+        if ASKED
+            .lock()
+            .is_ok_and(|mut asked| asked.insert(username.to_owned()))
+        {
+            let username = username.to_owned();
+            cx.background_spawn(async move {
+                if let Err(error) = home::load_user(&username) {
+                    log::warn!("spotify user {username}: {error:#}");
+                    if let Ok(mut asked) = ASKED.lock() {
+                        asked.remove(&username);
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// Who follows a user, or whom they follow, asked once while LumiFi runs.
+    pub fn load_people(&mut self, username: &str, following: bool, cx: &mut Context<Self>) {
+        static ASKED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+            std::sync::LazyLock::new(Default::default);
+        let key = format!("{username}/{following}");
+        if !self.signed_in() || !ASKED.lock().is_ok_and(|mut a| a.insert(key.clone())) {
+            return;
+        }
+        let username = username.to_owned();
+        cx.background_spawn(async move {
+            if let Err(error) = home::load_people(&username, following) {
+                log::warn!("spotify people {key}: {error:#}");
+                if let Ok(mut asked) = ASKED.lock() {
+                    asked.remove(&key);
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Follows a user or stops: shown at once, then the profile is fetched again to be sure.
+    pub fn set_following(&mut self, username: &str, follow: bool, cx: &mut Context<Self>) {
+        if !self.signed_in() {
+            return;
+        }
+        catalog::update(|c| {
+            if let Some(page) = c.user_pages.get_mut(username) {
+                page.followed = Some(follow);
+                page.followers = if follow {
+                    page.followers + 1
+                } else {
+                    page.followers.saturating_sub(1)
+                };
+            }
+        });
+        cx.notify();
+        let username = username.to_owned();
+        let task = cx.background_spawn(async move {
+            let done = home::set_following(&username, follow);
+            if let Err(error) = &done {
+                log::warn!("spotify follow {username}: {error:#}");
+            }
+            // What Spotify says now, right or wrong.
+            if let Err(error) = home::load_user(&username) {
+                log::warn!("spotify user {username}: {error:#}");
+            }
+            if let Some(me) = catalog::catalog()
+                .read()
+                .ok()
+                .and_then(|c| c.user.as_ref().map(|u| u.id.clone()))
+            {
+                let _ = home::load_people(&me, true);
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     pub fn load_artist(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -850,6 +957,21 @@ pub fn album_of(path: &Path) -> Option<String> {
     let catalog = catalog().read().ok()?;
     let album = &catalog.tracks.get(id)?.album_id;
     (!album.is_empty()).then(|| album.clone())
+}
+
+/// The artists of the Spotify track at `path`, each with its id (for links to their pages).
+pub fn artists_of(path: &Path) -> Option<Vec<(String, String)>> {
+    let id = track_id(path)?;
+    let catalog = catalog().read().ok()?;
+    let track = catalog.tracks.get(id)?;
+    let artists: Vec<(String, String)> = track
+        .artists
+        .iter()
+        .zip(&track.artist_ids)
+        .filter(|(_, id)| !id.is_empty())
+        .map(|(name, id)| (name.clone(), id.clone()))
+        .collect();
+    (!artists.is_empty() && artists.len() == track.artists.len()).then_some(artists)
 }
 
 #[cfg(test)]

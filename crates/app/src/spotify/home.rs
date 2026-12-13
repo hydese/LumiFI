@@ -236,6 +236,11 @@ async fn learn_cards(session: &Session, uris: &[String]) -> anyhow::Result<()> {
                                 .iter()
                                 .map(|a| a.name.clone().unwrap_or_default())
                                 .collect(),
+                            artist_ids: album
+                                .artist
+                                .iter()
+                                .filter_map(|a| a.gid.as_deref().and_then(super::internal::base62))
+                                .collect(),
                             image: pick(&images).0,
                             year: album
                                 .date
@@ -416,6 +421,202 @@ async fn learn_owners(session: &Session) {
     }
 }
 
+/// A user's public profile and playlists, for their page.
+pub fn load_user(username: &str) -> anyhow::Result<()> {
+    let session = super::core::session()?;
+    let path = format!(
+        "/user-profile-view/v3/profile/{}?playlist_limit=50&artist_limit=20&episode_limit=0",
+        encode(username)
+    );
+    let mut headers = http::HeaderMap::new();
+    headers.insert("Accept", http::HeaderValue::from_static("application/json"));
+    let answer = run(async {
+        session
+            .spclient()
+            .request(&http::Method::GET, &path, Some(headers), None)
+            .await
+            .map_err(anyhow::Error::from)
+    });
+    let json: serde_json::Value = match answer {
+        Ok(data) => serde_json::from_slice(&data)?,
+        Err(error) => {
+            // Spotify has no such profile: say so on the page rather than wait forever.
+            if format!("{error:#}").contains("404") {
+                catalog::update(|c| {
+                    c.user_pages.insert(
+                        username.to_owned(),
+                        catalog::UserPage {
+                            missing: true,
+                            ..Default::default()
+                        },
+                    );
+                });
+                return Ok(());
+            }
+            return Err(error);
+        }
+    };
+    if let Some(keys) = json
+        .as_object()
+        .map(|o| o.keys().cloned().collect::<Vec<_>>())
+    {
+        log::debug!("spotify user {username}: profile has {keys:?}");
+    }
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+    let image = |v: &serde_json::Value| {
+        v.as_str()
+            .filter(|u| u.starts_with("http"))
+            .map(str::to_owned)
+    };
+    let mut playlists = Vec::new();
+    let mut found = Vec::new();
+    for p in json["public_playlists"].as_array().into_iter().flatten() {
+        let Some(id) = p["uri"]
+            .as_str()
+            .and_then(|u| u.strip_prefix("spotify:playlist:"))
+        else {
+            continue;
+        };
+        playlists.push(id.to_owned());
+        found.push(SpPlaylist {
+            id: id.to_owned(),
+            name: text(&p["name"]),
+            owner: p["owner_uri"]
+                .as_str()
+                .and_then(|u| u.strip_prefix("spotify:user:"))
+                .unwrap_or(username)
+                .to_owned(),
+            image: image(&p["image_url"]),
+            ..Default::default()
+        });
+    }
+    let mut recent_artists = Vec::new();
+    let mut artists = Vec::new();
+    for a in json["recently_played_artists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = a["uri"]
+            .as_str()
+            .and_then(|u| u.strip_prefix("spotify:artist:"))
+        else {
+            continue;
+        };
+        recent_artists.push(id.to_owned());
+        artists.push(SpArtist {
+            id: id.to_owned(),
+            name: text(&a["name"]),
+            image: image(&a["image_url"]),
+        });
+    }
+    let page = catalog::UserPage {
+        name: text(&json["name"]),
+        image: image(&json["image_url"]),
+        followers: json["followers_count"].as_u64().unwrap_or_default(),
+        following: json["following_count"].as_u64(),
+        playlists,
+        recent_artists,
+        missing: false,
+        followed: json["is_following"].as_bool(),
+    };
+    catalog::update(|c| {
+        for a in artists {
+            c.add_artist(a);
+        }
+        for p in found {
+            // A playlist already known (the account's own, or opened) keeps what it has.
+            if c.playlist(&p.id).is_none() {
+                c.found_playlists.insert(p.id.clone(), p);
+            }
+        }
+        if !page.name.is_empty() {
+            c.owners.insert(username.to_owned(), page.name.clone());
+        }
+        c.user_pages.insert(username.to_owned(), page);
+    });
+    Ok(())
+}
+
+/// Who follows `username` (`following` false) or whom they follow (true).
+pub fn load_people(username: &str, following: bool) -> anyhow::Result<()> {
+    let session = super::core::session()?;
+    let kind = if following { "following" } else { "followers" };
+    let path = format!("/user-profile-view/v3/profile/{}/{kind}", encode(username));
+    let mut headers = http::HeaderMap::new();
+    headers.insert("Accept", http::HeaderValue::from_static("application/json"));
+    let data = run(async {
+        session
+            .spclient()
+            .request(&http::Method::GET, &path, Some(headers), None)
+            .await
+            .map_err(anyhow::Error::from)
+    })?;
+    let json: serde_json::Value = serde_json::from_slice(&data)?;
+    let people: Vec<catalog::Person> = json["profiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let uri = p["uri"].as_str()?.to_owned();
+            Some(catalog::Person {
+                name: p["name"].as_str().unwrap_or_default().to_owned(),
+                image: p["image_url"]
+                    .as_str()
+                    .filter(|u| u.starts_with("http"))
+                    .map(str::to_owned),
+                uri,
+            })
+        })
+        .collect();
+    log::info!("spotify user {username}: {} {kind}", people.len());
+    catalog::update(|c| {
+        for p in &people {
+            if let Some(user) = p.uri.strip_prefix("spotify:user:")
+                && !p.name.is_empty()
+            {
+                c.owners.insert(user.to_owned(), p.name.clone());
+            }
+        }
+        c.people.insert(format!("{username}/{kind}"), people);
+    });
+    Ok(())
+}
+
+/// Follows `username` on Spotify, or stops following them.
+pub fn set_following(username: &str, follow: bool) -> anyhow::Result<()> {
+    let session = super::core::session()?;
+    let body = serde_json::json!({ "target_uris": [format!("spotify:user:{username}")] });
+    let body = serde_json::to_vec(&body)?;
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        "Content-Type",
+        http::HeaderValue::from_static("application/json"),
+    );
+    let method = if follow {
+        http::Method::POST
+    } else {
+        http::Method::DELETE
+    };
+    run(async {
+        session
+            .spclient()
+            .request(
+                &method,
+                "/socialgraph/v2/following?format=json",
+                Some(headers),
+                Some(&body),
+            )
+            .await
+            .map_err(anyhow::Error::from)
+    })?;
+    log::info!(
+        "spotify: {} {username}",
+        if follow { "following" } else { "unfollowed" }
+    );
+    Ok(())
+}
+
 /// Fetches the account's Home and what is in it.
 pub fn load() -> anyhow::Result<()> {
     let session = core::session()?;
@@ -554,6 +755,7 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
             image: image_address(&text(hit, 3)),
             year: year.unwrap_or_default(),
             tracks: Vec::new(),
+            artist_ids: Vec::new(),
         });
     }
     for hit in &artists {

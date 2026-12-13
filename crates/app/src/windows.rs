@@ -172,6 +172,19 @@ pub fn show_jam(cx: &mut App) {
     }
 }
 
+/// LumiFi was opened again: the window showing (library or mini player) comes forward.
+pub fn bring_forward(cx: &mut App) {
+    let w = windows(cx);
+    let target: Option<AnyWindowHandle> =
+        w.library.map(Into::into).or_else(|| w.mini.map(Into::into));
+    match target {
+        Some(handle) => {
+            let _ = handle.update(cx, |_, window, _| crate::platform::bring_forward(window));
+        }
+        None => open_library(cx),
+    }
+}
+
 /// Puts the keyboard in the library's search field.
 pub fn focus_search(cx: &mut App) {
     if let Some(handle) = windows(cx).library {

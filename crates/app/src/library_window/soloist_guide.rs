@@ -2,9 +2,10 @@
 //! Spotify's page, the download, the device to pick in the Spotify app. It follows what really
 //! happens: each step ticks itself and the last one closes it.
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement,
-    SharedString, Styled, div, prelude::*, px, relative,
+    SharedString, Styled, div, prelude::*, relative,
 };
 
 use super::LibraryWindow;

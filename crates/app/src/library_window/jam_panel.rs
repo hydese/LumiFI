@@ -1,9 +1,10 @@
 //! The Jam tab of the queue panel: start or join a jam, who is in, the shared queue, the host's
 //! permissions, and saving the jam as a playlist.
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*,
 };
 
 use super::LibraryWindow;
@@ -155,6 +156,7 @@ impl LibraryWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&crate::library_window::autoscroll::keyed("jam-panel"))
             .px(px(16.))
             .pb(px(16.))
             .child(body)

@@ -303,6 +303,11 @@ pub struct Settings {
     pub skin_folder: Option<PathBuf>,
     /// Spotify playlists pinned in the sidebar, in their order (playlist ids).
     pub spotify_pins: Vec<String>,
+    /// How many times songs were added to each Spotify playlist from LumiFi: the menu's
+    /// "Add to playlist" lists the most used first.
+    pub playlist_use: std::collections::HashMap<String, u32>,
+    /// The order of the "Playlist Spotify" page: "recent" (played), "name" or "added".
+    pub playlist_sort: String,
     /// Library folders open in the sidebar's folder tree.
     pub open_folders: Vec<PathBuf>,
     /// The library's theme: empty for LumiFi's own (light or dark as chosen), a ready-made
@@ -313,9 +318,11 @@ pub struct Settings {
     /// The colour of the cover playing behind the library and the mini player: 0 off,
     /// 1 tenue, 2 normale, 3 forte.
     pub cover_glow: u8,
-    /// The player bar at the bottom of the library takes the cover's colours too (white over a
-    /// white cover), while `cover_glow` is on.
+    /// The player bar at the bottom of the library takes the cover's colours too, while
+    /// `cover_glow` is on.
     pub bar_colour: bool,
+    /// The library's zoom: 1 is normal size (Ctrl + and Ctrl −).
+    pub zoom: f32,
     /// The interface's language: "it", "en", or empty to follow the computer.
     pub language: String,
 }
@@ -349,11 +356,14 @@ impl Default for Settings {
             skin: String::new(),
             skin_folder: None,
             spotify_pins: Vec::new(),
+            playlist_use: Default::default(),
+            playlist_sort: "recent".into(),
             open_folders: Vec::new(),
             library_theme: String::new(),
             accent: String::new(),
             cover_glow: 2,
             bar_colour: true,
+            zoom: 1.0,
             crossfade: 0,
             language: String::new(),
         }

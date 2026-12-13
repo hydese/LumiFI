@@ -2,6 +2,7 @@
 //! title bar (logo, search, mini player, settings, window buttons), the sidebar, the pages, an
 //! optional queue on the right, and a Spotify-style player bar along the bottom.
 
+pub(crate) mod autoscroll;
 mod devices_menu;
 pub(crate) mod glow;
 mod home_page;
@@ -10,6 +11,7 @@ mod overlays;
 mod pages;
 pub(crate) mod parts;
 mod queue_panel;
+mod search_suggest;
 mod sidebar;
 mod soloist_guide;
 mod sp_editor;
@@ -19,11 +21,12 @@ mod spotify_pages;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::zoom::px;
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Render,
     ScrollHandle, ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, StyledImage,
-    UniformListScrollHandle, Window, div, img, prelude::*, px,
+    UniformListScrollHandle, Window, div, img, prelude::*,
 };
 use lumifi_engine::format_time;
 
@@ -49,10 +52,13 @@ const COMPACT_WIDTH: f32 = 960.0;
 const SIDEBAR_COMPACT: f32 = 64.0;
 const CONTENT_PAD: f32 = 28.0;
 const PLAYER_BAR_HEIGHT: f32 = 76.0;
-/// The cover's colours on the player bar: how strong at the ends, and where (0–1 of the width,
-/// from each end) they are gone. As strong as on the strip.
+/// The cover's colours on the player bar: how strong at the ends, before white's boost (which
+/// every colour gets on the bar, see `bar_alpha`).
 const BAR_GLOW_ALPHA: f32 = 0.5;
-const BAR_GLOW_END: f32 = 0.45;
+/// How far white reaches on the bar (a fraction of its width), and where its inner layers end
+/// (a fraction of that): higher holds the full white longer before it fades.
+const BAR_WHITE_REACH: f32 = 0.44;
+const BAR_WHITE_HOLD: f32 = 0.6;
 
 /// A section of the search results shown in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +86,10 @@ pub enum Page {
     SpAlbum(String),
     SpArtists,
     SpArtist(String),
+    /// A Spotify user's profile, by username.
+    SpUser(String),
+    /// Who follows a user (false) or whom they follow (true).
+    SpPeople(String, bool),
 }
 
 /// The two tabs of the queue panel.
@@ -106,6 +116,11 @@ pub struct LibraryWindow {
     folder_tree: spotify_nav::FolderTree,
     /// The field that filters the "Playlist Spotify" page.
     sp_filter: Entity<TextInput>,
+    /// The search field of the menu's list of playlists.
+    pick_filter: Entity<TextInput>,
+    pick_scroll: ScrollHandle,
+    /// The window's size and zoom at the last frame (for placing the list beside the menu).
+    window_now: (f32, f32, f32),
     /// The Jam tab's code field.
     jam_code: Entity<TextInput>,
     /// What the guide to Soloist keeps while it is open.
@@ -129,8 +144,13 @@ pub struct LibraryWindow {
     page: Page,
     /// Pages to go back to.
     history: Vec<Page>,
+    /// The quick results under the search field are showing.
+    suggest_open: bool,
     drag: Drag,
     albums_scroll: UniformListScrollHandle,
+    user_scroll: ScrollHandle,
+    /// The player bar's fade, worked out for these colours and this size.
+    bar_fade: glow::FadeCache,
     artists_scroll: UniformListScrollHandle,
     tracks_scroll: UniformListScrollHandle,
     queue_scroll: UniformListScrollHandle,
@@ -149,6 +169,8 @@ pub struct LibraryWindow {
     queue_tab: QueueTab,
     /// The queue's left edge is being dragged.
     resizing_queue: bool,
+    autoscroll: autoscroll::Autoscroll,
+    smooth: autoscroll::Smooth,
     /// The queue's width as last drawn (the setting, kept within what the window allows).
     queue_width_now: f32,
     menu: Option<Menu>,
@@ -186,6 +208,7 @@ impl LibraryWindow {
         let search =
             cx.new(|cx| TextInput::new(crate::i18n::t("Cerca brani, playlist, artisti"), cx));
         let sp_filter = cx.new(|cx| TextInput::new(crate::i18n::t("Cerca tra le playlist"), cx));
+        let pick_filter = cx.new(|cx| TextInput::new(crate::i18n::t("Cerca una playlist"), cx));
         let jam_code =
             cx.new(|cx| TextInput::new(crate::tr!("Codice, es. XDKDZ8", "Code, e.g. XDKDZ8"), cx));
         let guide = soloist_guide::Guide::new(cx);
@@ -236,6 +259,12 @@ impl LibraryWindow {
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.subscribe(guide.field(), Self::on_guide_field),
             cx.subscribe(&sp_filter, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&pick_filter, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Cancel) {
+                    this.close_menu(cx);
+                }
+                cx.notify()
+            }),
             cx.subscribe(&jam_code, |_, field, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Submit)
                     && let Some(jam) = crate::jam::jam(cx)
@@ -258,6 +287,9 @@ impl LibraryWindow {
             bar_glow: Default::default(),
             sp_editor: None,
             sp_filter,
+            pick_filter,
+            pick_scroll: ScrollHandle::new(),
+            window_now: (0., 0., 1.),
             jam_code,
             guide,
             body_focus,
@@ -272,9 +304,12 @@ impl LibraryWindow {
             spotify_home_done: false,
             page: start_page,
             history: Vec::new(),
+            suggest_open: false,
             drag: Drag::None,
             home_scroll: ScrollHandle::new(),
             albums_scroll: UniformListScrollHandle::new(),
+            user_scroll: ScrollHandle::new(),
+            bar_fade: glow::FadeCache::default(),
             artists_scroll: UniformListScrollHandle::new(),
             tracks_scroll: UniformListScrollHandle::new(),
             queue_scroll: UniformListScrollHandle::new(),
@@ -288,6 +323,8 @@ impl LibraryWindow {
             queue_open: false,
             queue_tab: QueueTab::Next,
             resizing_queue: false,
+            autoscroll: Default::default(),
+            smooth: Default::default(),
             queue_width_now: 320.0,
             selection: Vec::new(),
             select_anchor: None,
@@ -323,9 +360,9 @@ impl LibraryWindow {
             let previous = std::mem::replace(&mut self.page, page);
             // Each playlist opens at its top.
             self.list_scroll = UniformListScrollHandle::new();
-            if previous != Page::Search {
-                self.history.push(previous);
-            }
+            // The results too: back from an artist found there returns to them.
+            self.history.push(previous);
+            self.suggest_open = false;
             cx.notify();
         }
     }
@@ -470,6 +507,7 @@ impl LibraryWindow {
         let focus = self.search.read(cx).focus_handle_ref().clone();
         window.focus(&focus);
         self.search.update(cx, |s, cx| s.select_all_text(cx));
+        self.open_suggest(cx);
     }
 
     fn on_search_event(
@@ -485,48 +523,25 @@ impl LibraryWindow {
                 let query = input.read(cx).text().to_owned();
                 self.spotify.update(cx, |s, cx| s.search(&query, cx));
                 let empty = query.trim().is_empty();
-                if empty {
-                    if self.page == Page::Search {
+                if self.page == Page::Search {
+                    // On the results page they follow what is typed.
+                    if empty {
                         self.back(cx);
                     }
-                } else if self.page != Page::Search {
-                    self.go(Page::Search, cx);
+                } else {
+                    // Elsewhere: the quick results under the field.
+                    self.open_suggest(cx);
                 }
                 cx.notify();
             }
             InputEvent::Submit => {
-                // Enter plays the first track found: on Spotify, or else on the computer.
-                let query = input.read(cx).text().to_owned();
-                let spotify_tracks: Vec<PathBuf> = self
-                    .spotify
-                    .read(cx)
-                    .found
-                    .as_ref()
-                    .filter(|f| f.query == query.trim())
-                    .map(|f| {
-                        f.tracks
-                            .iter()
-                            .map(|t| crate::spotify::track_path(t))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !spotify_tracks.is_empty() {
-                    self.playback
-                        .update(cx, |p, cx| p.play_list(spotify_tracks, 0, cx));
-                    return;
-                }
-                let data = self.library.read(cx).data();
-                let found = data.search(&query);
-                if !found.tracks.is_empty() {
-                    let paths = found
-                        .tracks
-                        .iter()
-                        .map(|&i| data.tracks[i].path.clone())
-                        .collect();
-                    self.playback.update(cx, |p, cx| p.play_list(paths, 0, cx));
+                // Enter opens every result.
+                if !input.read(cx).text().trim().is_empty() {
+                    self.show_all_results(cx);
                 }
             }
             InputEvent::Cancel => {
+                self.suggest_open = false;
                 input.update(cx, |i, cx| i.set_text("", cx));
                 window.focus(&self.body_focus);
             }
@@ -644,8 +659,72 @@ impl LibraryWindow {
     // Menus -----------------------------------------------------------------------------------
 
     fn open_menu(&mut self, position: Point<Pixels>, items: Vec<MenuItem>, cx: &mut Context<Self>) {
-        self.menu = Some(Menu { position, items });
+        self.menu = Some(Menu {
+            position,
+            items,
+            pick: None,
+            pick_open: false,
+        });
         cx.notify();
+    }
+
+    /// Opens the list of playlists beside the menu, its search field ready to type in.
+    fn open_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_mut() else {
+            return;
+        };
+        if menu.pick_open || menu.pick.is_none() {
+            return;
+        }
+        menu.pick_open = true;
+        self.pick_filter.update(cx, |f, cx| f.set_text("", cx));
+        self.pick_scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+        let focus = self.pick_filter.read(cx).focus_handle_ref().clone();
+        window.focus(&focus);
+        cx.notify();
+    }
+
+    fn close_pick(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.menu.as_mut()
+            && menu.pick_open
+        {
+            menu.pick_open = false;
+            cx.notify();
+        }
+    }
+
+    /// The Spotify playlists songs can be added to, most used first (then the pinned ones,
+    /// then as in the library), those matching what is typed.
+    fn pick_lists(
+        &self,
+        leave_out: Option<&str>,
+        cx: &App,
+    ) -> Vec<(String, String, Option<String>)> {
+        let value = &self.settings.read(cx).value;
+        let (uses, pins) = (&value.playlist_use, &value.spotify_pins);
+        let filter = crate::library::fold(self.pick_filter.read(cx).text());
+        let mut lists: Vec<(String, String, Option<String>)> = crate::spotify::catalog()
+            .read()
+            .map(|c| {
+                c.playlists
+                    .iter()
+                    .filter(|p| p.editable && Some(p.id.as_str()) != leave_out)
+                    .filter(|p| {
+                        filter.is_empty() || crate::library::fold(&p.name).contains(&filter)
+                    })
+                    .map(|p| (p.id.clone(), p.name.clone(), p.image.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // A stable sort: equal ones keep the library's order.
+        lists.sort_by_key(|(id, _, _)| {
+            (
+                std::cmp::Reverse(uses.get(id).copied().unwrap_or(0)),
+                pins.iter().position(|p| p == id).unwrap_or(usize::MAX),
+            )
+        });
+        lists
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -732,59 +811,31 @@ impl LibraryWindow {
                 .separated(),
             );
         }
-        // Spotify playlists the account can change: the pinned ones first.
-        if all_spotify {
-            let pins = self.settings.read(cx).value.spotify_pins.clone();
-            let mut own: Vec<(String, String)> = crate::spotify::catalog()
-                .read()
-                .map(|c| {
-                    c.playlists
-                        .iter()
-                        .filter(|p| p.editable)
-                        .map(|p| (p.id.clone(), p.name.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            own.sort_by_key(|(id, _)| pins.iter().position(|p| p == id).unwrap_or(usize::MAX));
-            let current = in_playlist
-                .as_deref()
-                .and_then(|l| l.strip_prefix("spotify:playlist:"))
-                .map(str::to_owned);
-            let mut first = true;
-            for (id, name) in own
-                .into_iter()
-                .filter(|(id, _)| Some(id) != current.as_ref())
-                .take(12)
-            {
-                let p = paths.clone();
-                let mut item = MenuItem::new(
-                    crate::tr!(
-                        "Aggiungi a «{name}» su Spotify",
-                        "Add to “{name}” on Spotify"
-                    ),
-                    Some("playlist"),
-                    move |this, _, cx| this.add_to_spotify_playlist(&id, p.clone(), cx),
-                );
-                if first {
-                    item = item.separated();
-                    first = false;
-                }
-                items.push(item);
-            }
-            let tracks: Vec<String> = paths
-                .iter()
-                .filter_map(|p| crate::spotify::track_id(p).map(str::to_owned))
-                .collect();
-            let mut item = MenuItem::new(
-                crate::i18n::t("Nuova playlist Spotify con questi brani"),
-                Some("plus"),
-                move |this, window, cx| this.open_sp_editor_with(None, tracks.clone(), window, cx),
-            );
-            if first {
-                item = item.separated();
-            }
-            items.push(item);
+        // Spotify's radio for one song.
+        if let Some(track) = single
+            .as_deref()
+            .and_then(crate::spotify::track_id)
+            .map(str::to_owned)
+        {
+            items.push(MenuItem::new(
+                crate::i18n::t("Avvia la radio del brano"),
+                Some("waves"),
+                move |this, _, cx| this.start_radio(track.clone(), cx),
+            ));
         }
+        // Spotify's playlists: one row, the list opens beside the menu.
+        if all_spotify {
+            items.push(
+                MenuItem::new(
+                    crate::i18n::t("Aggiungi a playlist"),
+                    Some("playlist"),
+                    |this, window, cx| this.open_pick(window, cx),
+                )
+                .opens_pick()
+                .separated(),
+            );
+        }
+        let pick = all_spotify.then(|| (paths.clone(), in_playlist.clone()));
         if let Some(list) = in_playlist {
             let p = paths.clone();
             items.push(
@@ -840,23 +891,29 @@ impl LibraryWindow {
             }
         }
         self.open_menu(position, items, cx);
+        if let Some(menu) = self.menu.as_mut() {
+            menu.pick = pick;
+        }
     }
 }
 
 impl Render for LibraryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        autoscroll::new_frame();
+        // The zoom: every size in the library is in rems.
+        let zoom = settings(cx).read(cx).value.zoom.clamp(0.5, 2.0);
+        window.set_rem_size(gpui::px(16.0 * zoom));
         self.queue_width_now = self.queue_width(cx);
+        let size = window.viewport_size();
+        self.window_now = (f32::from(size.width), f32::from(size.height), zoom);
         // Synced lyrics move with the music: the clock ticks faster while they show.
         self.playback
             .read(cx)
             .set_fine_clock(self.page == Page::NowPlaying);
         let theme = Theme::current(window, cx);
-        // The player bar turns light over a white or pale grey cover, as the cover is.
-        // Unless switched off in the settings.
+        // The cover's colours on the bar, as on the strip: one from the left, one from the right
+        // (unless switched off in the settings).
         let bar_colour = settings(cx).read(cx).value.bar_colour;
-        let light_cover = bar_colour && glow::light_now(&self.playback, cx);
-        let bar_theme = theme.for_player(light_cover, cx);
-        // The cover's colours on the bar, as on the strip: one from the left, one from the right.
         let colours = (bar_colour && settings(cx).read(cx).value.cover_glow > 0)
             .then(|| glow::playing(&self.playback, cx))
             .flatten()
@@ -864,14 +921,10 @@ impl Render for LibraryWindow {
                 glow::colours(glow::key_of(&path), move || cover.bytes.clone())
             });
         let bar_glow = [0, 1].map(|side| {
-            let wanted = if light_cover {
-                Some(glow::LIGHT_GLOW)
-            } else {
-                colours.map(|c| gpui::Rgba::from(c[side]))
-            };
+            let wanted = colours.map(|c| gpui::Rgba::from(c[side]));
             self.bar_glow[side].at(wanted, window)
         });
-        let compact = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
+        let compact = crate::zoom::width(window) < COMPACT_WIDTH;
         let look = (self.settings.read(cx).value.theme != crate::theme::ThemeMode::System)
             .then_some(theme.dark);
         let title_bar = Some((theme.ground, look, window.is_fullscreen()));
@@ -883,6 +936,7 @@ impl Render for LibraryWindow {
         for field in [
             &self.search,
             &self.sp_filter,
+            &self.pick_filter,
             &self.jam_code,
             self.guide.field(),
         ] {
@@ -919,6 +973,10 @@ impl Render for LibraryWindow {
                 Page::SpAlbum(id) => self.render_sp_album(&id, &theme, compact, cx),
                 Page::SpArtists => self.render_sp_artists(&theme, compact, window, cx),
                 Page::SpArtist(id) => self.render_sp_artist(&id, &theme, compact, cx),
+                Page::SpUser(id) => self.render_sp_user(&id, &theme, compact, window, cx),
+                Page::SpPeople(id, following) => {
+                    self.render_sp_people(&id, following, &theme, compact, window, cx)
+                }
             };
             div()
                 .flex()
@@ -948,6 +1006,54 @@ impl Render for LibraryWindow {
             .text_color(theme.text)
             .font_family(crate::theme::ui_font(cx))
             .text_size(px(13.))
+            // The wheel pressed scrolls the page under the mouse.
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.autoscroll_down(e, window, cx)
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, e: &MouseUpEvent, _, cx| this.autoscroll_up(e, cx)),
+            )
+            .on_mouse_move(
+                cx.listener(|this, e: &gpui::MouseMoveEvent, _, _| this.autoscroll_move(e)),
+            )
+            .when(self.autoscroll.on(), |d| {
+                d.cursor(gpui::CursorStyle::ResizeUpDown)
+                    .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                        if e.button != MouseButton::Middle {
+                            this.stop_autoscroll(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+            })
+            .children(self.render_autoscroll(&theme))
+            .children(crate::zoom::badge(window, &theme))
+            .child(
+                gpui::canvas(|_, _, _| {}, {
+                    let this = cx.entity().downgrade();
+                    move |_, _, window, _| {
+                        crate::zoom::listen_for_wheel(window);
+                        // The mouse wheel glides instead of jumping.
+                        let this = this.clone();
+                        window.on_mouse_event(move |e: &ScrollWheelEvent, phase, window, cx| {
+                            if phase != gpui::DispatchPhase::Capture {
+                                return;
+                            }
+                            let taken = this
+                                .update(cx, |this, cx| this.smooth_wheel(e, window, cx))
+                                .unwrap_or(false);
+                            if taken {
+                                cx.stop_propagation();
+                            }
+                        });
+                    }
+                })
+                .absolute()
+                .size_0(),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::whatsnew::ShowWhatsNew, _, cx| {
                     this.whats_new = crate::whatsnew::current();
@@ -985,8 +1091,8 @@ impl Render for LibraryWindow {
             .when(self.resizing_queue, |d| {
                 d.cursor_col_resize()
                     .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
-                        let width = (f32::from(window.viewport_size().width)
-                            - f32::from(e.position.x))
+                        let width = (crate::zoom::width(window)
+                            - f32::from(e.position.x) / crate::zoom::factor(window))
                         .clamp(260.0, 560.0)
                         .round();
                         this.settings
@@ -1026,7 +1132,10 @@ impl Render for LibraryWindow {
                     .min_h_0()
                     .child(body),
             )
-            .child(self.render_player_bar(&bar_theme, bar_glow, light_cover, window, cx))
+            .child({
+                let fade = self.bar_fade(bar_glow, &theme, window, cx);
+                self.render_player_bar(&theme, bar_glow, fade, window, cx)
+            })
             .children(self.render_overlays(&theme, cx))
     }
 }
@@ -1039,8 +1148,9 @@ impl LibraryWindow {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let level = settings(cx).read(cx).value.cover_glow;
-        let strength = glow::strength_now(level, theme.dark, &self.playback, cx);
+        let strength = glow::strength(level, theme.dark);
         let now = glow::playing(&self.playback, cx);
+        self.glow_fade.under = Some(theme.ground);
         self.glow_fade.layers(now, strength, window)
     }
 }
@@ -1063,8 +1173,8 @@ impl LibraryWindow {
         } else {
             340.
         } + if update.is_some() { 112. } else { 0. };
-        let search_width =
-            (f32::from(window.viewport_size().width) - 2.0 * right_side).clamp(180., 420.);
+        let search_width = (crate::zoom::width(window) - 2.0 * right_side).clamp(180., 420.);
+        let suggest = self.render_suggest(search_width, theme, cx);
         let stop = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
         let window_button = |id: &'static str, icon_name: &'static str, close: bool| {
             let group = SharedString::from(format!("{id}-group"));
@@ -1207,6 +1317,16 @@ impl LibraryWindow {
                                     this.focus_search(window, cx)
                                 })),
                         )
+                        // The quick results, over the page.
+                        .when_some(suggest, |d, suggest| {
+                            d.relative().child(
+                                div()
+                                    .absolute()
+                                    .top(px(40.))
+                                    .left(px(0.))
+                                    .child(gpui::deferred(suggest).with_priority(1)),
+                            )
+                        })
                     }),
             )
             .child(
@@ -1327,11 +1447,11 @@ impl LibraryWindow {
         &self,
         theme: &Theme,
         glow: [Option<(gpui::Rgba, f32)>; 2],
-        light_cover: bool,
+        fade: Option<std::sync::Arc<gpui::RenderImage>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width);
+        let width = crate::zoom::width(window);
         // A little before the rest of the library: the buttons need the room.
         let compact = width < 1000.;
         let playback = self.playback.read(cx);
@@ -1460,6 +1580,8 @@ impl LibraryWindow {
         // The album the title opens: of the track heard, here or on another device.
         let title_path = path.clone();
         let menu_path = path.clone();
+        // Each artist under the title opens its page.
+        let bar_artists = path.as_deref().and_then(crate::spotify::artists_of);
         let favorite = path
             .as_ref()
             .is_some_and(|p| self.playlists.read(cx).is_favorite(p));
@@ -1480,6 +1602,13 @@ impl LibraryWindow {
                 .bg(accent_dot)
         };
         let repeat_on = playback.repeat() != Repeat::Off;
+        // Dark text and icons on a side where the cover's white is drawn strong.
+        // Every colour is drawn as strong as white (see `bar_layers`).
+        let ink = |side: Option<(gpui::Rgba, f32)>| match side {
+            Some((colour, strength)) => glow::ink_on(theme, colour, bar_alpha(strength)),
+            None => *theme,
+        };
+        let (left, right) = (ink(glow[0]), ink(glow[1]));
         let control = |id: &'static str,
                        name: &'static str,
                        size: f32,
@@ -1509,11 +1638,11 @@ impl LibraryWindow {
                 .rounded(px(8.))
                 .cursor_pointer()
                 .when(on, |d| d.bg(theme.accent_soft))
-                .hover(|d| d.bg(theme.hover))
+                .hover(|d| d.bg(right.hover))
                 .child(icon(
                     name,
                     15.,
-                    if on { theme.accent_text } else { theme.muted },
+                    if on { theme.accent_text } else { right.muted },
                 ))
         };
 
@@ -1525,32 +1654,47 @@ impl LibraryWindow {
 
         // The cover's colours, as on the strip: the first from the left, the second from the
         // right, both gone before the middle.
-        let glow_layers = glow.into_iter().enumerate().filter_map(|(side, glow)| {
-            let (colour, strength) = glow?;
-            let alpha = if light_cover {
-                glow::LIGHT_GLOW_ALPHA
-            } else {
-                BAR_GLOW_ALPHA
-            };
-            let strong = gpui::Rgba {
-                a: alpha * strength,
-                ..colour
-            };
-            let clear = gpui::Rgba { a: 0.0, ..colour };
-            let angle = if side == 0 { 90. } else { 270. };
-            Some(
-                div()
+        let glow_layers: Vec<gpui::AnyElement> = match fade {
+            // The fade worked out to the pixel, with no steps.
+            Some(picture) => vec![
+                img(picture)
                     .absolute()
                     .inset_0()
+                    .size_full()
                     .rounded(px(24.))
-                    .bg(gpui::linear_gradient(
-                        angle,
-                        gpui::linear_color_stop(strong, 0.),
-                        gpui::linear_color_stop(clear, BAR_GLOW_END),
-                    ))
+                    .object_fit(ObjectFit::Fill)
                     .into_any_element(),
-            )
-        });
+            ],
+            // While the colours change: the screen's gradients.
+            None => bar_layers(glow)
+                .into_iter()
+                .map(|layer| {
+                    let angle = if layer.from_right { 270. } else { 90. };
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(24.))
+                        .bg(gpui::linear_gradient(
+                            angle,
+                            gpui::linear_color_stop(
+                                gpui::Rgba {
+                                    a: layer.alpha,
+                                    ..layer.colour
+                                },
+                                0.,
+                            ),
+                            gpui::linear_color_stop(
+                                gpui::Rgba {
+                                    a: 0.0,
+                                    ..layer.colour
+                                },
+                                layer.end,
+                            ),
+                        ))
+                        .into_any_element()
+                })
+                .collect(),
+        };
         // A pill floating over the library, in the cover's colours.
         div()
             .h(px(PLAYER_BAR_HEIGHT))
@@ -1563,30 +1707,23 @@ impl LibraryWindow {
             .items_center()
             .gap(px(20.))
             .rounded(px(24.))
-            // Its own text colour: over a light cover the bar is light on a dark library.
             .text_color(theme.text)
-            .bg(if light_cover {
-                gpui::Rgba {
-                    a: 0.95,
-                    ..glow::LIGHT_BASE
-                }
-            } else {
-                gpui::Rgba {
-                    a: if theme.dark { 0.86 } else { 0.9 },
-                    ..theme.raised
-                }
+            .bg(gpui::Rgba {
+                a: if theme.dark { 0.86 } else { 0.9 },
+                ..theme.raised
             })
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.12 }),
-                offset: gpui::point(px(0.), px(14.)),
-                blur_radius: px(36.),
-                spread_radius: px(0.),
+                offset: gpui::point(gpui::px(0.), gpui::px(14.)),
+                blur_radius: gpui::px(36.),
+                spread_radius: gpui::px(0.),
             }])
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
                 let delta = event.delta;
                 this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));
             }))
             .relative()
+            .child(autoscroll::own_wheel())
             .children(glow_layers)
             // Now playing: the cover opens "In riproduzione", the title the album.
             .child(
@@ -1607,12 +1744,18 @@ impl LibraryWindow {
                             .overflow_hidden()
                             .cursor_pointer()
                             .map(|d| match (cover_image, remote_cover) {
-                                (Some(image), _) => {
-                                    d.child(img(image).size_full().object_fit(ObjectFit::Cover))
-                                }
-                                (None, Some(file)) => {
-                                    d.child(img(file).size_full().object_fit(ObjectFit::Cover))
-                                }
+                                (Some(image), _) => d.child(
+                                    img(image)
+                                        .size_full()
+                                        .rounded(px(6.))
+                                        .object_fit(ObjectFit::Cover),
+                                ),
+                                (None, Some(file)) => d.child(
+                                    img(file)
+                                        .size_full()
+                                        .rounded(px(6.))
+                                        .object_fit(ObjectFit::Cover),
+                                ),
                                 (None, None) => d.child(parts::cover(None, Some(50.), 6., theme)),
                             })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1626,6 +1769,7 @@ impl LibraryWindow {
                     .child(
                         div()
                             .id("bar-title")
+                            .text_color(left.text)
                             .min_w_0()
                             .flex()
                             .flex_col()
@@ -1637,16 +1781,24 @@ impl LibraryWindow {
                                     .truncate()
                                     .child(title),
                             )
-                            .child(
-                                div()
+                            .child(match bar_artists.filter(|_| error.is_none()) {
+                                Some(artists) => parts::artist_links(
+                                    &"bar".into(),
+                                    artists,
+                                    cx.entity().downgrade(),
+                                    &left,
+                                )
+                                .into_any_element(),
+                                None => div()
                                     .text_size(px(12.))
-                                    .text_color(theme.muted)
+                                    .text_color(left.muted)
                                     .truncate()
                                     .child(match error {
                                         Some(error) => error,
                                         None => artist,
-                                    }),
-                            )
+                                    })
+                                    .into_any_element(),
+                            })
                             .when_some(quality.filter(|_| show_quality), |d, q| {
                                 d.child(
                                     div()
@@ -1695,14 +1847,14 @@ impl LibraryWindow {
                                 .justify_center()
                                 .rounded_full()
                                 .cursor_pointer()
-                                .hover(|d| d.bg(theme.hover))
+                                .hover(|d| d.bg(left.hover))
                                 .child(icon(
                                     if favorite { "heart-filled" } else { "heart" },
                                     16.,
                                     if favorite {
                                         theme.accent_text
                                     } else {
-                                        theme.muted
+                                        left.muted
                                     },
                                 ))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1751,6 +1903,7 @@ impl LibraryWindow {
                                     .size(px(36.))
                                     .rounded_full()
                                     .bg(theme.accent)
+                                    .shadow(crate::widgets::accent_halo(theme, 20.))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -1838,8 +1991,8 @@ impl LibraryWindow {
                             .justify_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .hover(|d| d.bg(theme.hover))
-                            .child(icon("minimize", 17., theme.text))
+                            .hover(|d| d.bg(right.hover))
+                            .child(icon("minimize", 17., right.text))
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(Box::new(ToggleLibrary), cx)
                             }),
@@ -1878,7 +2031,7 @@ impl LibraryWindow {
                             "volume"
                         },
                         15.,
-                        theme.muted,
+                        right.muted,
                         Box::new(ToggleMute),
                     ))
                     .child(
@@ -1889,7 +2042,7 @@ impl LibraryWindow {
                                 .h(px(16.))
                                 .flex()
                                 .items_center()
-                                .child(knob_bar(volume, theme)),
+                                .child(knob_bar(volume, &right)),
                             move |event, _, cx| {
                                 let _ = vol.update(cx, |this, cx| this.slide_volume(event, cx));
                             },
@@ -1898,5 +2051,66 @@ impl LibraryWindow {
                     // Room at the end. Not padding: that would count as this side's own width.
                     .child(div().flex_none().w(px(if compact { 2. } else { 6. }))),
             )
+    }
+}
+
+/// How strong a cover's colour is drawn at the bar's ends: as white is, for every colour.
+fn bar_alpha(strength: f32) -> f32 {
+    glow::edge_alpha(BAR_GLOW_ALPHA * strength)
+}
+
+/// The layers of the cover's colours on the player bar: the first colour from the left, the
+/// second from the right, each three fades stacked from the edge, ending further and further
+/// in: full colour for a while, then a soft fade.
+fn bar_layers(glow: [Option<(gpui::Rgba, f32)>; 2]) -> Vec<glow::Layer> {
+    let mut layers = Vec::new();
+    for (side, glow) in glow.into_iter().enumerate() {
+        let Some((colour, strength)) = glow else {
+            continue;
+        };
+        // Every colour as strong as white, with white's curve: full for a while from the edge,
+        // then a soft fade (chosen by Leo, 13 Dec).
+        layers.extend(glow::edge_layers(
+            colour,
+            bar_alpha(strength),
+            crate::tune::value("white_reach", BAR_WHITE_REACH),
+            crate::tune::value("white_hold", BAR_WHITE_HOLD),
+            side == 1,
+        ));
+    }
+    layers
+}
+
+impl LibraryWindow {
+    /// The bar's fade as a picture the size of the bar on screen, once the colours have
+    /// settled; `None` meanwhile (the gradients stand in).
+    fn bar_fade(
+        &mut self,
+        glow: [Option<(gpui::Rgba, f32)>; 2],
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        let scale = window.scale_factor();
+        let zoom = f32::from(window.rem_size()) / 16.0;
+        let width = (f32::from(window.viewport_size().width) - 28.0 * zoom) * scale;
+        let height = PLAYER_BAR_HEIGHT * zoom * scale;
+        let (width, height) = (
+            width.round().max(0.0) as u32,
+            height.round().max(0.0) as u32,
+        );
+        let layers = bar_layers(glow);
+        // Under the bar: its own colour, a little see-through, over the window's (the glow
+        // behind is gone by the bottom).
+        let a = if theme.dark { 0.86 } else { 0.9 };
+        let (r, g) = (theme.raised, theme.ground);
+        let under = gpui::Rgba {
+            r: r.r * a + g.r * (1.0 - a),
+            g: r.g * a + g.g * (1.0 - a),
+            b: r.b * a + g.b * (1.0 - a),
+            a: 1.0,
+        };
+        self.bar_fade
+            .get(&layers, Some(under), width, height, window, cx)
     }
 }

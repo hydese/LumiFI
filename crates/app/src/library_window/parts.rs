@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    Pixels, Point, SharedString, Styled, StyledImage, Window, div, img, prelude::*, px,
+    Pixels, Point, SharedString, Styled, StyledImage, Window, div, img, prelude::*,
 };
 
 use super::LibraryWindow;
@@ -199,6 +200,9 @@ pub fn label(data: &LibraryData, path: &Path) -> TrackLabel {
     }
 }
 
+/// Artists' names with their Spotify ids.
+pub type Artists = Vec<(String, String)>;
+
 /// What one row of a track list shows.
 pub struct TrackRow {
     pub key: SharedString,
@@ -209,6 +213,8 @@ pub struct TrackRow {
     pub album: Option<SharedString>,
     /// Clicking the album name opens this Spotify album's page.
     pub album_link: Option<(String, gpui::WeakEntity<LibraryWindow>)>,
+    /// Each artist's name opens that Spotify artist's page: names with ids.
+    pub artist_links: Option<(Artists, gpui::WeakEntity<LibraryWindow>)>,
     /// A small cover before the title.
     pub cover: Option<Option<PathBuf>>,
     pub duration: Option<String>,
@@ -296,6 +302,220 @@ pub fn row_actions(
         )
         .into_any_element()
 }
+/// A text link: the pointer, a drawn underline under the mouse (gpui does not restyle text on
+/// hover), and a click that does not reach the row under it.
+fn link(
+    id: SharedString,
+    text: String,
+    theme: &Theme,
+    open: impl Fn(&mut gpui::App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let line = theme.text;
+    let group = SharedString::from(format!("{id}-link"));
+    div()
+        .id(id)
+        .group(group.clone())
+        .relative()
+        .flex_none()
+        .cursor_pointer()
+        .child(text)
+        .child(
+            div()
+                .absolute()
+                .bottom(px(0.))
+                .left_0()
+                .right_0()
+                .h(px(1.))
+                .group_hover(group, move |d| d.bg(line)),
+        )
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            open(cx);
+        })
+}
+
+/// The artists of a track, each a link to its page, separated by commas.
+pub fn artist_links(
+    key: &SharedString,
+    artists: Vec<(String, String)>,
+    this: gpui::WeakEntity<LibraryWindow>,
+    theme: &Theme,
+) -> gpui::Div {
+    let count = artists.len();
+    div()
+        .min_w_0()
+        .flex()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(px(12.))
+        .text_color(theme.muted)
+        .children(artists.into_iter().enumerate().map(|(i, (name, id))| {
+            let this = this.clone();
+            div()
+                .flex()
+                .flex_none()
+                .child(link(
+                    SharedString::from(format!("{key}-artist-{i}")),
+                    name,
+                    theme,
+                    move |cx| {
+                        let id = id.clone();
+                        let _ = this.update(cx, |this, cx| this.go(super::Page::SpArtist(id), cx));
+                    },
+                ))
+                .when(i + 1 < count, |d| {
+                    d.child(div().flex_none().child(",\u{a0}"))
+                })
+        }))
+}
+
+/// A row of cards that goes on past the right edge: it slides sideways with the arrows that
+/// show at its sides under the mouse, or with Shift and the wheel. `cover` is the cards'
+/// picture size, to put the arrows in its middle.
+pub fn carousel(
+    key: &str,
+    pad: f32,
+    cover: f32,
+    this: gpui::WeakEntity<LibraryWindow>,
+    _theme: &Theme,
+    cards: impl IntoIterator<Item = AnyElement>,
+) -> AnyElement {
+    let handle = super::autoscroll::sideways(key);
+    let offset = f32::from(handle.offset().x);
+    let end = -f32::from(handle.max_offset().width);
+    // `cover` is also each card's width.
+    let group = SharedString::from(format!("row-{key}"));
+    let arrow = |back: bool| {
+        let handle = handle.clone();
+        let this = this.clone();
+        div()
+            .id(SharedString::from(format!(
+                "{key}-{}",
+                if back { "back" } else { "on" }
+            )))
+            .absolute()
+            .top(px(cover / 2. - 20.))
+            .map(|d| {
+                if back {
+                    d.left(px((pad - 20.).max(4.)))
+                } else {
+                    d.right(px((pad - 20.).max(4.)))
+                }
+            })
+            .size(px(40.))
+            .rounded_full()
+            // White, to stand out on any cover.
+            .bg(gpui::white())
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., 0.45),
+                offset: gpui::point(gpui::px(0.), gpui::px(4.)),
+                blur_radius: gpui::px(14.),
+                spread_radius: gpui::px(0.),
+            }])
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .opacity(0.)
+            .group_hover(group.clone(), |s| s.opacity(1.))
+            .hover(|d| d.bg(gpui::rgb(0xe6e6e6)))
+            .child(icon(
+                if back {
+                    "chevron-left"
+                } else {
+                    "chevron-right"
+                },
+                22.,
+                gpui::rgb(0x141414),
+            ))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                // Most of a row's width at a time.
+                let width = f32::from(handle.bounds().size.width) * 0.8;
+                let step = if back { width } else { -width };
+                let handle = handle.clone();
+                let _ = this.update(cx, |this, cx| this.glide_row(handle, step, window, cx));
+            })
+    };
+    // Only the cards in view (and a few either side) are laid out and drawn: the rest are an
+    // empty space as wide as they are. A long row costs no more than a short one, which keeps
+    // every repaint quick (menus, hovers).
+    let mut cards: Vec<AnyElement> = cards.into_iter().collect();
+    let count = cards.len();
+    let view = f32::from(handle.bounds().size.width);
+    let (first, last) = if view <= 0. || count == 0 {
+        (0, count.min(12))
+    } else {
+        // The width of one card on screen, from the row's own length.
+        let step = (view - end) / count as f32;
+        let first = ((-offset / step).floor() as usize).saturating_sub(3);
+        let shown = (view / step).ceil() as usize + 6;
+        (first.min(count), (first + shown).min(count))
+    };
+    let space = |k: usize| {
+        div()
+            .flex_none()
+            .w(px(
+                k as f32 * cover + k.saturating_sub(1) as f32 * super::pages::CARD_GAP
+            ))
+            .into_any_element()
+    };
+    let after = count - last;
+    let shown: Vec<AnyElement> = cards.drain(first..last).collect();
+    div()
+        .relative()
+        .group(group.clone())
+        .child(
+            div()
+                .id(SharedString::from(key.to_owned()))
+                .flex()
+                .gap(px(super::pages::CARD_GAP))
+                .overflow_x_scroll()
+                .track_scroll(&handle)
+                .px(px(pad))
+                .when(first > 0, |d| d.child(space(first)))
+                .children(shown)
+                .when(after > 0, |d| d.child(space(after))),
+        )
+        .when(offset < -1., |d| d.child(arrow(true)))
+        .when(offset > end + 1., |d| d.child(arrow(false)))
+        .into_any_element()
+}
+
+/// A playlist owner's name that opens their profile (Spotify itself and unknown owners stay
+/// plain text).
+pub fn owner_link(
+    key: &SharedString,
+    username: &str,
+    this: gpui::WeakEntity<LibraryWindow>,
+    theme: &Theme,
+) -> gpui::Div {
+    let name = crate::spotify::catalog()
+        .read()
+        .map(|c| c.owner_name(username))
+        .unwrap_or_default();
+    let line = div()
+        .flex()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(px(12.))
+        .text_color(theme.muted);
+    if username.is_empty() || username.eq_ignore_ascii_case("spotify") || name.is_empty() {
+        return line.child(name);
+    }
+    let username = username.to_owned();
+    line.child(link(
+        SharedString::from(format!("{key}-owner")),
+        name,
+        theme,
+        move |cx| {
+            let id = username.clone();
+            let _ = this.update(cx, |this, cx| this.go(super::Page::SpUser(id), cx));
+        },
+    ))
+}
+
 /// One row of a track list. Under the mouse the number turns into ▶ (or ⏸ on the track that is
 /// playing); the loaded track shows the waves in the accent colour.
 pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -373,13 +593,17 @@ pub fn track_row(row: TrackRow, compact: bool, theme: &Theme) -> gpui::Stateful<
                                 })
                                 .child(row.title),
                         )
-                        .child(
-                            div()
+                        .child(match row.artist_links {
+                            Some((artists, this)) => {
+                                artist_links(&row.key, artists, this, theme).into_any_element()
+                            }
+                            None => div()
                                 .text_size(px(12.))
                                 .text_color(theme.muted)
                                 .truncate()
-                                .child(row.artist),
-                        ),
+                                .child(row.artist)
+                                .into_any_element(),
+                        }),
                 ),
         )
         .when_some(row.album.filter(|_| !compact), |d, album| {
@@ -448,6 +672,8 @@ pub struct MenuItem {
     /// A line above this item.
     pub separated: bool,
     pub danger: bool,
+    /// Opens the list of playlists beside the menu (see `Menu::pick`).
+    pub opens_pick: bool,
 }
 
 impl MenuItem {
@@ -462,7 +688,13 @@ impl MenuItem {
             action: Rc::new(action),
             separated: false,
             danger: false,
+            opens_pick: false,
         }
+    }
+
+    pub fn opens_pick(mut self) -> Self {
+        self.opens_pick = true;
+        self
     }
 
     pub fn separated(mut self) -> Self {
@@ -479,4 +711,8 @@ impl MenuItem {
 pub struct Menu {
     pub position: Point<Pixels>,
     pub items: Vec<MenuItem>,
+    /// The songs "Add to playlist" would add, and the playlist they are shown in (left out).
+    pub pick: Option<(Vec<PathBuf>, Option<String>)>,
+    /// The list of playlists is open beside the menu.
+    pub pick_open: bool,
 }

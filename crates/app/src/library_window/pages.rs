@@ -3,10 +3,11 @@
 
 use std::path::PathBuf;
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseUpEvent, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Window, div, img, prelude::*, px, uniform_list,
+    StyledImage, Window, div, img, prelude::*, uniform_list,
 };
 use lumifi_engine::format_time;
 
@@ -127,7 +128,7 @@ impl LibraryWindow {
         } else {
             0.0
         };
-        f32::from(window.viewport_size().width) - sidebar - queue - 2.0 * CONTENT_PAD
+        crate::zoom::width(window) - sidebar - queue - 2.0 * CONTENT_PAD
     }
 
     pub(super) fn grid_columns(&self, window: &Window, compact: bool) -> (usize, f32) {
@@ -245,6 +246,7 @@ impl LibraryWindow {
                         artist: info.artist,
                         album: with_album.then_some(info.album),
                         album_link: crate::spotify::album_of(path).map(|id| (id, entity.clone())),
+                        artist_links: crate::spotify::artists_of(path).map(|a| (a, entity.clone())),
                         cover: with_cover.then_some(info.cover),
                         duration: info.duration,
                         current,
@@ -371,6 +373,8 @@ impl LibraryWindow {
                                     album: Some(info.album),
                                     album_link: crate::spotify::album_of(path)
                                         .map(|id| (id, this.clone())),
+                                    artist_links: crate::spotify::artists_of(path)
+                                        .map(|a| (a, this.clone())),
                                     cover: Some(info.cover),
                                     duration: info.duration,
                                     current,
@@ -408,7 +412,9 @@ impl LibraryWindow {
                 })
                 .collect()
         })
-        .track_scroll(self.list_scroll.clone())
+        .track_scroll(crate::library_window::autoscroll::shown_list(
+            &self.list_scroll,
+        ))
     }
 
     pub(super) fn render_tracks(
@@ -518,6 +524,7 @@ impl LibraryWindow {
                                         artist: track.artist.clone(),
                                         album: Some(track.album.clone()),
                                         album_link: None,
+                                        artist_links: None,
                                         cover: Some(album.cover.clone()),
                                         duration: track.duration.map(format_time),
                                         current,
@@ -573,7 +580,9 @@ impl LibraryWindow {
                         })
                         .collect()
                 })
-                .track_scroll(self.tracks_scroll.clone())
+                .track_scroll(crate::library_window::autoscroll::shown_list(
+                    &self.tracks_scroll,
+                ))
                 .flex_1(),
             )
             .into_any_element()
@@ -800,6 +809,7 @@ impl LibraryWindow {
             .id("search-start")
             .flex_1()
             .overflow_y_scroll()
+            .track_scroll(&crate::library_window::autoscroll::keyed("search-start"))
             .px(px(CONTENT_PAD))
             .pt(px(28.))
             .pb(px(40.))
@@ -920,6 +930,7 @@ impl LibraryWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&crate::library_window::autoscroll::keyed("search-page"))
             .pb(px(24.))
             .child(header)
             .children(spotify_found)
@@ -1011,7 +1022,9 @@ impl LibraryWindow {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.lyrics_scroll)
+                    .track_scroll(&crate::library_window::autoscroll::shown(
+                        &self.lyrics_scroll,
+                    ))
                     .flex()
                     .flex_col()
                     .gap(px(10.))
@@ -1042,6 +1055,7 @@ impl LibraryWindow {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&crate::library_window::autoscroll::keyed("lyrics-page"))
                 .text_size(px(17.))
                 .line_height(px(27.))
                 .text_color(theme.muted)
@@ -1121,7 +1135,12 @@ impl LibraryWindow {
                     .overflow_hidden()
                     .shadow_lg()
                     .map(|d| match cover_image {
-                        Some(image) => d.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+                        Some(image) => d.child(
+                            img(image)
+                                .size_full()
+                                .rounded(px(14.))
+                                .object_fit(ObjectFit::Cover),
+                        ),
                         None => d.child(cover(None, Some(380.), 14., theme)),
                     }),
             )

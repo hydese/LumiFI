@@ -23,7 +23,7 @@ lì.
 1. **"Non fare niente" / "segna" / "aspetta" / "parlami"** = solo parlare o prendere nota, NON
    toccare codice. Si parte solo quando Leo dice di partire ("falla", "inizia", "parti").
 2. **Build/release solo quando Leo dice "builda"** (o "buildalo", "fai builda da git").
-3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.15.4-beta**). La release vera è
+3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.16.0-beta**, uscita il 13 dicembre). La release vera è
    solo la 1.0. Il numero si alza quando si fa la release.
 4. Le release pubblicano **solo l'installer** NSIS (`LumiFi-Setup-windows-x64.exe` + `.sha256`),
    mai un exe portable.
@@ -127,7 +127,9 @@ Rust, workspace con tre crate. UI con **gpui 0.2.2** (da crates.io).
 
 ## Stato (9 dicembre 2026)
 
-Ultima release: **Beta 0.15.4** (`v0.15.4-beta`): aggiornamento automatico anche su Mac (`updates.rs`, modulo `mac`; non ancora provato su un Mac vero); la barra del player prende i colori della copertina come la striscia (disattivabile, `bar_colour`); con copertine bianche o grigio chiaro il player (barra, striscia, coda) diventa chiaro con sfumatura bianca (`glow::light_now`, `Theme::for_player`, `LIGHT_BASE`); visto a schermo su Windows. Prima, 0.15.3: la striscia e il player seguono Soloist (brano, comandi subito, volume), tasti multimediali del Mac (`media_keys.rs`). Da provare sul Mac con l'account bloccato. Prima, 0.15.2: barra del player davvero al centro. Prima, 0.15.1: Soloist per gli account bloccati, benvenuto nuovo, correzioni Mac. Visti a schermo su Windows (benvenuto, guida di Soloist con stati finti, player, striscia, coda, menu); da provare: Soloist vero con un account bloccato e tutto il Mac.
+Ultima release: **Beta 0.16** (`v0.16.0-beta`, pulizia; tutto in `docs/SPECIFICHE.md`): risultati veloci sotto la ricerca (`library_window/search_suggest.rs`), Invio apre tutti i risultati, indietro torna alla ricerca; pausa da sola spostandosi nei brani Spotify (`seek_to` mentre il brano si riapriva); un solo LumiFi (`handoff.rs`: la seconda copia lascia `lumifi://show` e si chiude); il bianco è un colore nell'algoritmo (`glow::Tone::White`, niente più player chiaro a parte); alone dell'accento attorno al play (`widgets::accent_halo`); zoom della libreria (`zoom.rs`: nella libreria `px()` è in rem, `settings.zoom`, Ctrl +/−/0); scorrimento con la rotella premuta (`library_window/autoscroll.rs`, le aree scorrevoli si registrano con `autoscroll::shown/keyed`).
+
+Prima: **Beta 0.15.4** (`v0.15.4-beta`): aggiornamento automatico anche su Mac (`updates.rs`, modulo `mac`; non ancora provato su un Mac vero); la barra del player prende i colori della copertina come la striscia (disattivabile, `bar_colour`); con copertine bianche o grigio chiaro il player (barra, striscia, coda) diventa chiaro con sfumatura bianca (`glow::light_now`, `Theme::for_player`, `LIGHT_BASE`); visto a schermo su Windows. Prima, 0.15.3: la striscia e il player seguono Soloist (brano, comandi subito, volume), tasti multimediali del Mac (`media_keys.rs`). Da provare sul Mac con l'account bloccato. Prima, 0.15.2: barra del player davvero al centro. Prima, 0.15.1: Soloist per gli account bloccati, benvenuto nuovo, correzioni Mac. Visti a schermo su Windows (benvenuto, guida di Soloist con stati finti, player, striscia, coda, menu); da provare: Soloist vero con un account bloccato e tutto il Mac.
 
 Prima: **Beta 0.14** (`v0.14.0-beta`): Jam, prima versione Mac (dmg), Connect ed editor delle skin corretti, play sulla coda col mouse. Dettagli e cose da provare in fondo a `docs/SPECIFICHE.md`.
 Prima: 0.13: striscia rifatta e simmetrica, coda agganciata nuova (clic sul titolo), menu del tasto destro compatto. Prima: 0.12, che conteneva: colore della copertina vivace,
@@ -159,9 +161,10 @@ Design: canvas https://claude.ai/artifact/UM5qc9ZVQKbRKB7Dyq6f7y (revamp della l
 7. Idee aperte: immagine di riserva per la copertina nelle skin; volume nel menu "⋯" della
    striscia (oggi solo rotella); colore della copertina anche nelle skin.
 
-Dopo: **Jam** (ascoltare insieme, server Cloudflare), Mac (Isola sulla tacca, icona nella barra
-dei menu), altri servizi (YouTube Music, SoundCloud, Apple Music, Last.fm), modalità esclusiva,
-timer per dormire, testi sincronizzati a tap. Roadmap completa in `docs/SPECIFICHE.md`.
+Roadmap verso la 1.0 (13/12): 0.16 pulizia (bug libreria e ricerca, pausa andando avanti, una sola
+copia, bianco della copertina + alone dell'accento, zoom, rotella premuta) → 0.17 musica sul computer
+(tag e copertine, associazioni file, editor delle skin) → 0.18 extra Mac (Isola, barra dei menu,
+Homebrew) → 0.19 altri servizi → 0.20 Jam completa → candidata → 1.0. Dettagli in `docs/SPECIFICHE.md`.
 
 ## Cose utili da sapere
 

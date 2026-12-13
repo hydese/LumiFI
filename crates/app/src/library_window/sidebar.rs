@@ -4,9 +4,10 @@
 
 use std::path::PathBuf;
 
+use crate::zoom::px;
 use gpui::{
     ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseUpEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
 use super::parts::{self, plain_bar};
@@ -37,7 +38,12 @@ impl LibraryWindow {
         };
         let pins_order = self.settings.read(cx).value.spotify_pins.clone();
         let current = match &self.page {
-            Page::SpAlbum(_) | Page::SpAlbums | Page::SpArtist(_) | Page::SpArtists => Page::Home,
+            Page::SpAlbum(_)
+            | Page::SpAlbums
+            | Page::SpArtist(_)
+            | Page::SpArtists
+            | Page::SpUser(_)
+            | Page::SpPeople(..) => Page::Home,
             Page::SpPlaylist(id) if !pins_order.contains(id) => Page::SpPlaylists,
             page => page.clone(),
         };
@@ -74,13 +80,9 @@ impl LibraryWindow {
                 .when(!compact, |d| {
                     d.child(div().min_w_0().truncate().child(text))
                 })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    // "Cerca" puts the cursor in the search field.
-                    if page == Page::Search {
-                        this.focus_search(window, cx);
-                    }
-                    this.go_root(page.clone(), cx)
-                }))
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.go_root(page.clone(), cx)),
+                )
         };
 
         // Spotify.
@@ -123,7 +125,36 @@ impl LibraryWindow {
             .flex()
             .flex_col()
             .gap(px(1.))
-            .child(item("nav-home", "home", crate::i18n::t("Home"), Page::Home))
+            // Home stands out: bigger, with its house.
+            .child({
+                let active = current == Page::Home;
+                let colour = if active { theme.text } else { theme.muted };
+                div()
+                    .id("nav-home")
+                    .h(px(46.))
+                    .mb(px(4.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .when(compact, |d| d.justify_center())
+                    .gap(px(12.))
+                    .rounded(px(14.))
+                    .cursor_pointer()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(colour)
+                    .when(active, |d| d.bg(theme.pressed))
+                    .when(!active, |d| {
+                        d.hover(|d| d.bg(theme.hover).text_color(theme.text))
+                    })
+                    .child(icon("home", 21., colour))
+                    .when(!compact, |d| {
+                        d.child(div().min_w_0().truncate().child(crate::i18n::t("Home")))
+                    })
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.go_root(Page::Home, cx)),
+                    )
+            })
             .when(sp_known, |d| {
                 d.child(item(
                     "nav-sp-liked",
@@ -132,12 +163,6 @@ impl LibraryWindow {
                     Page::SpLiked,
                 ))
             })
-            .child(item(
-                "nav-search",
-                "search",
-                crate::i18n::t("Cerca"),
-                Page::Search,
-            ))
             .when(!sp_known && !compact, |d| {
                 d.child(
                     div()
@@ -183,12 +208,29 @@ impl LibraryWindow {
             .flex_wrap()
             .gap(px(2.))
             .children((0..4).map(|i| {
-                parts::cover(
-                    mosaic.get(i).cloned().flatten().as_deref(),
-                    Some(tile),
-                    0.,
-                    theme,
-                )
+                // Each tile takes its outer corner, on the image too: the frame alone does not
+                // clip images.
+                fn corner<E: Styled>(e: E, i: usize) -> E {
+                    let r = px(9.);
+                    match i {
+                        0 => e.rounded_tl(r),
+                        1 => e.rounded_tr(r),
+                        2 => e.rounded_bl(r),
+                        _ => e.rounded_br(r),
+                    }
+                }
+                let tile_box = corner(div().size(px(tile)).flex_none().bg(theme.surface), i);
+                match mosaic.get(i).cloned().flatten() {
+                    Some(path) => tile_box
+                        .child(corner(
+                            gpui::img(path)
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                            i,
+                        ))
+                        .into_any_element(),
+                    None => tile_box.into_any_element(),
+                }
             }));
         let super_folder = div()
             .id("nav-sp-playlists")
@@ -499,6 +541,7 @@ impl LibraryWindow {
             .flex()
             .flex_col()
             .overflow_y_scroll()
+            .track_scroll(&crate::library_window::autoscroll::keyed("sidebar"))
             .child(top)
             .child(sp_section)
             .child(computer)

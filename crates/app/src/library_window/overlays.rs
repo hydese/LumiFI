@@ -1,9 +1,10 @@
 //! What opens over the library: the right-click menu, the new-version window and the welcome.
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, anchored,
-    deferred, div, prelude::*, px,
+    deferred, div, prelude::*,
 };
 
 use super::LibraryWindow;
@@ -82,13 +83,56 @@ impl LibraryWindow {
                                 Some(name) => icon(name, 14., color).into_any_element(),
                                 None => div().w(px(14.)).into_any_element(),
                             })
-                            .child(div().min_w_0().truncate().child(item.label.clone()))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.menu = None;
-                                action(this, window, cx);
-                                cx.notify();
-                            })),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(item.label.clone()),
+                            )
+                            .when(item.opens_pick, |d| {
+                                d.bg(if menu.pick_open {
+                                    theme.hover
+                                } else {
+                                    gpui::transparent_black().into()
+                                })
+                                .child(icon(
+                                    "chevron-right",
+                                    12.,
+                                    theme.muted,
+                                ))
+                            })
+                            // Over this row the list of playlists opens; over the others it
+                            // closes.
+                            .on_hover({
+                                let opens = item.opens_pick;
+                                cx.listener(move |this, hovered: &bool, window, cx| {
+                                    if !*hovered {
+                                        return;
+                                    }
+                                    if opens {
+                                        this.open_pick(window, cx);
+                                    } else {
+                                        this.close_pick(cx);
+                                    }
+                                })
+                            })
+                            .on_click({
+                                let opens = item.opens_pick;
+                                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    if opens {
+                                        this.open_pick(window, cx);
+                                        return;
+                                    }
+                                    this.menu = None;
+                                    action(this, window, cx);
+                                    cx.notify();
+                                })
+                            }),
                     )
+                    .when(item.opens_pick && menu.pick_open, |d| {
+                        d.relative().child(self.render_pick(menu, theme, cx))
+                    })
             })
             .collect::<Vec<_>>();
         let position = menu.position;
@@ -109,7 +153,7 @@ impl LibraryWindow {
                 .child(deferred(
                     anchored()
                         .position(position)
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(gpui::px(8.))
                         .child(
                             div()
                                 .id("menu")
@@ -128,6 +172,160 @@ impl LibraryWindow {
                 ))
                 .into_any_element(),
         )
+    }
+
+    /// The list of playlists beside the menu: a search field, "New playlist" and every playlist
+    /// the songs can go in, scrolling.
+    fn render_pick(
+        &self,
+        menu: &super::parts::Menu,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((paths, shown_in)) = menu.pick.clone() else {
+            return div().into_any_element();
+        };
+        let leave_out = shown_in
+            .as_deref()
+            .and_then(|l| l.strip_prefix("spotify:playlist:"))
+            .map(str::to_owned);
+        let lists = self.pick_lists(leave_out.as_deref(), cx);
+        const WIDTH: f32 = 280.;
+        // Beside the menu on the right, or on the left where the window ends.
+        let (window_width, _, zoom) = self.window_now;
+        let rem = zoom;
+        let on_left = f32::from(menu.position.x) + (320. + WIDTH + 24.) * rem > window_width;
+        let tracks: Vec<String> = paths
+            .iter()
+            .filter_map(|p| crate::spotify::track_id(p).map(str::to_owned))
+            .collect();
+        let row = |id: SharedString| {
+            div()
+                .id(id)
+                .h(px(40.))
+                .px(px(8.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|d| d.bg(theme.hover))
+        };
+        let new_list = row("pick-new".into())
+            .child(
+                div()
+                    .size(px(28.))
+                    .flex_none()
+                    .rounded(px(5.))
+                    .bg(theme.hover)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("plus", 14., theme.text)),
+            )
+            .child(crate::i18n::t("Nuova playlist"))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.menu = None;
+                this.open_sp_editor_with(None, tracks.clone(), window, cx);
+                cx.notify();
+            }));
+        let rows: Vec<AnyElement> = lists
+            .into_iter()
+            .map(|(id, name, image)| {
+                let paths = paths.clone();
+                row(format!("pick-{id}").into())
+                    .child(div().size(px(28.)).flex_none().child(super::parts::cover(
+                        super::spotify_pages::cover_of(image.as_deref()).as_deref(),
+                        Some(28.),
+                        5.,
+                        theme,
+                    )))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.menu = None;
+                        this.add_to_spotify_playlist(&id, paths.clone(), cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let empty = rows.is_empty();
+        let panel = div()
+            .id("pick")
+            .occlude()
+            .w(px(WIDTH))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .rounded(px(10.))
+            .bg(theme.raised)
+            .border_1()
+            .border_color(theme.hairline_strong)
+            .shadow_lg()
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .child(
+                div()
+                    .m(px(4.))
+                    .h(px(32.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(16.))
+                    .bg(theme.hover)
+                    .child(icon("search", 13., theme.muted))
+                    .child(div().flex_1().min_w_0().child(self.pick_filter.clone())),
+            )
+            .child(new_list)
+            .child(div().my(px(4.)).h(px(1.)).bg(theme.hairline))
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        div()
+                            .id("pick-list")
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.pick_scroll)
+                            .flex()
+                            .flex_col()
+                            .children(rows)
+                            .when(empty, |d| {
+                                d.child(
+                                    div()
+                                        .px(px(10.))
+                                        .py(px(10.))
+                                        .text_color(theme.muted)
+                                        .child(crate::i18n::t("Nessuna playlist trovata.")),
+                                )
+                            }),
+                    )
+                    // The wheel scrolls this list, not the page under it.
+                    .child(super::autoscroll::own_wheel()),
+            );
+        div()
+            .absolute()
+            .top(px(-4.))
+            .map(|d| {
+                if on_left {
+                    d.right_full().mr(px(6.))
+                } else {
+                    d.left_full().ml(px(6.))
+                }
+            })
+            .child(
+                anchored()
+                    .anchor(if on_left {
+                        gpui::Corner::TopRight
+                    } else {
+                        gpui::Corner::TopLeft
+                    })
+                    .snap_to_window_with_margin(gpui::px(8.))
+                    .child(panel),
+            )
+            .into_any_element()
     }
 
     fn render_update_dialog(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {

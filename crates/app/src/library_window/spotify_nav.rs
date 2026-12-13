@@ -6,9 +6,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
-    Styled, Window, div, prelude::*, px,
+    Styled, Window, div, prelude::*,
 };
 
 use super::parts::{MenuItem, thousands};
@@ -241,6 +242,30 @@ impl LibraryWindow {
     }
 
     /// Plays a Spotify playlist from its menu or card (its tracks fetched first if needed).
+    /// Plays Spotify's radio for a track: songs like it, chosen by Spotify.
+    pub(super) fn start_radio(&mut self, track: String, cx: &mut Context<Self>) {
+        self.spotify.update(cx, |s, cx| {
+            s.notify_user_for(crate::i18n::t("Preparo la radio…").into(), 3, cx)
+        });
+        let job = cx.background_spawn(async move { crate::spotify::internal::radio(&track) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(id) => this.play_sp_playlist(&id, false, cx),
+                Err(error) => {
+                    log::warn!("spotify radio: {error:#}");
+                    this.spotify.update(cx, |s, cx| {
+                        s.notify_user(
+                            crate::i18n::t("Spotify non ha una radio per questo brano.").into(),
+                            cx,
+                        )
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn play_sp_playlist(&mut self, id: &str, shuffle: bool, cx: &mut Context<Self>) {
         let tracks: Vec<PathBuf> = catalog()
             .read()
@@ -277,13 +302,21 @@ impl LibraryWindow {
         {
             return self.render_spotify_sign_in(theme, cx);
         }
-        // The most recently played first; a search over the names shows them without folders.
+        // In the chosen order (the most recently played first, by name, or the newest first); a
+        // search over the names shows them without folders.
         let filter = crate::library::fold(self.sp_filter.read(cx).text());
         let words: Vec<&str> = filter.split_whitespace().collect();
+        let sort = self.settings.read(cx).value.playlist_sort.clone();
         let playlists: Vec<(String, String)> = catalog()
             .read()
             .map(|c| {
-                c.playlists_by_recent()
+                let mut lists = c.playlists_by_recent();
+                match sort.as_str() {
+                    "name" => lists.sort_by_cached_key(|p| crate::library::fold(&p.name)),
+                    "added" => lists.sort_by_key(|p| std::cmp::Reverse(p.added)),
+                    _ => {}
+                }
+                lists
                     .into_iter()
                     .filter(|p| {
                         let name = crate::library::fold(&p.name);
@@ -317,6 +350,7 @@ impl LibraryWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&crate::library_window::autoscroll::keyed("sp-playlists"))
             .flex()
             .flex_col()
             .child(
@@ -336,6 +370,31 @@ impl LibraryWindow {
                     )
                     .child(div().text_color(theme.muted).child(thousands(count)))
                     .child(div().flex_1())
+                    .child({
+                        let mut row = crate::widgets::segments(theme);
+                        for (key, label) in [
+                            ("recent", crate::i18n::t("Ascoltate di recente")),
+                            ("name", crate::i18n::t("Nome")),
+                            ("added", crate::i18n::t("Data di creazione")),
+                        ] {
+                            row = row.child(
+                                crate::widgets::segment(
+                                    gpui::SharedString::from(format!("sp-sort-{key}")),
+                                    label,
+                                    sort == key,
+                                    theme,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.settings.update(cx, |s, cx| {
+                                            s.update(cx, |v| v.playlist_sort = key.to_owned())
+                                        });
+                                    },
+                                )),
+                            );
+                        }
+                        row
+                    })
                     .child(
                         div()
                             .w(px(240.))

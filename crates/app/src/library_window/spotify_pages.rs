@@ -5,10 +5,11 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
-    prelude::*, px, uniform_list,
+    prelude::*, uniform_list,
 };
 
 use super::pages::{CARD_GAP, back_button, page_header};
@@ -305,9 +306,9 @@ impl LibraryWindow {
             .rounded(px(radius))
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
-                offset: gpui::point(px(0.), px(20.)),
-                blur_radius: px(50.),
-                spread_radius: px(0.),
+                offset: gpui::point(gpui::px(0.), gpui::px(20.)),
+                blur_radius: gpui::px(50.),
+                spread_radius: gpui::px(0.),
             }])
             .child(picture);
         div()
@@ -662,16 +663,16 @@ impl LibraryWindow {
                             .text_color(theme.muted)
                             .child("ALBUM"),
                     )
-                    .child(
-                        div()
-                            .id("sp-artist-albums")
-                            .flex()
-                            .gap(px(CARD_GAP))
-                            .overflow_x_scroll()
-                            .children(albums.iter().map(|id| {
-                                Self::sp_album_card(id, 120., &theme_copy, this.clone())
-                            })),
-                    ),
+                    .child(super::parts::carousel(
+                        "sp-artist-albums",
+                        0.,
+                        120.,
+                        this.clone(),
+                        &theme_copy,
+                        albums
+                            .iter()
+                            .map(|id| Self::sp_album_card(id, 120., &theme_copy, this.clone())),
+                    )),
             )
             .into_any_element()
     }
@@ -760,11 +761,25 @@ impl LibraryWindow {
                             .child(album.name.clone()),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.muted)
-                            .truncate()
-                            .child(album.artists.join(", ")),
+                        if let Some(artists) =
+                            catalog().read().ok().and_then(|c| c.album_artists(&album))
+                        {
+                            // Each artist opens its page.
+                            super::parts::artist_links(
+                                &SharedString::from(format!("sp-album-{id}")),
+                                artists,
+                                this.clone(),
+                                theme,
+                            )
+                            .into_any_element()
+                        } else {
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme.muted)
+                                .truncate()
+                                .child(album.artists.join(", "))
+                                .into_any_element()
+                        },
                     ),
             )
             .on_click(move |_, _, cx| {
@@ -788,6 +803,383 @@ impl LibraryWindow {
         }
         let paths = tracks.iter().map(|t| spotify::track_path(t)).collect();
         self.play_list_as_set(paths, cx);
+    }
+
+    /// A Spotify user's page: their picture and name, then their public playlists.
+    pub(super) fn render_sp_user(
+        &mut self,
+        username: &str,
+        theme: &Theme,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.spotify.update(cx, |s, cx| s.load_user(username, cx));
+        let page = catalog()
+            .read()
+            .ok()
+            .and_then(|c| c.user_pages.get(username).cloned());
+        let Some(page) = page else {
+            return self.sp_loading(theme, cx);
+        };
+        let can_go_back = !self.history.is_empty();
+        let is_me = catalog()
+            .read()
+            .ok()
+            .and_then(|c| c.user.as_ref().map(|u| u.id == username))
+            .unwrap_or(false);
+        let side = if compact { 140. } else { 184. };
+        let picture = match cover_of(page.image.as_deref()) {
+            Some(path) => cover(Some(&path), Some(side), side / 2., theme),
+            None => div()
+                .size(px(side))
+                .flex_none()
+                .rounded(px(side / 2.))
+                .bg(theme.hover)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(side * 0.4))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.muted)
+                .child(
+                    page.name
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_default(),
+                )
+                .into_any_element(),
+        };
+        let title = if page.missing {
+            username.to_owned()
+        } else {
+            page.name.clone()
+        };
+        let header = div()
+            .flex_none()
+            .px(px(CONTENT_PAD))
+            .pt(px(26.))
+            .pb(px(22.))
+            .flex()
+            .items_end()
+            .gap(px(24.))
+            .child(picture)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .when(can_go_back, |d| d.child(back_button(theme, cx)))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.muted)
+                                    .child(crate::i18n::t("PROFILO SU SPOTIFY")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .font_family(crate::theme::title_font())
+                            .text_size(px(if compact { 38. } else { 56. }))
+                            .line_height(px(if compact { 50. } else { 73. }))
+                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .truncate()
+                            .child(title),
+                    )
+                    .when(page.missing, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.muted)
+                                .child(crate::i18n::t("Spotify non ha questo profilo.")),
+                        )
+                    })
+                    .when(!page.missing && !is_me, |d| {
+                        let followed = page.followed.unwrap_or(false);
+                        let who = username.to_owned();
+                        d.child(
+                            div().pt(px(4.)).flex().child(
+                                toggle_pill(
+                                    "sp-user-follow",
+                                    if followed {
+                                        crate::i18n::t("Segui già")
+                                    } else {
+                                        crate::i18n::t("Segui")
+                                    },
+                                    if followed { "check" } else { "plus" },
+                                    followed,
+                                    theme,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _, cx| {
+                                        this.spotify.update(cx, |s, cx| {
+                                            s.set_following(&who, !followed, cx)
+                                        });
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        )
+                    }),
+            );
+        let (columns, card) = self.grid_columns(window, compact);
+        let this = cx.entity().downgrade();
+        let section = |text: &'static str| {
+            div()
+                .px(px(CONTENT_PAD))
+                .pb(px(12.))
+                .text_size(px(20.))
+                .font_weight(FontWeight::BOLD)
+                .child(crate::i18n::t(text))
+        };
+        // The playlists they put on their profile, in rows of cards.
+        let playlists = div()
+            .flex()
+            .flex_col()
+            .children(page.playlists.chunks(columns).map(|row| {
+                div()
+                    .px(px(CONTENT_PAD))
+                    .pb(px(22.))
+                    .flex()
+                    .gap(px(CARD_GAP))
+                    .children(
+                        row.iter()
+                            .map(|id| Self::sp_playlist_card(id, card, theme, this.clone())),
+                    )
+            }));
+        // A number and what it counts.
+        let stat = |number: String, label: &'static str, opens: Option<Page>| {
+            div()
+                .id(label)
+                .px(px(18.))
+                .py(px(14.))
+                .min_w(px(150.))
+                .rounded(px(16.))
+                .bg(theme.hover)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(number),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .child(crate::i18n::t(label)),
+                )
+                .when_some(opens, |d, page| {
+                    let this = this.clone();
+                    d.cursor_pointer()
+                        .hover(|d| d.bg(theme.surface))
+                        .on_click(move |_, _, cx| {
+                            let page = page.clone();
+                            let _ = this.update(cx, |this, cx| this.go(page, cx));
+                        })
+                })
+        };
+        let stats = div()
+            .px(px(CONTENT_PAD))
+            .pb(px(26.))
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
+            .child(stat(
+                thousands(page.followers as usize),
+                "Follower",
+                Some(Page::SpPeople(username.to_owned(), false)),
+            ))
+            .when_some(page.following, |d, n| {
+                d.child(stat(
+                    thousands(n as usize),
+                    "Seguiti",
+                    Some(Page::SpPeople(username.to_owned(), true)),
+                ))
+            })
+            .child(stat(
+                thousands(page.playlists.len()),
+                "Playlist pubbliche",
+                None,
+            ));
+        let artists = div().pb(px(26.)).child(super::parts::carousel(
+            "sp-user-artists",
+            CONTENT_PAD,
+            140.,
+            this.clone(),
+            theme,
+            page.recent_artists
+                .iter()
+                .map(|id| Self::sp_artist_card(id, 140., theme, this.clone())),
+        ));
+        div()
+            .id("sp-user")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&crate::library_window::autoscroll::shown(&self.user_scroll))
+            .child(header)
+            .when(!page.missing, |d| {
+                d.when(!page.playlists.is_empty(), |d| {
+                    d.child(section("Playlist")).child(playlists)
+                })
+                .child(section("Informazioni"))
+                .child(stats)
+                .when(!page.recent_artists.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .px(px(CONTENT_PAD))
+                            .pb(px(12.))
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.muted)
+                            .child(crate::i18n::t("Artisti ascoltati di recente")),
+                    )
+                    .child(artists)
+                })
+            })
+            .into_any_element()
+    }
+
+    /// Who follows a user, or whom they follow: round pictures that open their pages.
+    pub(super) fn render_sp_people(
+        &mut self,
+        username: &str,
+        following: bool,
+        theme: &Theme,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.spotify
+            .update(cx, |s, cx| s.load_people(username, following, cx));
+        let key = format!(
+            "{username}/{}",
+            if following { "following" } else { "followers" }
+        );
+        let (people, name) = catalog()
+            .read()
+            .map(|c| (c.people.get(&key).cloned(), c.owner_name(username)))
+            .unwrap_or_default();
+        let Some(people) = people else {
+            return self.sp_loading(theme, cx);
+        };
+        let title = if following {
+            crate::tr!("Seguiti da {}", "Followed by {}", name)
+        } else {
+            crate::tr!("Follower di {}", "{}'s followers", name)
+        };
+        let header = page_header(
+            title,
+            Some(thousands(people.len())),
+            !self.history.is_empty(),
+            theme,
+            cx,
+        );
+        let (columns, card) = self.grid_columns(window, compact);
+        let this = cx.entity().downgrade();
+        let rows =
+            people.chunks(columns).map(|row| {
+                div()
+                    .px(px(CONTENT_PAD))
+                    .pb(px(22.))
+                    .flex()
+                    .gap(px(CARD_GAP))
+                    .children(row.iter().map(|p| {
+                        let open = match p.uri.split(':').collect::<Vec<_>>()[..] {
+                            [_, "artist", id] => Some(Page::SpArtist(id.to_owned())),
+                            [_, "user", id] => Some(Page::SpUser(id.to_owned())),
+                            _ => None,
+                        };
+                        let artist = matches!(open, Some(Page::SpArtist(_)));
+                        let this = this.clone();
+                        div()
+                            .id(SharedString::from(format!("person-{}", p.uri)))
+                            .w(px(card))
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(8.))
+                            .cursor_pointer()
+                            .child(match cover_of(p.image.as_deref()) {
+                                Some(path) => cover(Some(&path), Some(card), card / 2., theme),
+                                None => div()
+                                    .size(px(card))
+                                    .flex_none()
+                                    .rounded(px(card / 2.))
+                                    .bg(theme.hover)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(card * 0.4))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.muted)
+                                    .child(
+                                        p.name
+                                            .chars()
+                                            .next()
+                                            .map(|c| c.to_uppercase().to_string())
+                                            .unwrap_or_default(),
+                                    )
+                                    .into_any_element(),
+                            })
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(p.name.clone()),
+                            )
+                            .child(div().text_size(px(12.)).text_color(theme.muted).child(
+                                if artist {
+                                    crate::i18n::t("Artista")
+                                } else {
+                                    crate::i18n::t("Profilo")
+                                },
+                            ))
+                            .on_click(move |_, _, cx| {
+                                if let Some(page) = open.clone() {
+                                    let _ = this.update(cx, |this, cx| this.go(page, cx));
+                                }
+                            })
+                    }))
+            });
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .id("sp-people")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&crate::library_window::autoscroll::keyed("sp-people"))
+                    .when(people.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px(px(CONTENT_PAD))
+                                .text_color(theme.muted)
+                                .child(crate::i18n::t("Nessuno da mostrare.")),
+                        )
+                    })
+                    .children(rows),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_sp_albums(
@@ -851,7 +1243,9 @@ impl LibraryWindow {
                         })
                         .collect()
                 })
-                .track_scroll(self.albums_scroll.clone())
+                .track_scroll(crate::library_window::autoscroll::shown_list(
+                    &self.albums_scroll,
+                ))
                 .flex_1(),
             )
             .into_any_element()
@@ -959,7 +1353,9 @@ impl LibraryWindow {
                         })
                         .collect()
                 })
-                .track_scroll(self.artists_scroll.clone())
+                .track_scroll(crate::library_window::autoscroll::shown_list(
+                    &self.artists_scroll,
+                ))
                 .flex_1(),
             )
             .into_any_element()
@@ -1029,14 +1425,6 @@ impl LibraryWindow {
                 .text_color(theme.muted)
                 .child(label)
         };
-        let row = |id: &'static str| {
-            div()
-                .id(id)
-                .flex()
-                .gap(px(CARD_GAP))
-                .overflow_x_scroll()
-                .pb(px(4.))
-        };
         let data = self.library.read(cx).data();
         let (current, playing) = self.heard(cx);
         let list = Rc::new(tracks.clone());
@@ -1048,7 +1436,12 @@ impl LibraryWindow {
                 .flex_col()
                 .when(!mine.is_empty(), |d| {
                     d.child(section(crate::i18n::t("LE TUE PLAYLIST"))).child(
-                        row("sp-found-mine").children(
+                        super::parts::carousel(
+                            "sp-found-mine",
+                            0.,
+                            120.,
+                            this.clone(),
+                            &theme_copy,
                             mine.iter().map(|id| {
                                 Self::sp_playlist_card(id, 120., &theme_copy, this.clone())
                             }),
@@ -1072,7 +1465,9 @@ impl LibraryWindow {
                             title: info.title,
                             artist: info.artist,
                             album: Some(info.album),
-                            album_link: None,
+                            album_link: crate::spotify::album_of(path).map(|id| (id, this.clone())),
+                            artist_links: crate::spotify::artists_of(path)
+                                .map(|a| (a, this.clone())),
                             cover: Some(info.cover),
                             duration: info.duration,
                             current: is_current,
@@ -1100,32 +1495,43 @@ impl LibraryWindow {
                     .into_any_element()
                 }))
                 .when(!found.albums.is_empty(), |d| {
-                    d.child(section("ALBUM")).child(
-                        row("sp-found-albums").children(
-                            found
-                                .albums
-                                .iter()
-                                .map(|id| Self::sp_album_card(id, 120., &theme_copy, this.clone())),
-                        ),
-                    )
+                    d.child(section("ALBUM")).child(super::parts::carousel(
+                        "sp-found-albums",
+                        0.,
+                        120.,
+                        this.clone(),
+                        &theme_copy,
+                        found
+                            .albums
+                            .iter()
+                            .map(|id| Self::sp_album_card(id, 120., &theme_copy, this.clone())),
+                    ))
                 })
                 .when(!found.artists.is_empty(), |d| {
-                    d.child(section("ARTISTI")).child(
-                        row("sp-found-artists").children(
-                            found.artists.iter().map(|id| {
-                                Self::sp_artist_card(id, 110., &theme_copy, this.clone())
-                            }),
-                        ),
-                    )
+                    d.child(section("ARTISTI")).child(super::parts::carousel(
+                        "sp-found-artists",
+                        0.,
+                        110.,
+                        this.clone(),
+                        &theme_copy,
+                        found
+                            .artists
+                            .iter()
+                            .map(|id| Self::sp_artist_card(id, 110., &theme_copy, this.clone())),
+                    ))
                 })
                 .when(!found.playlists.is_empty(), |d| {
-                    d.child(section("PLAYLIST")).child(
-                        row("sp-found-playlists").children(
-                            found.playlists.iter().map(|id| {
-                                Self::sp_playlist_card(id, 120., &theme_copy, this.clone())
-                            }),
-                        ),
-                    )
+                    d.child(section("PLAYLIST")).child(super::parts::carousel(
+                        "sp-found-playlists",
+                        0.,
+                        120.,
+                        this.clone(),
+                        &theme_copy,
+                        found
+                            .playlists
+                            .iter()
+                            .map(|id| Self::sp_playlist_card(id, 120., &theme_copy, this.clone())),
+                    ))
                 })
                 .into_any_element(),
         )
@@ -1162,18 +1568,12 @@ impl LibraryWindow {
                     .truncate()
                     .child(playlist.name.clone()),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.muted)
-                    .truncate()
-                    .child(
-                        catalog()
-                            .read()
-                            .map(|c| c.owner_name(&playlist.owner))
-                            .unwrap_or_default(),
-                    ),
-            )
+            .child(super::parts::owner_link(
+                &SharedString::from(format!("sp-pl-{id}")),
+                &playlist.owner,
+                this.clone(),
+                theme,
+            ))
             .on_click({
                 let this = this.clone();
                 move |_, _, cx| {

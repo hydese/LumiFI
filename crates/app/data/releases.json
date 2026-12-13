@@ -2,6 +2,108 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.16.0-beta",
+      "date": "2026-12-13",
+      "title": "LumiFi Beta 0.16",
+      "items": [
+        {
+          "tag": "new",
+          "title": "Risultati mentre scrivi",
+          "text": "Scrivendo nella ricerca compaiono subito sotto i primi brani, artisti, album e playlist. Invio apre tutti i risultati, e non fa più partire il primo brano."
+        },
+        {
+          "tag": "fixed",
+          "title": "Indietro torna alla ricerca",
+          "text": "Da un artista, un album o una playlist aperti dai risultati, «indietro» torna ai risultati invece che alla libreria."
+        },
+        {
+          "tag": "fixed",
+          "title": "Niente pause andando avanti nel brano",
+          "text": "Con i brani di Spotify, spostarsi nella canzone dalla barra o dalla striscia a volte la metteva in pausa."
+        },
+        {
+          "tag": "fixed",
+          "title": "Un solo LumiFi",
+          "text": "Aprendo LumiFi quando è già aperto non parte una seconda copia: torna davanti quella che c'è."
+        },
+        {
+          "tag": "new",
+          "title": "Zoom",
+          "text": "Ctrl + e Ctrl −, o Ctrl e la rotella del mouse, ingrandiscono o rimpiccioliscono la libreria; un piccolo riquadro mostra la percentuale. Ctrl 0 la riporta al 100 %. Anche in Impostazioni › Aspetto."
+        },
+        {
+          "tag": "new",
+          "title": "Scorrere con la rotella premuta",
+          "text": "Un clic con la rotella e poi su o giù col mouse: la pagina scorre da sola, come nel browser. Un altro clic la ferma."
+        },
+        {
+          "tag": "better",
+          "title": "Colori della copertina rifatti",
+          "text": "Sulla barra in basso e sulla striscia i colori della copertina, bianco compreso, entrano dai lati pieni per un tratto e poi sfumano, invece di rendere il player tutto bianco; sopra i colori chiari testo e pulsanti diventano scuri per leggersi. E attorno al tasto play c'è un alone tenue del colore d'accento."
+        },
+        {
+          "tag": "new",
+          "title": "Artisti, album e persone cliccabili",
+          "text": "Nelle liste dei brani, sulla Home, nei risultati e nella barra in basso, il nome di un artista apre la sua pagina e quello dell'album apre l'album. Il nome sotto una playlist apre il profilo di chi l'ha fatta."
+        },
+        {
+          "tag": "new",
+          "title": "Profili e amici",
+          "text": "La pagina di una persona mostra le sue playlist pubbliche, i follower, chi segue e gli artisti ascoltati di recente. Puoi seguirla o smettere di seguirla, e aprire le liste di follower e seguiti."
+        },
+        {
+          "tag": "better",
+          "title": "File che scorrono di lato",
+          "text": "Le file di copertine (Home, artisti, ricerca) mostrano tutto: col mouse sopra compaiono le frecce per scorrere, oppure Shift e la rotella."
+        },
+        {
+          "tag": "better",
+          "title": "Scorrimento morbido",
+          "text": "La rotella del mouse scorre le pagine scivolando, non a scatti."
+        },
+        {
+          "tag": "better",
+          "title": "Sfumature senza righe",
+          "text": "Lo sfondo colorato, la barra in basso e la striscia sfumano lisci, senza le righe e i quadratini che si vedevano negli schermi."
+        },
+        {
+          "tag": "fixed",
+          "title": "Album completi",
+          "text": "Alcuni album aperti dalla pagina di un artista mostravano i brani come codici invece dei titoli."
+        },
+        {
+          "tag": "better",
+          "title": "Copertine arrotondate",
+          "text": "Anche la copertina della barra in basso e il mosaico delle playlist Spotify hanno gli angoli tondi."
+        },
+        {
+          "tag": "better",
+          "title": "Cerca nella barra in alto",
+          "text": "La voce «Cerca» della barra laterale non c'è più: si cerca dal campo in alto."
+        },
+        {
+          "tag": "better",
+          "title": "Aggiungi a playlist",
+          "text": "Nel menu del tasto destro una sola riga, «Aggiungi a playlist ›»: accanto si apre la lista di tutte le tue playlist, da quelle dove aggiungi più spesso, con un campo per cercarle e «Nuova playlist»."
+        },
+        {
+          "tag": "new",
+          "title": "Radio del brano",
+          "text": "Dal tasto destro su un brano di Spotify, «Avvia la radio del brano» fa partire la radio di Spotify con canzoni simili."
+        },
+        {
+          "tag": "better",
+          "title": "Home in ordine",
+          "text": "In cima ciò che hai ascoltato di recente e i brani a cui torni spesso, poi le tue playlist (con una scheda + per vederle tutte) e, se hai aggiunto cartelle, la musica del computer. La pagina delle playlist si ordina per ascolto recente, nome o data di creazione."
+        },
+        {
+          "tag": "fixed",
+          "title": "Menu più veloce",
+          "text": "Il menu del tasto destro si apriva a scatti sulle pagine con tante copertine: ora LumiFi disegna solo quelle che si vedono."
+        }
+      ]
+    },
+    {
       "version": "0.15.4-beta",
       "date": "2026-12-10",
       "title": "LumiFi Beta 0.15.4",

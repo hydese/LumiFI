@@ -33,10 +33,12 @@ mod taskbar;
 mod text_input;
 mod theme;
 mod themes;
+mod tune;
 mod updates;
 mod whatsnew;
 mod widgets;
 mod windows;
+mod zoom;
 
 use std::path::PathBuf;
 

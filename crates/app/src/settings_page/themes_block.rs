@@ -1,9 +1,10 @@
 //! Settings › Aspetto: the library's theme (LumiFi's own, ready-made ones, `.lumitheme` files),
 //! the accent from the family palette, and what reads badly.
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px, rgb,
+    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, rgb,
 };
 
 use super::{SettingsPage, group, outline_button};

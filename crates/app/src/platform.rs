@@ -230,6 +230,41 @@ pub fn unmaximize(window: &mut Window) {
     }
 }
 
+/// Brings the window forward, out of the taskbar or the Dock if it was minimized: LumiFi was
+/// opened again while running.
+pub fn bring_forward(window: &mut Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+        };
+        if let Some(hwnd) = hwnd(window) {
+            // SAFETY: `hwnd` is this window's live handle. The copy that was just opened allowed
+            // this process to take the foreground before it ended.
+            unsafe {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindowAsync(hwnd, SW_RESTORE);
+                }
+                SetForegroundWindow(hwnd);
+            }
+        }
+    }
+    window.activate_window();
+}
+
+/// The copy being opened while another runs lets that one come to the front (Windows only
+/// gives the foreground to the program the user just started, or to whom it allows).
+pub fn allow_others_forward() {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+        // SAFETY: a plain call with no pointers.
+        unsafe {
+            AllowSetForegroundWindow(ASFW_ANY);
+        }
+    }
+}
+
 /// Maximizes the window, or restores it if it already is (the title bar's middle button and
 /// double-click).
 pub fn toggle_maximize(window: &mut Window) {

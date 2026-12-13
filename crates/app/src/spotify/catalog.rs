@@ -45,6 +45,8 @@ pub struct SpPlaylist {
     pub editable: bool,
     pub description: String,
     pub public: bool,
+    /// When it went into the library (made or followed), in milliseconds since 1970.
+    pub added: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -53,6 +55,8 @@ pub struct SpAlbum {
     pub id: String,
     pub name: String,
     pub artists: Vec<String>,
+    /// The artists' ids, beside their names (empty when the listing did not give them).
+    pub artist_ids: Vec<String>,
     pub image: Option<String>,
     pub year: String,
     pub tracks: Vec<String>,
@@ -72,6 +76,35 @@ pub struct SpArtist {
 pub struct ArtistPage {
     pub top: Vec<String>,
     pub albums: Vec<String>,
+}
+
+/// A Spotify user's public profile, for their page.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserPage {
+    pub name: String,
+    pub image: Option<String>,
+    pub followers: u64,
+    /// How many people they follow (`None` when Spotify does not say).
+    pub following: Option<u64>,
+    /// Their public playlists, as they put them on their profile (kept in `found_playlists`).
+    pub playlists: Vec<String>,
+    /// Artists they listened to lately, when their profile shows them (kept in `artists`).
+    pub recent_artists: Vec<String>,
+    /// Spotify does not have this profile.
+    pub missing: bool,
+    /// The account follows them (`None` when Spotify does not say).
+    pub followed: Option<bool>,
+}
+
+/// Someone in a list of followers or followed: a user, or an artist.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Person {
+    /// `spotify:user:…` or `spotify:artist:…`.
+    pub uri: String,
+    pub name: String,
+    pub image: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -108,6 +141,10 @@ pub struct Catalog {
     pub played: HashMap<String, i64>,
     /// Display names of the playlists' owners, by username.
     pub owners: HashMap<String, String>,
+    /// Users' public profiles, by username.
+    pub user_pages: HashMap<String, UserPage>,
+    /// Who follows a user ("name/followers") and whom they follow ("name/following").
+    pub people: HashMap<String, Vec<Person>>,
 }
 
 /// A row of Spotify's Home: a title and what is in it, as Spotify URIs (`spotify:album:…`).
@@ -184,17 +221,50 @@ impl Catalog {
         }
     }
 
+    /// An album's artists with their ids, for links: from the album, or else from its tracks
+    /// (which carry them); `None` when an id is missing.
+    pub fn album_artists(&self, album: &SpAlbum) -> Option<Vec<(String, String)>> {
+        let ids: Vec<String> = if album.artist_ids.len() == album.artists.len() {
+            album.artist_ids.clone()
+        } else {
+            let mut known: HashMap<&str, &str> = HashMap::new();
+            for track in album.tracks.iter().filter_map(|t| self.tracks.get(t)) {
+                for (name, id) in track.artists.iter().zip(&track.artist_ids) {
+                    known.entry(name.as_str()).or_insert(id.as_str());
+                }
+            }
+            album
+                .artists
+                .iter()
+                .map(|name| known.get(name.as_str()).map(|id| id.to_string()))
+                .collect::<Option<Vec<_>>>()?
+        };
+        (!ids.is_empty() && ids.iter().all(|id| !id.is_empty()))
+            .then(|| album.artists.iter().cloned().zip(ids).collect())
+    }
+
     pub fn add_album(&mut self, album: SpAlbum) {
         if album.id.is_empty() {
             return;
         }
         // Keep the tracks already fetched when a listing brings the album without them.
-        let tracks = match self.albums.get(&album.id) {
+        let old = self.albums.get(&album.id);
+        let tracks = match old {
             Some(old) if album.tracks.is_empty() => old.tracks.clone(),
             _ => album.tracks.clone(),
         };
-        self.albums
-            .insert(album.id.clone(), SpAlbum { tracks, ..album });
+        let artist_ids = match old {
+            Some(old) if album.artist_ids.is_empty() => old.artist_ids.clone(),
+            _ => album.artist_ids.clone(),
+        };
+        self.albums.insert(
+            album.id.clone(),
+            SpAlbum {
+                tracks,
+                artist_ids,
+                ..album
+            },
+        );
     }
 
     pub fn add_artist(&mut self, artist: SpArtist) {

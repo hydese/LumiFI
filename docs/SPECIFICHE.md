@@ -75,7 +75,17 @@ Proposte di interfaccia: https://claude.ai/artifact/QFMyBe8ADRjPBmhuPZGjZj
 - Fatto: skin.rs (formato 1, controllo con errori in italiano e "forse …?", limiti zip, installazione sicura), skin_view.rs (disegno: cover, testi con scorrimento, tempi, barre con immagini/pallina, pulsanti con stati e immagini hover/premuto/acceso, immagini, rettangoli, spettro), galleria in Impostazioni › Aspetto (Nessuna skin, skin installate con anteprima, Rimuovi, Installa skin…, skin d'esempio, apri cartella, modalità creatore), installazione trascinando il .lumiskin su libreria o mini player, voce della skin nel menu del tasto destro, skin d'esempio in crates/app/skins/esempio, documentazione docs/SKINS.md.
 - Restano per la 0.7: temi della libreria (pronti + accento + .lumitheme); forme non rettangolari delle skin; doppio clic sul file dopo l'installer.
 
-## Roadmap verso la 1.0 (28/11, decisa da Leo: TUTTO prima della 1.0, skin subito, Spotify presto perché è la parte principale)
+## Roadmap verso la 1.0 (13/12, decisa da Leo; sostituisce quella del 28/11 qui sotto)
+Fatto fino alla 0.15.4: motore (gapless, crossfade, EQ, ReplayGain), libreria con colore della copertina, temi e accento, striscia e skin con editor, Spotify (playlist, ricerca, Connect, Soloist), Jam, inglese, Windows (installer, aggiornamento automatico, pulsanti nella barra), Mac (dmg, aggiornamento automatico, tasti multimediali; provato da Leo, tutto va).
+- 0.16 Pulizia (in corso): bug della libreria e della ricerca (elenco di Leo), pausa da sola andando avanti nel brano (Spotify), una sola copia di LumiFi, bianco della copertina come gli altri colori + alone dell'accento intorno al play, zoom dell'interfaccia, scorrimento con la rotella premuta.
+- 0.17 Musica sul computer: modifica tag e copertine, associazioni mp3/flac su Windows, giro completo dell'editor delle skin.
+- 0.18 Extra Mac: Isola sulla tacca, icona nella barra dei menu, tap Homebrew `hydese/lumifi` (`brew install --cask lumifi`, aggiornato dalla release; il dmg resta).
+- 0.19 Altri servizi: Last.fm, Apple Music (Mac), YouTube Music, SoundCloud (serve Artist Pro di Leo).
+- 0.20 Jam completa: brani tra servizi diversi, prova vera con un amico.
+- Versione candidata (solo correzioni, 1–2 settimane d'uso) → 1.0.
+- Scartati: timer per dormire, testi sincronizzati a tap, Wrapped personale. Niente firma per ora (Mac: "Apri comunque"). Da decidere prima della 1.0: nome della famiglia "Lumi".
+
+## Roadmap vecchia (28/11, superata) — decisa da Leo: TUTTO prima della 1.0, skin subito, Spotify presto perché è la parte principale
 - 0.6.x Stabilità: prove di Leo sulla 0.6.1 e correzioni (in parallelo, ogni commit corregge e avanza).
 - 0.7 Skin e temi: formato .lumiskin, striscia e quadrato riscritti come skin incluse, modalità creatore (ricarica dal vivo, errori chiari), galleria in Impostazioni, installazione trascinando il file o "Installa skin…" (doppio clic dopo l'installer); temi della libreria pronti + accento + file .lumitheme.
 - 0.8 Spotify (FATTA come Beta 0.8; temi della libreria spostati dopo): login Premium (librespot), playlist, brani che ti piacciono, riproduzione nel nostro motore, coda unica col nostro shuffle, ricerca unica; poi LumiFi come dispositivo Spotify Connect. Verificare che gli ascolti contino su Spotify (Wrapped).
@@ -295,3 +305,66 @@ Proposte di interfaccia: https://claude.ai/artifact/QFMyBe8ADRjPBmhuPZGjZj
 - Leo (dopo averlo visto): "perché cambiare la barra sotto se nessun'altra canzone di colore la cambia" → scelta 2: la barra del player della libreria prende i colori della copertina per tutti i brani, come la striscia (primo colore da sinistra, secondo da destra, alpha 0,5, spariti al 45 % da ogni lato, dissolvenza tra i brani con `StripGlow`). Disattivabile: `bar_colour` in Impostazioni › Aspetto «Colore della copertina sul player» (acceso di default; spento = barra grigia come prima, anche con le copertine bianche). Copertine bianche ("quella bianca non ha una sfumatura"): base grigio chiaro `LIGHT_BASE` con il bianco che entra dai lati (alpha 0,95), sulla barra e sulla striscia. Visti a schermo: "Burning Heart" (rossa), "Flower In A Hurricane" (magenta e viola), "Burn It Down" (bianca: barra, striscia, coda), interruttore acceso/spento.
 - Aggiornamento automatico su Mac (Leo: "dovevi farlo uguale a LumiPDF", la 0.15.4 è stata annullata a metà per metterlo dentro): `updates.rs` usa `LumiFi-macos-arm64.dmg` + `.sha256` della release. Come LumiPDF, solo per un LumiFi.app in una cartella scrivibile (non dal disco montato `/Volumes`, non da una copia "AppTranslocation"). Dopo il download: `hdiutil attach` in sola lettura, `ditto` dell'app in `updates/new/LumiFi.app`, `hdiutil detach`. All'uscita (automatico) o con "Riavvia per aggiornare": uno script `sh` aspetta che LumiFi si chiuda, sposta la vecchia app da parte, mette la nuova al suo posto (se fallisce rimette la vecchia), toglie la quarantena e, per il riavvio, la apre. Benvenuto: su Mac ora c'è la scelta Automaticamente / Chiedimi prima. Non provato su un Mac vero: si vedrà dalla 0.15.4 alla versione dopo.
 
+
+## Beta 0.16 — pulizia (13 dic 2026, in prova sul PC di Leo prima della release)
+
+- Ricerca (bug di Leo): Invio faceva partire il primo brano → ora apre tutti i risultati; mentre
+  scrivi compaiono i risultati veloci sotto il campo (4 brani Spotify, 2 artisti, 2 album,
+  2 playlist, 3 brani del computer, "Tutti i risultati"); indietro da artista/album/playlist
+  torna ai risultati (la pagina Cerca ora entra nella cronologia).
+- Pausa andando avanti nei brani Spotify: il clic sulla barra manda due salti; il secondo
+  arrivava mentre il brano si riapriva e lo riapriva in pausa. Corretto in `seek_to`.
+- Un solo LumiFi: la seconda copia senza file da aprire usciva solo se ne aveva; ora lascia
+  `lumifi://show` e quella aperta torna davanti.
+- Copertine bianche rifatte come chiesto da Leo: niente player tutto bianco; il bianco è un
+  colore dell'algoritmo con peso 0,012 (i colori vivi pesano fino a 1): copertina bianca →
+  bianco dai lati (argento nella libreria), copertina bianca con un segno colorato → colore da un
+  lato e bianco dall'altro. Alone del colore d'accento attorno al tasto play (barra e striscia).
+- Zoom della libreria: Ctrl + / Ctrl − / Ctrl 0 e riga in Impostazioni › Aspetto (67–175 %).
+- Rotella premuta: clic centrale e poi su/giù, come nel browser.
+- Aggiunte durante la prova sul PC di Leo (13 dic):
+  - Zoom anche con Ctrl + rotella, riquadro "Zoom N %" a schermo, "100 % (predefinito)" in
+    Aspetto. Tolta la voce "Cerca" dalla barra laterale (c'è il campo in alto).
+  - Bianco della copertina sulla barra: tre sfumature sovrapposte dal bordo (portata 0,44,
+    "hold" 0,6: pieno per un tratto e poi sfuma), testo e icone scuri sopra (`glow::ink_over`).
+    Alone dell'accento più largo e tenue. Leo: "stessa curva" → sulla barra tutti i colori
+    usano la curva del bianco (forti come il bianco, `bar_alpha`); testo scuro dove il colore
+    sotto è chiaro (`glow::ink_on`, luminanza ≥ 0,3).
+  - Scorrimento morbido della rotella (`autoscroll::Smooth`, a tempo, 35 ms).
+  - Artisti e album cliccabili ovunque (righe, Home, ricerca, barra); album senza dettagli dei
+    brani ricaricati; id degli artisti degli album salvati (`SpAlbum::artist_ids`).
+  - Profili: `Page::SpUser` (playlist pubbliche, poi Informazioni: follower, seguiti, playlist,
+    artisti recenti), `Page::SpPeople` (liste follower/seguiti). Segui/smetti:
+    `/socialgraph/v2/following` POST/DELETE (endpoint interno non documentato: da confermare
+    con Leo che funzioni).
+  - File di copertine che scorrono di lato (`parts::carousel`): frecce bianche al passaggio del
+    mouse, Shift + rotella.
+  - Sfumature senza righe né quadratini: lo sfondo, la barra e la striscia sono calcolati da
+    LumiFi alla misura esatta dello schermo, già mescolati col colore sotto (opachi) e con un
+    arrotondamento casuale di mezzo gradino (dithering); la scheda video li copia e basta.
+    Prima: gradienti a strati (ognuno arrotondato) e uno sfondo 360×240 con grana, allargato
+    (la grana diventava quadratini). `glow::sharpen`, `glow::fade_picture`, `FadeCache`.
+  - Menu del tasto destro: "Aggiungi a playlist ›" apre di lato la lista (ricerca, "Nuova
+    playlist", ordine per uso: `settings.playlist_use`, poi fissate, poi ordine della libreria).
+    "Avvia la radio del brano": `/inspiredby-mix/v2/seed_to_playlist` di Spotify →
+    playlist radio caricata e suonata. Lag del menu: le file di copertine disegnano solo le
+    schede visibili (`parts::carousel`).
+  - Home (Leo): Ascoltati di recente, "Ci torni spesso" (era "Continua ad ascoltare", troppo
+    simile), Le tue playlist (nostra riga: ultime ascoltate + scheda "+" verso tutte), Dal
+    computer (solo con cartelle aggiunte), poi il resto di Spotify. Pagina playlist ordinabile:
+    ascoltate di recente / nome / data di creazione (`SpPlaylist::added`, dalla rootlist).
+  - Striscia: stessa curva e sfumatura senza quadretti della barra (`glow::edge_layers`).
+  - Ambiente di prova solo sul PC di Leo (mai in git): `.cargo/config.toml` (debug più leggero),
+    `.dev/anteprima.ps1`, `.dev/controlli.ps1`, `.dev/tune.json` (valori regolabili dal vivo
+    nella versione ridotta: `crate::tune::value`).
+
+## Da fare (segnato da Leo, 10 dic 2026 — "ne parliamo dopo", non iniziare)
+- Zoom nel programma (scala dell'interfaccia).
+- Clic con la rotella del mouse per scorrere (autoscroll).
+- Vari bug nella ricerca: Leo li deve ancora elencare → ricordarglielo e farseli dire.
+- (13 dic) Si mette in pausa da solo quando si va avanti nel brano (clic sulla barra del tempo per saltare → pausa). Leo: succede con i brani Spotify, sia dalla barra in basso sia dalla striscia.
+- (13 dic) Si possono aprire infinite copie di LumiFi: deve essercene una sola (aprirlo di nuovo porta avanti quella già aperta).
+- (13 dic) Idea di Leo: nel centro della barra (e della striscia), dove oggi il colore della copertina sfuma nello sfondo, un po' del colore d'accento (quello del tasto play), tipo un alone tenue intorno al play, che resta fisso. Da decidere; costo trascurabile (un'ombra colorata sul tasto).
+- (13 dic) Copertine bianche: Leo non vuole il caso speciale (barra tutta bianca piatta). Proposto: il bianco conta come colore nell'algoritmo e sfuma dai lati come gli altri (più argento chiaro che bianco puro, per leggere il testo bianco). In attesa di "fallo".
+- (13 dic) Scartati da Leo: timer per dormire, testi sincronizzati a tap. Roadmap da rifare (la vecchia del 28/11 è superata: siamo alla 0.16); proposta nuova presentata in chat, in attesa di conferma.
+- (13 dic) Leo: il Mac è già provato e va bene, Soloist "funziona da dio". Niente firma per ora: su Mac si continua col dmg da attivare con "Apri comunque" e si aggiunge un tap di Homebrew (`brew install --cask`).

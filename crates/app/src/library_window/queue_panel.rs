@@ -1,10 +1,10 @@
 //! The queue, on the right of the library: what is playing and what comes next. Click to jump,
 //! arrows to move, × to remove.
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
-    uniform_list,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, uniform_list,
 };
 
 use super::parts::{HOVERED_TEXT, cover_with_action, label};
@@ -353,7 +353,9 @@ impl LibraryWindow {
                             })
                             .collect()
                     })
-                    .track_scroll(self.queue_scroll.clone())
+                    .track_scroll(crate::library_window::autoscroll::shown_list(
+                        &self.queue_scroll,
+                    ))
                     .flex_1()
                     .w_full()
                     .px(px(8.)),

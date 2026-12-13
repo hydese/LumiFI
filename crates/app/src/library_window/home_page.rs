@@ -1,10 +1,11 @@
 //! Home, where the library opens: Spotify's rows for the account (as in the Spotify app), the
 //! user's Spotify playlists, albums and artists, then the computer's tracks and folders.
 
+use crate::zoom::px;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
-    prelude::*, px,
+    prelude::*,
 };
 
 use super::pages::CARD_GAP;
@@ -72,14 +73,56 @@ impl LibraryWindow {
             .into_any_element()
     }
 
-    /// One row of cards, as many as fit across.
-    fn shelf(cards: Vec<AnyElement>) -> AnyElement {
+    /// The last card of "Your playlists": a big + that opens the page with all of them.
+    fn all_playlists_card(&self, card: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .px(px(CONTENT_PAD))
-            .pb(px(26.))
+            .id("home-all-playlists")
+            .group("home-all-playlists")
+            .w(px(card))
+            .flex_none()
             .flex()
-            .gap(px(CARD_GAP))
-            .children(cards)
+            .flex_col()
+            .gap(px(8.))
+            .cursor_pointer()
+            .child(
+                div()
+                    .size(px(card))
+                    .rounded(px(18.))
+                    .bg(theme.hover)
+                    .group_hover("home-all-playlists", |d| d.bg(theme.pressed))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("plus", (card * 0.28).min(48.), theme.text)),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .truncate()
+                    .child(crate::i18n::t("Tutte le playlist")),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.go(Page::SpPlaylists, cx)))
+            .into_any_element()
+    }
+
+    /// One row of cards; past the right edge it slides sideways.
+    fn shelf(
+        key: &str,
+        cards: Vec<AnyElement>,
+        card: f32,
+        this: WeakEntity<Self>,
+        theme: &Theme,
+    ) -> AnyElement {
+        div()
+            .pb(px(26.))
+            .child(super::parts::carousel(
+                &format!("home-{key}"),
+                CONTENT_PAD,
+                card,
+                this,
+                theme,
+                cards,
+            ))
             .into_any_element()
     }
 
@@ -162,13 +205,21 @@ impl LibraryWindow {
                             .truncate()
                             .child(track.title.clone()),
                     )
-                    .child(
-                        div()
+                    .child(match crate::spotify::artists_of(&path) {
+                        Some(artists) => super::parts::artist_links(
+                            &SharedString::from(format!("sp-track-{id}")),
+                            artists,
+                            this.clone(),
+                            theme,
+                        )
+                        .into_any_element(),
+                        None => div()
                             .text_size(px(12.))
                             .text_color(theme.muted)
                             .truncate()
-                            .child(track.artists.join(", ")),
-                    ),
+                            .child(track.artists.join(", "))
+                            .into_any_element(),
+                    }),
             )
             .on_click(move |_, _, cx| {
                 let path = path.clone();
@@ -385,100 +436,12 @@ impl LibraryWindow {
                     .into_any_element(),
             );
         }
-        // Spotify's rows.
-        for (i, shelf) in home.iter().enumerate() {
-            if shelf.shortcuts {
-                if let Some(tiles) = self.shortcuts(&shelf.items, width, theme, cx) {
-                    blocks.push(tiles);
-                }
-                continue;
-            }
-            let cards: Vec<AnyElement> = shelf
-                .items
-                .iter()
-                .filter_map(|uri| Self::home_card(uri, card, theme, this.clone()))
-                .take(columns)
-                .collect();
-            if cards.is_empty() || shelf.title.is_empty() {
-                continue;
-            }
-            blocks.push(self.shelf_title(
-                &format!("sp-{i}"),
-                shelf.title.clone().into(),
-                None,
-                theme,
-                cx,
-            ));
-            blocks.push(Self::shelf(cards));
-        }
-        if has_spotify && home.is_empty() && self.spotify.read(cx).syncing {
-            blocks.push(
-                div()
-                    .px(px(CONTENT_PAD))
-                    .pb(px(26.))
-                    .text_color(theme.muted)
-                    .child(crate::i18n::t("Carico la tua Home di Spotify…"))
-                    .into_any_element(),
-            );
-        }
-        // The user's own things on Spotify.
-        let own = |key: &str,
-                   title: &str,
-                   ids: &[String],
-                   more: Page,
-                   kind: &str,
-                   blocks: &mut Vec<AnyElement>,
-                   this_: &mut Self,
-                   cx: &mut Context<Self>| {
-            if ids.is_empty() {
-                return;
-            }
-            let cards: Vec<AnyElement> = ids
-                .iter()
-                .take(columns)
-                .map(|id| match kind {
-                    "playlist" => Self::sp_playlist_card(id, card, theme, this.clone()),
-                    "album" => Self::sp_album_card(id, card, theme, this.clone()),
-                    _ => Self::sp_artist_card(id, card, theme, this.clone()),
-                })
-                .collect();
-            blocks.push(this_.shelf_title(key, title.to_owned().into(), Some(more), theme, cx));
-            blocks.push(Self::shelf(cards));
-        };
-        own(
-            "pl",
-            crate::i18n::t("Le tue playlist"),
-            &playlists,
-            Page::SpPlaylists,
-            "playlist",
-            &mut blocks,
-            self,
-            cx,
-        );
-        own(
-            "al",
-            crate::i18n::t("I tuoi album"),
-            &albums,
-            Page::SpAlbums,
-            "album",
-            &mut blocks,
-            self,
-            cx,
-        );
-        own(
-            "ar",
-            crate::i18n::t("Artisti che segui"),
-            &artists,
-            Page::SpArtists,
-            "artist",
-            &mut blocks,
-            self,
-            cx,
-        );
         // The computer: all its tracks and its folders, as tiles.
+        // Only with folders added from the computer: third, after what was played lately.
+        let mut pc_blocks: Vec<AnyElement> = Vec::new();
         let data = self.library.read(cx).data();
-        if !data.tracks.is_empty() {
-            let folders: Vec<std::path::PathBuf> = self.settings.read(cx).value.folders.to_vec();
+        let folders: Vec<std::path::PathBuf> = self.settings.read(cx).value.folders.to_vec();
+        if !data.tracks.is_empty() && !folders.is_empty() {
             let mut tiles: Vec<(SharedString, SharedString, &'static str, Page)> = vec![(
                 crate::i18n::t("Tutti i brani").into(),
                 crate::tr!("{} brani", "{} songs", super::thousands(data.tracks.len())).into(),
@@ -495,14 +458,14 @@ impl LibraryWindow {
             }
             let per_row = if width > 900. { 4 } else { 2 };
             let tile_w = (width - 10. * (per_row as f32 - 1.)) / per_row as f32;
-            blocks.push(self.shelf_title(
+            pc_blocks.push(self.shelf_title(
                 "pc",
                 crate::i18n::t("Dal computer").into(),
                 None,
                 theme,
                 cx,
             ));
-            blocks.push(
+            pc_blocks.push(
                 div()
                     .px(px(CONTENT_PAD))
                     .pb(px(26.))
@@ -561,12 +524,126 @@ impl LibraryWindow {
                     .into_any_element(),
             );
         }
+        // Spotify's rows. What was played lately first, then the user's playlists (LumiFi's own
+        // row, in place of Spotify's), the computer, and the rest of Spotify's.
+        const FIRST: [&str; 2] = ["Ascoltati di recente", "Continua ad ascoltare"];
+        let mut rows: Vec<(String, Vec<AnyElement>)> = Vec::new();
+        for (i, shelf) in home.iter().enumerate() {
+            if shelf.shortcuts {
+                if let Some(tiles) = self.shortcuts(&shelf.items, width, theme, cx) {
+                    blocks.push(tiles);
+                }
+                continue;
+            }
+            if shelf.title == "Le tue playlist" {
+                continue;
+            }
+            let cards: Vec<AnyElement> = shelf
+                .items
+                .iter()
+                .filter_map(|uri| Self::home_card(uri, card, theme, this.clone()))
+                .collect();
+            if cards.is_empty() || shelf.title.is_empty() {
+                continue;
+            }
+            // Two names that read alike: the second one says what it is.
+            let shown: SharedString = if shelf.title == "Continua ad ascoltare" {
+                crate::i18n::t("Ci torni spesso").into()
+            } else {
+                shelf.title.clone().into()
+            };
+            rows.push((
+                shelf.title.clone(),
+                vec![
+                    self.shelf_title(&format!("sp-{i}"), shown, None, theme, cx),
+                    Self::shelf(&format!("sp-{i}"), cards, card, this.clone(), theme),
+                ],
+            ));
+        }
+        for title in FIRST {
+            if let Some(at) = rows.iter().position(|(t, _)| t == title) {
+                blocks.extend(rows.remove(at).1);
+            }
+        }
+        // The user's playlists: the latest played, and a card for all of them.
+        if !playlists.is_empty() {
+            let mut cards: Vec<AnyElement> = playlists
+                .iter()
+                .take(12)
+                .map(|id| Self::sp_playlist_card(id, card, theme, this.clone()))
+                .collect();
+            cards.push(self.all_playlists_card(card, theme, cx));
+            blocks.push(self.shelf_title(
+                "pl",
+                crate::i18n::t("Le tue playlist").into(),
+                Some(Page::SpPlaylists),
+                theme,
+                cx,
+            ));
+            blocks.push(Self::shelf("pl", cards, card, this.clone(), theme));
+        }
+        blocks.extend(pc_blocks);
+        blocks.extend(rows.into_iter().flat_map(|(_, row)| row));
+        if has_spotify && home.is_empty() && self.spotify.read(cx).syncing {
+            blocks.push(
+                div()
+                    .px(px(CONTENT_PAD))
+                    .pb(px(26.))
+                    .text_color(theme.muted)
+                    .child(crate::i18n::t("Carico la tua Home di Spotify…"))
+                    .into_any_element(),
+            );
+        }
+        // The user's own things on Spotify.
+        let own = |key: &str,
+                   title: &str,
+                   ids: &[String],
+                   more: Page,
+                   kind: &str,
+                   blocks: &mut Vec<AnyElement>,
+                   this_: &mut Self,
+                   cx: &mut Context<Self>| {
+            if ids.is_empty() {
+                return;
+            }
+            let cards: Vec<AnyElement> = ids
+                .iter()
+                .take(20)
+                .map(|id| match kind {
+                    "playlist" => Self::sp_playlist_card(id, card, theme, this.clone()),
+                    "album" => Self::sp_album_card(id, card, theme, this.clone()),
+                    _ => Self::sp_artist_card(id, card, theme, this.clone()),
+                })
+                .collect();
+            blocks.push(this_.shelf_title(key, title.to_owned().into(), Some(more), theme, cx));
+            blocks.push(Self::shelf(key, cards, card, this.clone(), theme));
+        };
+        own(
+            "al",
+            crate::i18n::t("I tuoi album"),
+            &albums,
+            Page::SpAlbums,
+            "album",
+            &mut blocks,
+            self,
+            cx,
+        );
+        own(
+            "ar",
+            crate::i18n::t("Artisti che segui"),
+            &artists,
+            Page::SpArtists,
+            "artist",
+            &mut blocks,
+            self,
+            cx,
+        );
         div()
             .id("home")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.home_scroll)
+            .track_scroll(&crate::library_window::autoscroll::shown(&self.home_scroll))
             .flex()
             .flex_col()
             .children(blocks)

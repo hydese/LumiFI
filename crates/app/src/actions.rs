@@ -28,6 +28,9 @@ actions!(
         SelectAll,
         ClearSelection,
         Quit,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
     ]
 );
 
@@ -57,12 +60,20 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-l", ToggleLibrary, None),
         KeyBinding::new("secondary-o", Open, None),
         KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new("secondary-=", ZoomIn, None),
+        KeyBinding::new("secondary-+", ZoomIn, None),
+        KeyBinding::new("secondary-shift-=", ZoomIn, None),
+        KeyBinding::new("secondary--", ZoomOut, None),
+        KeyBinding::new("secondary-0", ZoomReset, None),
     ]);
 }
 
 /// Playback and settings actions that do not depend on a window.
 pub fn register_global(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| quit(cx));
+    cx.on_action(|_: &ZoomIn, cx| zoom_by(1, cx));
+    cx.on_action(|_: &ZoomOut, cx| zoom_by(-1, cx));
+    cx.on_action(|_: &ZoomReset, cx| zoom_by(0, cx));
     cx.on_action(|_: &ToggleOnTop, cx| {
         settings(cx).update(cx, |s, cx| {
             s.update(cx, |v| v.always_on_top = !v.always_on_top)
@@ -102,6 +113,25 @@ pub fn register_global(cx: &mut App) {
         })
         .detach();
     });
+}
+
+/// The library's zoom steps, as in a browser.
+pub const ZOOMS: [f32; 9] = [0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
+
+/// One zoom step bigger (1), smaller (-1), or back to normal (0).
+pub fn zoom_by(step: i32, cx: &mut App) {
+    let now = settings(cx).read(cx).value.zoom;
+    let here = ZOOMS
+        .iter()
+        .position(|z| (z - now).abs() < 0.01)
+        .unwrap_or(4) as i32;
+    let zoom = if step == 0 {
+        1.0
+    } else {
+        ZOOMS[(here + step).clamp(0, ZOOMS.len() as i32 - 1) as usize]
+    };
+    settings(cx).update(cx, |s, cx| s.update(cx, |v| v.zoom = zoom));
+    crate::zoom::changed(cx);
 }
 
 /// Remembers the volume for the next launch.
