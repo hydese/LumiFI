@@ -17,6 +17,23 @@ pub fn icon(name: &str, size: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+/// "Modalità prestazioni" is on: no shadows, fades or glides.
+static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_plain(on: bool) {
+    PLAIN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn plain() -> bool {
+    PLAIN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// These shadows, or none in "modalità prestazioni": a blurred shadow costs a slow computer more
+/// than all the rest it lies under.
+pub fn shadows(shadows: Vec<gpui::BoxShadow>) -> Vec<gpui::BoxShadow> {
+    if plain() { Vec::new() } else { shadows }
+}
+
 /// A soft glow of the accent colour around the play button of the players, `blur` points wide.
 pub fn accent_halo(theme: &crate::theme::Theme, blur: f32) -> Vec<gpui::BoxShadow> {
     // Two wide, faint layers: a soft light that fades far out, not a ring around the button.
@@ -30,10 +47,10 @@ pub fn accent_halo(theme: &crate::theme::Theme, blur: f32) -> Vec<gpui::BoxShado
         blur_radius: gpui::px(blur),
         spread_radius: gpui::px(spread),
     };
-    vec![
+    shadows(vec![
         layer(0.16, blur * 1.5, blur * 0.15),
         layer(0.12, blur * 3.5, blur * 0.4),
-    ]
+    ])
 }
 
 /// An on/off switch as in the design: accent track and dark knob when on.
@@ -122,6 +139,62 @@ pub fn segments(theme: &crate::theme::Theme) -> gpui::Div {
         .bg(theme.segment)
 }
 
+/// The languages LumiFi speaks, each by its own name, and the computer's first. They go on more
+/// lines where they don't fit. `choose` gets the setting: a code, empty for the computer's.
+pub fn languages(
+    now: &str,
+    theme: &crate::theme::Theme,
+    choose: impl Fn(&&'static str, &mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    let choose = Rc::new(choose);
+    let all = crate::i18n::Language::ALL.map(|l| (l.code(), l.name()));
+    div().flex().flex_wrap().gap(px(6.)).children(
+        std::iter::once(("", crate::i18n::t("Sistema")))
+            .chain(all)
+            .map(|(code, name)| {
+                let choose = choose.clone();
+                let on = now == code;
+                div()
+                    .id(SharedString::from(format!("language-{code}")))
+                    .h(px(28.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .text_size(px(12.))
+                    .cursor_pointer()
+                    .when(on, |d| {
+                        d.bg(theme.accent)
+                            .text_color(theme.on_accent)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .when(!on, |d| {
+                        d.bg(theme.segment)
+                            .text_color(theme.text)
+                            .hover(|d| d.bg(theme.hover))
+                    })
+                    .child(name)
+                    .on_click(move |_, window, cx| choose(&code, window, cx))
+            }),
+    )
+}
+
+/// One line of text, cut with "…" where it doesn't fit.
+///
+/// gpui's own `truncate` measures the text once, before it knows its room, and then cuts it
+/// without the "…". This one is measured again when the room is known. Only for text whose room
+/// is set by what is around it: one as wide as its own text may lose its last letters.
+pub trait OneLine: Styled {
+    fn one_line(self) -> Self {
+        // The space leaves a little more room, or the "…" could end up on a second line.
+        self.whitespace_normal()
+            .text_overflow(gpui::TextOverflow::Truncate(SharedString::new_static("… ")))
+            .line_clamp(1)
+    }
+}
+
+impl<T: Styled> OneLine for T {}
+
 /// The LumiFi icon: the accent square with the three waves.
 pub fn logo(size: f32, theme: &crate::theme::Theme) -> gpui::Div {
     div()
@@ -189,22 +262,38 @@ fn slider_along(
                         fraction_at(bounds, position)
                     }
                 };
+                // Pressed since this frame was drawn: the owner's `dragging` comes with the next.
+                let pressed = Rc::new(std::cell::Cell::new(false));
+                let press = pressed.clone();
                 let down = on_event.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble
                         && event.button == MouseButton::Left
                         && hitbox.is_hovered(window)
                     {
+                        press.set(true);
                         down(SlideEvent::Move(fraction(event.position)), window, cx);
                         cx.stop_propagation();
                     }
                 });
                 if !dragging {
+                    // A click so quick that it ends before the next frame.
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Capture
+                            && event.button == MouseButton::Left
+                            && pressed.replace(false)
+                        {
+                            on_event(SlideEvent::End(fraction(event.position)), window, cx);
+                        }
+                    });
                     return;
                 }
+                // The release may be followed by a move before the next frame: it ends once.
+                let ended = Rc::new(std::cell::Cell::new(false));
                 let moved = on_event.clone();
+                let moved_after = ended.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture {
+                    if phase != DispatchPhase::Capture || moved_after.get() {
                         return;
                     }
                     let at = fraction(event.position);
@@ -212,12 +301,16 @@ fn slider_along(
                         moved(SlideEvent::Move(at), window, cx);
                     } else {
                         // The button went up outside the window.
+                        moved_after.set(true);
                         moved(SlideEvent::End(at), window, cx);
                     }
                 });
                 let up = on_event.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    if phase == DispatchPhase::Capture
+                        && event.button == MouseButton::Left
+                        && !ended.replace(true)
+                    {
                         up(SlideEvent::End(fraction(event.position)), window, cx);
                     }
                 });

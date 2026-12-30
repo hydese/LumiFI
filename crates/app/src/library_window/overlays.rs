@@ -12,7 +12,8 @@ use super::parts::thousands;
 use crate::settings::Settings;
 use crate::theme::{Theme, ThemeMode};
 use crate::updates::{CURRENT, Install, label};
-use crate::widgets::{icon, logo, segment, segments};
+use crate::widgets::OneLine as _;
+use crate::widgets::{icon, logo};
 
 const WELCOME_STEPS: usize = 6;
 
@@ -87,7 +88,7 @@ impl LibraryWindow {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
+                                    .one_line()
                                     .child(item.label.clone()),
                             )
                             .when(item.opens_pick, |d| {
@@ -241,7 +242,7 @@ impl LibraryWindow {
                         5.,
                         theme,
                     )))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(div().flex_1().min_w_0().one_line().child(name))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.menu = None;
                         this.add_to_spotify_playlist(&id, paths.clone(), cx);
@@ -349,6 +350,10 @@ impl LibraryWindow {
                 Install::Downloading(Some(f)) => crate::tr!(
                     "Download in corso… {}%",
                     "Downloading… {}%",
+                    "Baixando… {}%",
+                    "Téléchargement… {}%",
+                    "Wird heruntergeladen … {}%",
+                    "Descargando… {}%",
                     (f * 100.0).round() as u32
                 )
                 .into(),
@@ -359,7 +364,11 @@ impl LibraryWindow {
                 Install::Installing => crate::i18n::t("Installazione in corso…").into(),
                 Install::Failed(reason) => crate::tr!(
                     "L'aggiornamento non è stato installato: {reason}",
-                    "The update wasn't installed: {reason}"
+                    "The update wasn't installed: {reason}",
+                    "A atualização não foi instalada: {reason}",
+                    "La mise à jour n'a pas été installée : {reason}",
+                    "Das Update wurde nicht installiert: {reason}",
+                    "La actualización no se ha instalado: {reason}"
                 )
                 .into(),
                 Install::None => crate::i18n::t(
@@ -413,6 +422,10 @@ impl LibraryWindow {
                                             .child(crate::tr!(
                                                 "È disponibile LumiFi {}",
                                                 "LumiFi {} is available",
+                                                "LumiFi {} está disponível",
+                                                "LumiFi {} est disponible",
+                                                "LumiFi {} ist verfügbar",
+                                                "LumiFi {} está disponible",
                                                 label(&release.version)
                                             )),
                                     )
@@ -421,6 +434,10 @@ impl LibraryWindow {
                                             crate::tr!(
                                                 "Tu hai la {}",
                                                 "You have {}",
+                                                "Você tem a {}",
+                                                "Vous avez la {}",
+                                                "Du hast {}",
+                                                "Tú tienes la {}",
                                                 label(CURRENT)
                                             ),
                                         ),
@@ -557,6 +574,10 @@ impl LibraryWindow {
                                             .child(crate::tr!(
                                                 "Novità di {}",
                                                 "What's new in {}",
+                                                "Novidades de {}",
+                                                "Nouveautés de {}",
+                                                "Neu in {}",
+                                                "Novedades de {}",
                                                 release.title
                                             )),
                                     )
@@ -565,6 +586,10 @@ impl LibraryWindow {
                                             crate::tr!(
                                                 "Versione {}",
                                                 "Version {}",
+                                                "Versão {}",
+                                                "Version {}",
+                                                "Version {}",
+                                                "Versión {}",
                                                 crate::updates::label(&release.version)
                                             ),
                                         ),
@@ -706,25 +731,20 @@ impl LibraryWindow {
                         .text_color(theme.muted)
                         .child(crate::i18n::t("Spotify e la musica sul tuo computer, in un player piccolo e leggero. Poche scelte veloci e si parte; puoi cambiarle tutte dopo.")),
                 )
-                .child({
-                    let mut choices = segments(theme);
-                    for (id, label, code) in [
-                        ("w-lang-system", crate::i18n::t("Sistema"), ""),
-                        ("w-lang-it", "Italiano", "it"),
-                        ("w-lang-en", "English", "en"),
-                    ] {
-                        choices = choices.child(
-                            segment(id, label, value.language == code, theme).on_click(cx.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.settings.update(cx, |s, cx| {
-                                        s.update(cx, |v| v.language = code.to_owned())
-                                    })
-                                },
-                            )),
-                        );
-                    }
-                    choices.mt(px(8.))
-                })
+                .child(
+                    crate::widgets::languages(
+                        &value.language,
+                        theme,
+                        cx.listener(|this, code: &&'static str, _, cx| {
+                            let code = *code;
+                            this.settings
+                                .update(cx, |s, cx| s.update(cx, |v| v.language = code.to_owned()))
+                        }),
+                    )
+                    .justify_center()
+                    .max_w(px(420.))
+                    .mt(px(8.)),
+                )
                 .into_any_element(),
             1 => {
                 let card = |id: &'static str, label: &'static str, mode: ThemeMode, left: gpui::Rgba, right: gpui::Rgba, bar: gpui::Rgba, cx: &mut Context<Self>| {
@@ -799,9 +819,9 @@ impl LibraryWindow {
                 let data = self.library.read(cx).data();
                 let scanning = self.library.read(cx).scan_progress();
                 let found = match scanning {
-                    Some((_, found)) if found > 0 => crate::tr!("{} brani trovati finora", "{} songs found so far", thousands(found)),
+                    Some((_, found)) if found > 0 => crate::tr!("{} brani trovati finora", "{} songs found so far", "{} músicas encontradas até agora", "{} titres trouvés jusqu'ici", "{} Songs bisher gefunden", "{} canciones encontradas hasta ahora", thousands(found)),
                     Some(_) => crate::i18n::t("Sto cercando…").to_owned(),
-                    None => crate::tr!("{} brani trovati", "{} songs found", thousands(data.tracks.len())),
+                    None => crate::tr!("{} brani trovati", "{} songs found", "{} músicas encontradas", "{} titres trouvés", "{} Songs gefunden", "{} canciones encontradas", thousands(data.tracks.len())),
                 };
                 div()
                     .flex()
@@ -841,7 +861,7 @@ impl LibraryWindow {
                                                 div()
                                                     .text_size(px(12.))
                                                     .text_color(theme.muted)
-                                                    .truncate()
+                                                    .one_line()
                                                     .child(folder.display().to_string()),
                                             ),
                                     )
@@ -990,7 +1010,7 @@ impl LibraryWindow {
             ),
             Status::SignedIn => (
                 match user {
-                    Some(name) => crate::tr!("Ciao {name}!", "Hi {name}!").into(),
+                    Some(name) => crate::tr!("Ciao {name}!", "Hi {name}!", "Olá, {name}!", "Bonjour {name} !", "Hallo {name}!", "¡Hola, {name}!").into(),
                     None => "Spotify".into(),
                 },
                 crate::i18n::t("Sei collegato. Le tue playlist stanno arrivando.").into(),
@@ -1162,7 +1182,7 @@ impl LibraryWindow {
             .child(h1(crate::i18n::t("Tutto pronto. Da provare:")))
             .child(tip(
                 "minimize",
-                crate::tr!("Mini player · {keys}", "Mini player · {keys}").into(),
+                crate::tr!("Mini player · {keys}", "Mini player · {keys}", "Mini player · {keys}", "Mini-lecteur · {keys}", "Mini-Player · {keys}", "Mini reproductor · {keys}").into(),
                 crate::i18n::t("La libreria diventa una striscia sul desktop. Tasto destro per misura, posizione e skin."),
             ))
             .child(tip(
@@ -1173,7 +1193,7 @@ impl LibraryWindow {
             .child(tip(
                 "artist",
                 crate::i18n::t("Jam: ascoltate insieme").into(),
-                crate::i18n::t("Apri la coda, scheda Jam: dai il codice a un amico e sentite la stessa musica, ognuno a casa sua."),
+                crate::i18n::t("Dal pulsante Jam nel player: dai il codice a un amico e sentite la stessa musica, ognuno a casa sua."),
             ))
             .child(tip(
                 "devices",

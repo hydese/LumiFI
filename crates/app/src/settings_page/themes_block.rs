@@ -7,12 +7,12 @@ use gpui::{
     PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, rgb,
 };
 
+use super::colour_picker::Slot;
 use super::{SettingsPage, group, outline_button};
 use crate::settings::Settings;
 use crate::theme::Theme;
-use crate::themes::{self, FAMILY, PRESETS};
-use crate::widgets::icon;
-use crate::widgets::radio;
+use crate::themes::{self, Custom, FAMILY, PRESETS};
+use crate::widgets::{icon, radio, segment, segments};
 
 /// A small picture of a theme: sidebar, background, a card and the accent.
 fn swatch(t: &Theme) -> AnyElement {
@@ -25,7 +25,8 @@ fn swatch(t: &Theme) -> AnyElement {
         .border_color(t.hairline)
         .bg(t.ground)
         .flex()
-        .child(div().w(px(26.)).h_full().bg(t.sidebar))
+        // Rounded like the frame around it, which doesn't cut the corners of what it holds.
+        .child(div().w(px(26.)).h_full().rounded_l(px(7.)).bg(t.sidebar))
         .child(
             div()
                 .flex_1()
@@ -98,13 +99,182 @@ impl SettingsPage {
                 this.theme_problem = result.err().map(|e| {
                     SharedString::from(crate::tr!(
                         "Non riesco a salvare il tema: {e}",
-                        "Can't save the theme: {e}"
+                        "Can't save the theme: {e}",
+                        "Não foi possível salvar o tema: {e}",
+                        "Impossible d'enregistrer le thème : {e}",
+                        "Das Theme lässt sich nicht speichern: {e}",
+                        "No se puede guardar el tema: {e}"
                     ))
                 });
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Under the custom theme when it is in use: its base and its three colours.
+    fn custom_colours(&self, custom: Custom, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let base = |id: &'static str, label: &'static str, dark: bool, cx: &mut Context<Self>| {
+            segment(id, label, custom.dark == dark, theme).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if custom.dark == dark {
+                        return;
+                    }
+                    // The other base has colours of its own: those of the first would not read.
+                    let fresh = if dark { Theme::dark() } else { Theme::light() };
+                    let setting = Custom::from_theme(&fresh).write();
+                    this.picker = None;
+                    this.change(cx, |v| {
+                        v.custom_theme = setting.clone();
+                        v.library_theme = setting;
+                    });
+                },
+            ))
+        };
+        let colour = |id: &'static str,
+                      label: &'static str,
+                      slot: Slot,
+                      now: gpui::Rgba,
+                      cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(12.5))
+                .child(self.colour_button(id, slot, now, false, theme, cx))
+                .child(label)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(18.))
+                    .child(
+                        segments(theme)
+                            .child(base("own-light", crate::i18n::t("Chiaro"), false, cx))
+                            .child(base("own-dark", crate::i18n::t("Scuro"), true, cx)),
+                    )
+                    .child(colour(
+                        "own-ground",
+                        crate::i18n::t("Sfondo"),
+                        Slot::Ground,
+                        custom.ground,
+                        cx,
+                    ))
+                    .child(colour(
+                        "own-surface",
+                        crate::i18n::t("Riquadri"),
+                        Slot::Surface,
+                        custom.surface,
+                        cx,
+                    ))
+                    .child(colour(
+                        "own-text",
+                        crate::i18n::t("Testo"),
+                        Slot::Text,
+                        custom.text,
+                        cx,
+                    )),
+            )
+            .children(self.colour_picker(&[Slot::Ground, Slot::Surface, Slot::Text], theme, cx))
+            .into_any_element()
+    }
+
+    /// Where the fades' colour comes from: the song, or one colour chosen here.
+    pub(super) fn fade_colour(
+        &self,
+        value: &Settings,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chosen = themes::parse_color(&value.glow_colour);
+        let own = chosen.is_some_and(|c| !FAMILY.iter().any(|f| rgb(f.fill) == c));
+        div()
+            .px(px(18.))
+            .py(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(crate::i18n::t("Colore delle sfumature"))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted)
+                            .child(crate::i18n::t(
+                                "Quello della canzone in ascolto, o uno fisso scelto da te.",
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("fade-song")
+                            .h(px(28.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(14.))
+                            .border_1()
+                            .border_color(if chosen.is_none() {
+                                theme.accent
+                            } else {
+                                theme.hairline
+                            })
+                            .text_size(px(12.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme.hover))
+                            .child(crate::i18n::t("Dalla canzone"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.picker = None;
+                                this.change(cx, |v| v.glow_colour.clear())
+                            })),
+                    )
+                    .children(FAMILY.iter().map(|color| {
+                        let fill = rgb(color.fill);
+                        div()
+                            .id(SharedString::from(format!("fade-{}", color.name)))
+                            .size(px(28.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(if chosen == Some(fill) {
+                                theme.text
+                            } else {
+                                gpui::transparent_black().into()
+                            })
+                            .p(px(3.))
+                            .cursor_pointer()
+                            .child(div().size_full().rounded_full().bg(fill))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.picker = None;
+                                this.change(cx, |v| v.glow_colour = themes::hex(fill))
+                            }))
+                    }))
+                    .child(self.colour_button(
+                        "fade-own",
+                        Slot::Fade,
+                        chosen.unwrap_or(theme.accent),
+                        own,
+                        theme,
+                        cx,
+                    )),
+            )
+            .children(self.colour_picker(&[Slot::Fade], theme, cx))
+            .into_any_element()
     }
 
     pub(super) fn themes_block(
@@ -144,6 +314,17 @@ impl SettingsPage {
                 true,
             ));
         }
+        // One's own: the last made, or one that starts from the theme in use.
+        let custom = Custom::read(&chosen)
+            .or_else(|| Custom::read(&value.custom_theme))
+            .unwrap_or_else(|| Custom::from_theme(theme));
+        let own = custom.write();
+        cards.push((
+            own.clone(),
+            crate::i18n::t("Personalizzato").to_owned(),
+            themes::styled(base_for(custom.dark), &own, &accent),
+            false,
+        ));
         let grid = div()
             .flex()
             .flex_wrap()
@@ -214,7 +395,13 @@ impl SettingsPage {
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let pick = pick.clone();
-                        this.change(cx, |v| v.library_theme = pick)
+                        this.picker = None;
+                        this.change(cx, |v| {
+                            if pick.starts_with("custom:") {
+                                v.custom_theme = pick.clone();
+                            }
+                            v.library_theme = pick
+                        })
                     }))
             }));
         // The accent.
@@ -242,6 +429,7 @@ impl SettingsPage {
                     .hover(|d| d.bg(theme.hover))
                     .child(crate::i18n::t("Del tema"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.picker = None;
                         this.change(cx, |v| v.accent.clear())
                     })),
             )
@@ -262,9 +450,21 @@ impl SettingsPage {
                     .cursor_pointer()
                     .child(div().size_full().rounded_full().bg(rgb(color.fill)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.picker = None;
                         this.change(cx, |v| v.accent = name.to_owned())
                     }))
-            }));
+            }))
+            // Any other colour.
+            .child(self.colour_button(
+                "accent-own",
+                Slot::Accent,
+                theme.accent,
+                accent.starts_with('#'),
+                theme,
+                cx,
+            ));
+        let accent_picker = self.colour_picker(&[Slot::Accent], theme, cx);
+        let own_colours = Custom::read(&chosen).map(|c| self.custom_colours(c, theme, cx));
         let problems = themes::problems(theme);
         let fixed_base = themes::base_of(&chosen);
         let exported = *theme;
@@ -275,7 +475,8 @@ impl SettingsPage {
                 .flex_col()
                 .gap(px(12.))
                 .child(grid)
-                .when_some(fixed_base, |d, dark| {
+                .children(own_colours)
+                .when_some(fixed_base.filter(|_| !chosen.starts_with("custom:")), |d, dark| {
                     d.child(
                         div()
                             .text_size(px(12.))
@@ -322,6 +523,7 @@ impl SettingsPage {
                 .gap(px(10.))
                 .child(div().child(crate::i18n::t("Colore d'accento")))
                 .child(accents)
+                .children(accent_picker)
                 .into_any_element(),
         ];
         if !problems.is_empty() {

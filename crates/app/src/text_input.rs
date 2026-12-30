@@ -24,6 +24,16 @@ actions!(
         SelectAll,
         Home,
         End,
+        SelectHome,
+        SelectEnd,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        DeleteWordLeft,
+        DeleteWordRight,
+        Undo,
+        Redo,
         Paste,
         Cut,
         Copy,
@@ -51,7 +61,38 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-x", Cut, ctx),
         KeyBinding::new("enter", Submit, ctx),
         KeyBinding::new("escape", Cancel, ctx),
+        KeyBinding::new("shift-home", SelectHome, ctx),
+        KeyBinding::new("shift-end", SelectEnd, ctx),
+        KeyBinding::new("secondary-z", Undo, ctx),
+        KeyBinding::new("secondary-shift-z", Redo, ctx),
+        KeyBinding::new("secondary-y", Redo, ctx),
+        KeyBinding::new("shift-delete", Cut, ctx),
+        KeyBinding::new("shift-insert", Paste, ctx),
+        KeyBinding::new("shift-backspace", Backspace, ctx),
     ]);
+    // By word: Ctrl on Windows and Linux, Option on the Mac.
+    let word = if cfg!(target_os = "macos") {
+        "alt"
+    } else {
+        "ctrl"
+    };
+    let key = |keys: &str| format!("{word}-{keys}");
+    cx.bind_keys([
+        KeyBinding::new(&key("left"), WordLeft, ctx),
+        KeyBinding::new(&key("right"), WordRight, ctx),
+        KeyBinding::new(&key("shift-left"), SelectWordLeft, ctx),
+        KeyBinding::new(&key("shift-right"), SelectWordRight, ctx),
+        KeyBinding::new(&key("backspace"), DeleteWordLeft, ctx),
+        KeyBinding::new(&key("delete"), DeleteWordRight, ctx),
+    ]);
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new("cmd-left", Home, ctx),
+            KeyBinding::new("cmd-right", End, ctx),
+            KeyBinding::new("cmd-shift-left", SelectHome, ctx),
+            KeyBinding::new("cmd-shift-right", SelectEnd, ctx),
+        ]);
+    }
 }
 
 /// What the field tells its owner.
@@ -71,6 +112,9 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// What was written before each change, and what was undone.
+    undo: Vec<(SharedString, Range<usize>)>,
+    redo: Vec<(SharedString, Range<usize>)>,
     /// Colours, set by the owner from its theme.
     pub placeholder_color: Hsla,
     pub cursor_color: Hsla,
@@ -97,6 +141,8 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
             placeholder_color: gpui::hsla(0., 0., 0.5, 1.),
             cursor_color: gpui::hsla(0.03, 0.86, 0.59, 1.),
             selection_color: gpui::hsla(0.03, 0.86, 0.59, 0.3),
@@ -116,6 +162,8 @@ impl TextInput {
         let end = self.content.len();
         self.selected_range = end..end;
         self.marked_range = None;
+        self.undo.clear();
+        self.redo.clear();
         cx.emit(InputEvent::Changed);
         cx.notify();
     }
@@ -176,6 +224,96 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx)
     }
 
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), cx);
+    }
+
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(word_before(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(word_after(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(word_before(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(word_after(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn delete_word_left(
+        &mut self,
+        _: &DeleteWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            self.select_to(word_before(&self.content, self.cursor_offset()), cx)
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
+    fn delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            self.select_to(word_after(&self.content, self.cursor_offset()), cx)
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+
+    /// Keeps what is written now, before a change.
+    fn remember(&mut self) {
+        self.redo.clear();
+        if self.undo.last().is_none_or(|(t, _)| *t != self.content) {
+            self.undo
+                .push((self.content.clone(), self.selected_range.clone()));
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+        }
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.undo.pop() {
+            let now = self.put_back(before, cx);
+            self.redo.push(now);
+        }
+    }
+
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(after) = self.redo.pop() {
+            let now = self.put_back(after, cx);
+            self.undo.push(now);
+        }
+    }
+
+    fn put_back(
+        &mut self,
+        (text, selection): (SharedString, Range<usize>),
+        cx: &mut Context<Self>,
+    ) -> (SharedString, Range<usize>) {
+        let now = (
+            std::mem::replace(&mut self.content, text),
+            std::mem::replace(&mut self.selected_range, selection),
+        );
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.emit(InputEvent::Changed);
+        cx.notify();
+        now
+    }
+
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(InputEvent::Submit);
     }
@@ -185,6 +323,18 @@ impl TextInput {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let at = self.index_for_mouse_position(event.position);
+        // Twice: the word. Three times: everything.
+        if event.click_count >= 3 {
+            self.select_all_text(cx);
+            return;
+        }
+        if event.click_count == 2 {
+            self.selected_range = word_at(&self.content, at);
+            self.selection_reversed = false;
+            cx.notify();
+            return;
+        }
         self.is_selecting = true;
         if event.modifiers.shift {
             self.select_to(self.index_for_mouse_position(event.position), cx);
@@ -319,6 +469,40 @@ impl TextInput {
     }
 }
 
+/// The start of the word before `at`.
+fn word_before(text: &str, at: usize) -> usize {
+    text[..at]
+        .unicode_word_indices()
+        .next_back()
+        .map_or(0, |(i, _)| i)
+}
+
+/// The start of the next word after `at`, as Windows does (on the Mac, the end of this one).
+fn word_after(text: &str, at: usize) -> usize {
+    let mut words = text.unicode_word_indices();
+    if cfg!(target_os = "macos") {
+        words
+            .find(|(i, w)| i + w.len() > at)
+            .map(|(i, w)| i + w.len())
+    } else {
+        words.find(|(i, _)| *i > at).map(|(i, _)| i)
+    }
+    .unwrap_or(text.len())
+}
+
+/// The word (or the space between two) under `at`.
+fn word_at(text: &str, at: usize) -> Range<usize> {
+    text.split_word_bound_indices()
+        .map(|(i, w)| i..i + w.len())
+        .find(|r| r.contains(&at))
+        .or_else(|| {
+            text.split_word_bound_indices()
+                .next_back()
+                .map(|(i, w)| i..i + w.len())
+        })
+        .unwrap_or(0..0)
+}
+
 impl EntityInputHandler for TextInput {
     fn text_for_range(
         &mut self,
@@ -366,10 +550,14 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        if !range.is_empty() || !new_text.is_empty() {
+            self.remember();
+        }
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
+        self.selection_reversed = false;
         self.marked_range.take();
         cx.emit(InputEvent::Changed);
         cx.notify();
@@ -640,10 +828,43 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .child(TextElement { input: cx.entity() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{word_after, word_at, word_before};
+
+    #[test]
+    fn moves_by_word() {
+        let text = "perché no, dai";
+        let no = text.find("no").unwrap();
+        let dai = text.find("dai").unwrap();
+        assert_eq!(word_before(text, text.len()), dai);
+        assert_eq!(word_before(text, dai), no);
+        assert_eq!(word_before(text, 0), 0);
+        assert_eq!(word_after(text, text.len()), text.len());
+        if !cfg!(target_os = "macos") {
+            assert_eq!(word_after(text, 0), no);
+            assert_eq!(word_after(text, no), dai);
+        }
+        assert_eq!(word_at(text, 2), 0..no - 1);
+        assert_eq!(word_at(text, text.len()), dai..text.len());
+        assert_eq!(word_at("", 0), 0..0);
     }
 }

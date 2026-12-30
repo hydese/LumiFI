@@ -145,7 +145,11 @@ impl LibraryWindow {
                         s.notify_user(
                             crate::tr!(
                                 "Non riesco ad aprire l'immagine: {error}",
-                                "Can't open the image: {error}"
+                                "Can't open the image: {error}",
+                                "Não foi possível abrir a imagem: {error}",
+                                "Impossible d'ouvrir l'image : {error}",
+                                "Das Bild lässt sich nicht öffnen: {error}",
+                                "No se puede abrir la imagen: {error}"
                             ),
                             cx,
                         )
@@ -205,7 +209,11 @@ impl LibraryWindow {
                         s.notify_user(
                             crate::tr!(
                                 "Spotify non ha salvato la playlist: {error}",
-                                "Spotify didn't save the playlist: {error}"
+                                "Spotify didn't save the playlist: {error}",
+                                "O Spotify não salvou a playlist: {error}",
+                                "Spotify n'a pas enregistré la playlist : {error}",
+                                "Spotify hat die Playlist nicht gespeichert: {error}",
+                                "Spotify no ha guardado la playlist: {error}"
                             ),
                             cx,
                         )

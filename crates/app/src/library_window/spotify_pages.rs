@@ -18,6 +18,7 @@ use super::{CONTENT_PAD, LibraryWindow, Page};
 use crate::queue_drag::TracksDrag;
 use crate::spotify::{self, Status, catalog, covers};
 use crate::theme::Theme;
+use crate::widgets::OneLine as _;
 use crate::widgets::icon;
 
 /// What a Spotify track list page says above its tracks.
@@ -63,6 +64,11 @@ fn count_text(n: usize) -> String {
 
 pub(super) fn cover_of(url: Option<&str>) -> Option<PathBuf> {
     url.and_then(covers::cover_path)
+}
+
+/// The same, big: for the picture at the top of a page.
+pub(super) fn large_cover_of(url: Option<&str>) -> Option<PathBuf> {
+    covers::cover_large(url?).0
 }
 
 /// "Riproduci" and "Casuale", the pill buttons of the design.
@@ -534,7 +540,7 @@ impl LibraryWindow {
                 kicker: crate::i18n::t("PLAYLIST DI SPOTIFY"),
                 title: playlist.name.clone(),
                 subtitle,
-                cover: cover_of(playlist.image.as_deref()),
+                cover: large_cover_of(playlist.image.as_deref()),
                 liked: false,
                 round: false,
                 playlist: Some((playlist.id.clone(), playlist.editable)),
@@ -581,7 +587,7 @@ impl LibraryWindow {
                 kicker: crate::i18n::t("ALBUM SU SPOTIFY"),
                 title: album.name.clone(),
                 subtitle,
-                cover: cover_of(album.image.as_deref()),
+                cover: large_cover_of(album.image.as_deref()),
                 liked: false,
                 round: false,
                 playlist: None,
@@ -622,9 +628,17 @@ impl LibraryWindow {
                 subtitle: if paths.is_empty() {
                     String::new()
                 } else {
-                    crate::tr!("Popolari · {}", "Popular · {}", count_text(paths.len()))
+                    crate::tr!(
+                        "Popolari · {}",
+                        "Popular · {}",
+                        "Populares · {}",
+                        "Populaires · {}",
+                        "Beliebt · {}",
+                        "Populares · {}",
+                        count_text(paths.len())
+                    )
                 },
-                cover: cover_of(artist.image.as_deref()),
+                cover: large_cover_of(artist.image.as_deref()),
                 liked: false,
                 round: true,
                 playlist: None,
@@ -757,7 +771,7 @@ impl LibraryWindow {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
+                            .one_line()
                             .child(album.name.clone()),
                     )
                     .child(
@@ -776,7 +790,7 @@ impl LibraryWindow {
                             div()
                                 .text_size(px(12.))
                                 .text_color(theme.muted)
-                                .truncate()
+                                .one_line()
                                 .child(album.artists.join(", "))
                                 .into_any_element()
                         },
@@ -829,7 +843,7 @@ impl LibraryWindow {
             .and_then(|c| c.user.as_ref().map(|u| u.id == username))
             .unwrap_or(false);
         let side = if compact { 140. } else { 184. };
-        let picture = match cover_of(page.image.as_deref()) {
+        let picture = match large_cover_of(page.image.as_deref()) {
             Some(path) => cover(Some(&path), Some(side), side / 2., theme),
             None => div()
                 .size(px(side))
@@ -1052,6 +1066,75 @@ impl LibraryWindow {
             .into_any_element()
     }
 
+    /// A person (a profile or an artist): round picture and name.
+    fn person_card(
+        p: &crate::spotify::catalog::Person,
+        card: f32,
+        theme: &Theme,
+        this: WeakEntity<Self>,
+    ) -> AnyElement {
+        let open = match p.uri.split(':').collect::<Vec<_>>()[..] {
+            [_, "artist", id] => Some(Page::SpArtist(id.to_owned())),
+            [_, "user", id] => Some(Page::SpUser(id.to_owned())),
+            _ => None,
+        };
+        let artist = matches!(open, Some(Page::SpArtist(_)));
+        div()
+            .id(SharedString::from(format!("person-{}", p.uri)))
+            .w(px(card))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .child(match cover_of(p.image.as_deref()) {
+                Some(path) => cover(Some(&path), Some(card), card / 2., theme),
+                None => div()
+                    .size(px(card))
+                    .flex_none()
+                    .rounded(px(card / 2.))
+                    .bg(theme.hover)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(card * 0.4))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.muted)
+                    .child(
+                        p.name
+                            .chars()
+                            .next()
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_default(),
+                    )
+                    .into_any_element(),
+            })
+            .child(
+                div()
+                    .max_w_full()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(p.name.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.muted)
+                    .child(if artist {
+                        crate::i18n::t("Artista")
+                    } else {
+                        crate::i18n::t("Profilo")
+                    }),
+            )
+            .on_click(move |_, _, cx| {
+                if let Some(page) = open.clone() {
+                    let _ = this.update(cx, |this, cx| this.go(page, cx));
+                }
+            })
+            .into_any_element()
+    }
+
     /// Who follows a user, or whom they follow: round pictures that open their pages.
     pub(super) fn render_sp_people(
         &mut self,
@@ -1076,9 +1159,25 @@ impl LibraryWindow {
             return self.sp_loading(theme, cx);
         };
         let title = if following {
-            crate::tr!("Seguiti da {}", "Followed by {}", name)
+            crate::tr!(
+                "Seguiti da {}",
+                "Followed by {}",
+                "Seguidos por {}",
+                "Suivis par {}",
+                "{} folgt",
+                "Seguidos por {}",
+                name
+            )
         } else {
-            crate::tr!("Follower di {}", "{}'s followers", name)
+            crate::tr!(
+                "Follower di {}",
+                "{}'s followers",
+                "Seguidores de {}",
+                "Abonnés de {}",
+                "Follower von {}",
+                "Seguidores de {}",
+                name
+            )
         };
         let header = page_header(
             title,
@@ -1089,73 +1188,17 @@ impl LibraryWindow {
         );
         let (columns, card) = self.grid_columns(window, compact);
         let this = cx.entity().downgrade();
-        let rows =
-            people.chunks(columns).map(|row| {
-                div()
-                    .px(px(CONTENT_PAD))
-                    .pb(px(22.))
-                    .flex()
-                    .gap(px(CARD_GAP))
-                    .children(row.iter().map(|p| {
-                        let open = match p.uri.split(':').collect::<Vec<_>>()[..] {
-                            [_, "artist", id] => Some(Page::SpArtist(id.to_owned())),
-                            [_, "user", id] => Some(Page::SpUser(id.to_owned())),
-                            _ => None,
-                        };
-                        let artist = matches!(open, Some(Page::SpArtist(_)));
-                        let this = this.clone();
-                        div()
-                            .id(SharedString::from(format!("person-{}", p.uri)))
-                            .w(px(card))
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(8.))
-                            .cursor_pointer()
-                            .child(match cover_of(p.image.as_deref()) {
-                                Some(path) => cover(Some(&path), Some(card), card / 2., theme),
-                                None => div()
-                                    .size(px(card))
-                                    .flex_none()
-                                    .rounded(px(card / 2.))
-                                    .bg(theme.hover)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(card * 0.4))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.muted)
-                                    .child(
-                                        p.name
-                                            .chars()
-                                            .next()
-                                            .map(|c| c.to_uppercase().to_string())
-                                            .unwrap_or_default(),
-                                    )
-                                    .into_any_element(),
-                            })
-                            .child(
-                                div()
-                                    .max_w_full()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(p.name.clone()),
-                            )
-                            .child(div().text_size(px(12.)).text_color(theme.muted).child(
-                                if artist {
-                                    crate::i18n::t("Artista")
-                                } else {
-                                    crate::i18n::t("Profilo")
-                                },
-                            ))
-                            .on_click(move |_, _, cx| {
-                                if let Some(page) = open.clone() {
-                                    let _ = this.update(cx, |this, cx| this.go(page, cx));
-                                }
-                            })
-                    }))
-            });
+        let rows = people.chunks(columns).map(|row| {
+            div()
+                .px(px(CONTENT_PAD))
+                .pb(px(22.))
+                .flex()
+                .gap(px(CARD_GAP))
+                .children(
+                    row.iter()
+                        .map(|p| Self::person_card(p, card, theme, this.clone())),
+                )
+        });
         div()
             .flex_1()
             .min_h_0()
@@ -1177,7 +1220,12 @@ impl LibraryWindow {
                                 .child(crate::i18n::t("Nessuno da mostrare.")),
                         )
                     })
-                    .children(rows),
+                    .children(super::parts::only_near(
+                        "sp-people",
+                        &crate::library_window::autoscroll::keyed("sp-people"),
+                        window,
+                        rows.map(|r| r.into_any_element()).collect(),
+                    )),
             )
             .into_any_element()
     }
@@ -1282,7 +1330,7 @@ impl LibraryWindow {
                     .w_full()
                     .text_center()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
+                    .one_line()
                     .child(artist.name.clone()),
             )
             .on_click(move |_, _, cx| {
@@ -1406,6 +1454,7 @@ impl LibraryWindow {
             && found.albums.is_empty()
             && found.artists.is_empty()
             && found.playlists.is_empty()
+            && found.people.is_empty()
         {
             return None;
         }
@@ -1533,6 +1582,20 @@ impl LibraryWindow {
                             .map(|id| Self::sp_playlist_card(id, 120., &theme_copy, this.clone())),
                     ))
                 })
+                .when(!found.people.is_empty(), |d| {
+                    d.child(section(crate::i18n::t("PROFILI")))
+                        .child(super::parts::carousel(
+                            "sp-found-people",
+                            0.,
+                            110.,
+                            this.clone(),
+                            &theme_copy,
+                            found
+                                .people
+                                .iter()
+                                .map(|p| Self::person_card(p, 110., &theme_copy, this.clone())),
+                        ))
+                })
                 .into_any_element(),
         )
     }
@@ -1565,7 +1628,7 @@ impl LibraryWindow {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
+                    .one_line()
                     .child(playlist.name.clone()),
             )
             .child(super::parts::owner_link(

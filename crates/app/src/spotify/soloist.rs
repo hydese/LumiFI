@@ -4,8 +4,9 @@
 //! LumiFi looks after it: it downloads it from Spotify when the user says so in the guide (the
 //! terms don't allow shipping it), starts it hidden, stops it on the way out and downloads it
 //! again when its build expires (every 90 days). Soloist shows up as a Spotify Connect device and
-//! LumiFi sends it the music like to any other (see `connect`); its local WebSocket is only used
-//! to know whether it is linked to the account.
+//! LumiFi sends it lists of music like to any other (see `connect`). The buttons, the volume and
+//! the jam go through its local WebSocket instead: it answers at once, without Spotify's servers
+//! in between, and says exactly where the music is.
 //!
 //! The user brings two things, once: their own API key, from Spotify's page, and the first link,
 //! picking the device in the Spotify app. Accounts that play inside LumiFi never get here.
@@ -92,6 +93,78 @@ struct Shared {
     /// Goes up at every start and stop: a supervisor with an older number gives up.
     turn: u64,
     child: Option<Child>,
+    /// Commands to its WebSocket, while the line is open.
+    line: Option<tokio::sync::mpsc::UnboundedSender<serde_json::Value>>,
+    /// What it says it is playing, while the line is open.
+    live: Option<Live>,
+}
+
+/// What Soloist itself says it is playing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Live {
+    /// It is the account's active device.
+    pub active: bool,
+    pub track: Option<String>,
+    pub paused: bool,
+    /// The position moves: false while paused and while it is still buffering.
+    pub moving: bool,
+    /// Position at `at_ms` (this computer's clock, ms since 1970).
+    pub position_ms: i64,
+    pub at_ms: i64,
+    pub duration_ms: i64,
+    pub shuffle: bool,
+    /// 0 to 1.
+    pub volume: f32,
+}
+
+impl Live {
+    /// Takes in one of its messages. True when only a full snapshot tells the rest.
+    fn hear(&mut self, message: &serde_json::Value) -> bool {
+        let status = |live: &mut Live, status: &serde_json::Value| {
+            if let Some(status) = status.as_str() {
+                live.paused = !matches!(status, "playing" | "buffering");
+            }
+        };
+        let position = |live: &mut Live, position: &serde_json::Value| {
+            if let Some(ms) = position["position_ms"].as_f64() {
+                live.position_ms = ms as i64;
+                live.at_ms = position["timestamp_ms"].as_f64().unwrap_or(0.) as i64;
+                live.moving = position["speed"].as_f64().unwrap_or(0.) > 0.;
+            }
+        };
+        let item = |live: &mut Live, item: &serde_json::Value| {
+            live.track = item["uri"]
+                .as_str()
+                .and_then(|u| u.strip_prefix("spotify:track:"))
+                .map(str::to_owned);
+            live.duration_ms = item["decorations"]["playback"]["duration_ms"]
+                .as_f64()
+                .unwrap_or(0.) as i64;
+        };
+        if let Some(active) = message["is_active"].as_bool() {
+            self.active = active;
+        }
+        if let Some(volume) = message["volume"].as_f64() {
+            self.volume = (volume / 100.).clamp(0., 1.) as f32;
+        }
+        match message["type"].as_str().unwrap_or_default() {
+            "playback_state" => {
+                status(self, &message["status"]);
+                item(self, &message["item"]);
+                position(self, &message["position"]);
+                self.shuffle = message["options"]["shuffle"].as_bool().unwrap_or(false);
+            }
+            "position_sync" => position(self, &message["position"]),
+            "playback_changed" => status(self, &message["status"]),
+            "options_changed" => {
+                self.shuffle = message["options"]["shuffle"].as_bool().unwrap_or(false);
+            }
+            // The new track's position comes with the snapshot.
+            "track_changed" | "device_changed" => return true,
+            _ => {}
+        }
+        false
+    }
 }
 
 static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
@@ -103,6 +176,8 @@ static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
         phase: Phase::Off,
         turn: 0,
         child: None,
+        line: None,
+        live: None,
     })
 });
 
@@ -256,6 +331,33 @@ pub fn device() -> Option<connect::Remote> {
     connect::devices().into_iter().find(|d| d.name == name)
 }
 
+/// What it plays, from its own mouth; `None` while the line to it is closed.
+pub fn live() -> Option<Live> {
+    shared().live.clone()
+}
+
+/// Sends a command straight to it. False when the line is closed (Spotify Connect remains).
+pub fn command(name: &str, fields: serde_json::Value) -> bool {
+    let mut command = serde_json::json!({ "type": "command", "command": name });
+    if let (Some(command), Some(fields)) = (command.as_object_mut(), fields.as_object()) {
+        for (k, v) in fields {
+            command.insert(k.clone(), v.clone());
+        }
+    }
+    shared()
+        .line
+        .as_ref()
+        .is_some_and(|line| line.send(command).is_ok())
+}
+
+/// Shows at once what was just asked of it; its answer follows in a moment.
+pub fn expect(change: impl FnOnce(&mut Live)) {
+    if let Some(live) = shared().live.as_mut() {
+        change(live);
+    }
+    super::changed();
+}
+
 /// The music is on Soloist, that is on this computer.
 pub fn is_playing() -> bool {
     device().is_some_and(|mine| {
@@ -328,6 +430,8 @@ pub fn stop() {
         let mut s = shared();
         s.turn += 1;
         s.phase = Phase::Off;
+        s.line = None;
+        s.live = None;
         s.child.take()
     };
     if let Some(mut child) = child {
@@ -532,18 +636,67 @@ struct Told {
     logged_in: bool,
 }
 
-/// Listens to Soloist's WebSocket: is it linked to the account?
+/// The line to Soloist's WebSocket: whether it is linked to the account, what it plays, and the
+/// commands to it.
 async fn follow(turn: u64, port: u16) {
     let url = format!("ws://127.0.0.1:{port}/");
     while current(turn) {
         if let Ok((mut socket, _)) = tokio_tungstenite::connect_async(url.as_str()).await {
             let ask = r#"{"type":"command","command":"get_auth_state"}"#;
             let _ = socket.send(Message::text(ask)).await;
-            while let Some(Ok(message)) = socket.next().await {
+            let (line, mut commands) = tokio::sync::mpsc::unbounded_channel();
+            {
+                let mut s = shared();
+                if s.turn != turn {
+                    return;
+                }
+                s.line = Some(line);
+            }
+            loop {
+                let message = tokio::select! {
+                    message = socket.next() => match message {
+                        Some(Ok(message)) => message,
+                        _ => break,
+                    },
+                    command = commands.recv() => {
+                        let Some(command) = command else { break };
+                        if socket.send(Message::text(command.to_string())).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                };
                 let Message::Text(text) = message else {
                     continue;
                 };
-                let Ok(told) = serde_json::from_str::<Told>(&text) else {
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                if value["type"] == "error" {
+                    log::info!("soloist: refused a command: {}", value["message"]);
+                    continue;
+                }
+                let (ask_all, news) = {
+                    let mut s = shared();
+                    if s.turn != turn {
+                        return;
+                    }
+                    let live = s.live.get_or_insert_with(|| Live {
+                        paused: true,
+                        ..Default::default()
+                    });
+                    let before = live.clone();
+                    let ask_all = live.hear(&value);
+                    (ask_all, *live != before)
+                };
+                if news {
+                    super::changed();
+                }
+                if ask_all {
+                    let ask = r#"{"type":"command","command":"get_state"}"#;
+                    let _ = socket.send(Message::text(ask)).await;
+                }
+                let Ok(told) = serde_json::from_value::<Told>(value) else {
                     continue;
                 };
                 if told.kind != "auth_state" {
@@ -561,6 +714,11 @@ async fn follow(turn: u64, port: u16) {
                     log::info!("soloist: linked to the account");
                     change_setup(|s| s.linked = true);
                 }
+            }
+            let mut s = shared();
+            if s.turn == turn {
+                s.line = None;
+                s.live = None;
             }
         }
         tokio::time::sleep(Duration::from_millis(400)).await;

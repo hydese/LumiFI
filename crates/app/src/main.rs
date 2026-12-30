@@ -6,6 +6,7 @@
 mod actions;
 mod assets;
 mod eq_panel;
+mod frames;
 mod handoff;
 mod history;
 mod i18n;
@@ -102,6 +103,7 @@ fn main() {
         theme::install_fonts(cx);
         let mut settings = Settings::load();
         i18n::apply(&settings.language);
+        widgets::set_plain(settings.performance);
         // The square mini player is now a skin that comes with LumiFi: whoever used it keeps it.
         skin::install_bundled();
         if settings.mini_style == settings::MiniStyle::Square
@@ -122,7 +124,14 @@ fn main() {
         // The equalizer and ReplayGain follow the settings while the music plays.
         let audio = playback.clone();
         cx.observe(&settings_model, move |settings, cx| {
-            i18n::apply(&settings.read(cx).value.language);
+            let before = i18n::current();
+            let value = &settings.read(cx).value;
+            i18n::apply(&value.language);
+            widgets::set_plain(value.performance);
+            // Spotify names the Home's rows in the language it is asked in.
+            if i18n::current() != before {
+                spotify::spotify(cx).update(cx, |s, cx| s.sync(cx));
+            }
             audio.update(cx, |p, cx| p.settings_changed(cx));
         })
         .detach();

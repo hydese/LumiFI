@@ -32,6 +32,8 @@ pub struct NowPlaying {
     /// "Artist · Album", or the folder name when the file has no tags.
     pub subtitle: SharedString,
     pub cover: Option<Arc<Image>>,
+    /// The cover is the big one: no sharper one to wait for.
+    pub sharp: bool,
     pub duration: Option<Duration>,
     /// "FLAC · 24/96", "MP3 · 44,1 kHz".
     pub quality: SharedString,
@@ -79,6 +81,8 @@ pub struct Playback {
     saved_position: Duration,
     /// A Spotify track being opened in the background: it starts when ready.
     pending: Option<PathBuf>,
+    /// The place it opens at: asked twice for the same one, it opens once.
+    pending_at: Duration,
     _pending: Option<Task<()>>,
     /// Another device is commanding LumiFi, or LumiFi is being stopped: the controls act here,
     /// never on the device that has the music.
@@ -175,6 +179,7 @@ impl Playback {
             before_jam: None,
             saved_position: Duration::ZERO,
             pending: None,
+            pending_at: Duration::ZERO,
             _pending: None,
             here: false,
             parked: None,
@@ -354,7 +359,9 @@ impl Playback {
         self.cover_ticks = self.cover_ticks.wrapping_add(1);
         let stale = match (&shown, &path) {
             (Some(now), Some(path)) => {
-                &now.path != path || (now.cover.is_none() && self.cover_ticks.is_multiple_of(4))
+                &now.path != path
+                    || ((now.cover.is_none() || (!now.sharp && has_large_cover(path)))
+                        && self.cover_ticks.is_multiple_of(4))
             }
             (None, Some(_)) => true,
             (_, None) => false,
@@ -490,6 +497,17 @@ impl Playback {
     /// Another device is playing Spotify and LumiFi has no music of its own going: the buttons
     /// go to that device.
     pub fn controls_remote(&self) -> bool {
+        // In a jam only Soloist counts, playing the jam's track: what the phone does is not
+        // the jam.
+        if self.before_jam.is_some() {
+            return !self.here
+                && crate::spotify::soloist::takes_over()
+                && crate::spotify::connect::in_charge().is_some_and(|(device, now)| {
+                    crate::spotify::soloist::device().is_some_and(|mine| mine.id == device.id)
+                        && now.track.as_deref()
+                            == self.current_path().and_then(crate::spotify::track_id)
+                });
+        }
         !self.here
             && crate::spotify::connect::in_charge().is_some()
             && self.current_path().is_none_or(|p| {
@@ -530,10 +548,17 @@ impl Playback {
         let Some(now) = self.now.as_ref() else {
             return;
         };
-        if now.cover.is_some() || !crate::spotify::is_spotify(&now.path) {
+        if (now.cover.is_some() && now.sharp) || !crate::spotify::is_spotify(&now.path) {
             return;
         }
-        let Some(file) = crate::spotify::describe(&now.path).and_then(|d| d.cover) else {
+        let Some(d) = crate::spotify::describe_large(&now.path) else {
+            return;
+        };
+        // The small one is there already: only the big one is news.
+        if now.cover.is_some() && !d.sharp {
+            return;
+        }
+        let Some(file) = d.cover else {
             return;
         };
         let cover = std::fs::read(file).ok().and_then(|data| {
@@ -543,7 +568,10 @@ impl Playback {
             })
         });
         if let (Some(cover), Some(now)) = (cover, self.now.as_mut()) {
-            now.cover = Some(cover);
+            now.sharp = d.sharp;
+            if let Some(old) = now.cover.replace(cover) {
+                old.remove_asset(cx);
+            }
             cx.notify();
         }
     }
@@ -555,6 +583,11 @@ impl Playback {
 
     /// Opens `path` at `start`. Keeps the player paused when `play` is false.
     fn load(&mut self, path: &Path, start: Duration, play: bool, cx: &mut Context<Self>) {
+        if self.pending.as_deref() == Some(path) && self.pending_at == start {
+            self.paused = !play;
+            cx.notify();
+            return;
+        }
         log::info!("load {} at {:?} (play: {play})", path.display(), start);
         self.parked = None;
         // Spotify: open it in the background, up to its place (it all needs the network, and the
@@ -577,12 +610,16 @@ impl Playback {
                 return;
             }
             self.pending = Some(path.to_path_buf());
+            self.pending_at = start;
             let wanted = path.to_path_buf();
+            // The device chosen in the settings counts for the output opened ahead.
+            self.apply_audio_settings(cx);
             let job = {
                 let path = wanted.clone();
+                let plan = self.engine.output_plan();
                 cx.background_spawn(async move {
                     crate::spotify::stream::prepare(&path)?;
-                    anyhow::Ok(Engine::open(&path, start)?)
+                    anyhow::Ok(Engine::open_with(&path, start, &plan)?)
                 })
             };
             self._pending = Some(cx.spawn(async move |this, cx| {
@@ -648,7 +685,7 @@ impl Playback {
         if self.before_jam.is_some() {
             self.error = Some(
                 crate::i18n::t(
-                    "In un Jam si sente solo ciò che suona dentro LumiFi, e Spotify non lo permette a questo account.",
+                    "Spotify non lascia suonare LumiFi con questo account: per sentire la Jam configura Soloist, da Impostazioni › Servizi.",
                 )
                 .into(),
             );
@@ -690,9 +727,21 @@ impl Playback {
                     Some(d) => crate::tr!(
                         "Non riesco a suonare «{}»: {error}",
                         "Can't play “{}”: {error}",
+                        "Não foi possível tocar “{}”: {error}",
+                        "Impossible de lire « {} » : {error}",
+                        "„{}“ lässt sich nicht abspielen: {error}",
+                        "No se puede reproducir «{}»: {error}",
                         d.title
                     ),
-                    None => crate::tr!("Non riesco a suonare {}", "Can't play {}", file_name(path)),
+                    None => crate::tr!(
+                        "Non riesco a suonare {}",
+                        "Can't play {}",
+                        "Não foi possível tocar {}",
+                        "Impossible de lire {}",
+                        "{} lässt sich nicht abspielen",
+                        "No se puede reproducir {}",
+                        file_name(path)
+                    ),
                 }));
                 self.engine.clear();
                 self.loaded = false;
@@ -713,6 +762,10 @@ impl Playback {
         };
         self.engine.set_device(settings.output_device.clone());
         self.engine.set_replaygain(settings.replaygain.engine());
+        self.engine.set_match_rate(settings.match_rate);
+        // A fade between songs needs one to follow the other in the same stream.
+        self.engine
+            .set_gapless(settings.gapless || settings.crossfade > 0);
         self.engine
             .set_crossfade(std::time::Duration::from_secs(u64::from(
                 settings.crossfade,
@@ -752,7 +805,10 @@ impl Playback {
         }
         // The next few Spotify tracks open ahead (key and first bytes), so the next one follows
         // without a gap and skipping a couple in a row still starts at once.
-        let ahead: Vec<PathBuf> = {
+        // Not for the accounts Spotify refuses: every try would wait for the same answer.
+        let ahead: Vec<PathBuf> = if crate::spotify::soloist::takes_over() {
+            Vec::new()
+        } else {
             let (list, position) = self.queue.upcoming();
             list.iter()
                 .skip(position + 1)
@@ -1310,6 +1366,11 @@ impl Playback {
         self.loaded = false;
         self.paused = true;
         self.gapless_next = None;
+        // Soloist stops with the jam, and Play starts the user's own queue again.
+        if crate::spotify::soloist::takes_over() {
+            crate::spotify::soloist::command("pause", serde_json::json!({}));
+            crate::spotify::connect::choose(None);
+        }
         if self.queue.restore(before.queue)
             && let Some(path) = self.queue.current().map(Path::to_path_buf)
         {
@@ -1339,6 +1400,19 @@ impl Playback {
     /// reaches that point.
     pub fn jam_open(&mut self, path: &Path, position: Duration, cx: &mut Context<Self>) {
         self.load(path, position, false, cx);
+    }
+
+    /// The jam's track when Soloist plays it: shown here, not opened.
+    pub fn jam_show(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.pending = None;
+        self._pending = None;
+        self.engine.clear();
+        self.loaded = false;
+        self.paused = true;
+        self.parked = None;
+        self.error = None;
+        self.set_now(describe_remote(path), cx);
+        cx.notify();
     }
 
     /// Plays a hair faster or slower, so the jam stays in step (see `Engine::set_nudge`).
@@ -1403,6 +1477,7 @@ fn describe(loaded: &Loaded) -> NowPlaying {
         lyrics: tags.lyrics.clone(),
         subtitle: subtitle.into(),
         cover: loaded.artwork.as_ref().and_then(cover_image),
+        sharp: true,
         duration: loaded.info.duration(),
         quality: quality(&loaded.info).into(),
     }
@@ -1481,7 +1556,7 @@ fn file_name(path: &Path) -> String {
 /// What the windows show for a Spotify track while it opens (and after a gapless switch), from
 /// what the library knows about it.
 fn describe_remote(path: &Path) -> Option<NowPlaying> {
-    let d = crate::spotify::describe(path)?;
+    let d = crate::spotify::describe_large(path)?;
     let cover = d
         .cover
         .as_ref()
@@ -1505,7 +1580,13 @@ fn describe_remote(path: &Path) -> Option<NowPlaying> {
         lyrics: None,
         subtitle: subtitle.into(),
         cover,
+        sharp: d.sharp,
         duration: d.duration,
         quality: crate::i18n::t("Spotify").into(),
     })
+}
+
+/// The big cover of a Spotify track is on disk.
+fn has_large_cover(path: &Path) -> bool {
+    crate::spotify::describe_large(path).is_some_and(|d| d.sharp)
 }

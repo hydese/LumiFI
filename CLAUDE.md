@@ -23,7 +23,7 @@ lì.
 1. **"Non fare niente" / "segna" / "aspetta" / "parlami"** = solo parlare o prendere nota, NON
    toccare codice. Si parte solo quando Leo dice di partire ("falla", "inizia", "parti").
 2. **Build/release solo quando Leo dice "builda"** (o "buildalo", "fai builda da git").
-3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.16.0-beta**, uscita il 13 dicembre). La release vera è
+3. Versioni: **"Beta 0.X"**, in Cargo `0.X.0-beta` (oggi **0.17.0-beta**, uscita il 30 dicembre). La release vera è
    solo la 1.0. Il numero si alza quando si fa la release.
 4. Le release pubblicano **solo l'installer** NSIS (`LumiFi-Setup-windows-x64.exe` + `.sha256`),
    mai un exe portable.
@@ -87,7 +87,8 @@ La forma delle finestre (SetWindowRgn) è solo Windows: lì va guardata sul PC d
 
 ## Com'è fatto
 
-Rust, workspace con tre crate. UI con **gpui 0.2.2** (da crates.io).
+Rust, workspace con tre crate. UI con **gpui 0.2.2** (copia nostra in `patches/gpui-0.2.2`: angoli con la
+curva di Apple, cambiati negli shader di Windows, Mac e Linux).
 
 - `crates/engine` — motore audio: Symphonia (decodifica), cpal (uscita sempre aperta), rtrb.
   `engine.rs`: thread di decodifica, gapless, **crossfade** (equal-power, impostazione 0–12 s),
@@ -111,7 +112,7 @@ Rust, workspace con tre crate. UI con **gpui 0.2.2** (da crates.io).
     `devices_menu.rs` (Connect), `glow.rs` (colore della copertina: colori più vivi, due ai lati,
     immagine sfocata calcolata una volta per brano + dissolvenza 0,5 s; `colours()` per i
     gradienti), `overlays.rs` (benvenuto, aggiornamenti).
-  - `mini_player.rs` il mini player = **striscia a pillola 500×72** (C2, vedi sotto); il vecchio
+  - `mini_player.rs` il mini player = **striscia 560×72** con angoli da 24 (`STRIP_RADIUS`, come la barra del player); il vecchio
     quadrato è diventato la skin inclusa `skins/quadrato`. `mini_menu.rs` (menu tasto destro e
     menu "⋯"), `strip_queue.rs` (coda agganciata alla striscia — DA RIFARE), `eq_panel.rs`.
   - Skin: `skin.rs` (formato `.lumiskin` = zip con `skin.json`, vedi `docs/SKINS.md`;
@@ -125,9 +126,11 @@ Rust, workspace con tre crate. UI con **gpui 0.2.2** (da crates.io).
   - `lyrics.rs` (LRC, anche con i tempi per parola), `updates.rs`, `whatsnew.rs`, `widgets.rs`,
     `text_input.rs`.
 
-## Stato (9 dicembre 2026)
+## Stato (30 dicembre 2026)
 
-Ultima release: **Beta 0.16** (`v0.16.0-beta`, pulizia; tutto in `docs/SPECIFICHE.md`): risultati veloci sotto la ricerca (`library_window/search_suggest.rs`), Invio apre tutti i risultati, indietro torna alla ricerca; pausa da sola spostandosi nei brani Spotify (`seek_to` mentre il brano si riapriva); un solo LumiFi (`handoff.rs`: la seconda copia lascia `lumifi://show` e si chiude); il bianco è un colore nell'algoritmo (`glow::Tone::White`, niente più player chiaro a parte); alone dell'accento attorno al play (`widgets::accent_halo`); zoom della libreria (`zoom.rs`: nella libreria `px()` è in rem, `settings.zoom`, Ctrl +/−/0); scorrimento con la rotella premuta (`library_window/autoscroll.rs`, le aree scorrevoli si registrano con `autoscroll::shown/keyed`).
+Ultima release: **Beta 0.17** (`v0.17.0-beta`, "sistemare"; tutto in fondo a `docs/SPECIFICHE.md`): coda e cronologia in una lista sola (`queue_list.rs`), Jam in un riquadro suo e anche con Soloist, sei lingue (`tr!` vuole sei testi), tema personalizzato e modalità prestazioni, curve di Apple (gpui in `patches/`), scorrimento più fluido. Da provare: Jam e Soloist con Giulio, curve su un Mac vero, Home di Spotify nelle altre lingue. Prossima: 0.18 (editor delle skin, tag e copertine, brani consigliati).
+
+Prima: **Beta 0.16** (`v0.16.0-beta`, pulizia; tutto in `docs/SPECIFICHE.md`): risultati veloci sotto la ricerca (`library_window/search_suggest.rs`), Invio apre tutti i risultati, indietro torna alla ricerca; pausa da sola spostandosi nei brani Spotify (`seek_to` mentre il brano si riapriva); un solo LumiFi (`handoff.rs`: la seconda copia lascia `lumifi://show` e si chiude); il bianco è un colore nell'algoritmo (`glow::Tone::White`, niente più player chiaro a parte); alone dell'accento attorno al play (`widgets::accent_halo`); zoom della libreria (`zoom.rs`: nella libreria `px()` è in rem, `settings.zoom`, Ctrl +/−/0); scorrimento con la rotella premuta (`library_window/autoscroll.rs`, le aree scorrevoli si registrano con `autoscroll::shown/keyed`).
 
 Prima: **Beta 0.15.4** (`v0.15.4-beta`): aggiornamento automatico anche su Mac (`updates.rs`, modulo `mac`; non ancora provato su un Mac vero); la barra del player prende i colori della copertina come la striscia (disattivabile, `bar_colour`); con copertine bianche o grigio chiaro il player (barra, striscia, coda) diventa chiaro con sfumatura bianca (`glow::light_now`, `Theme::for_player`, `LIGHT_BASE`); visto a schermo su Windows. Prima, 0.15.3: la striscia e il player seguono Soloist (brano, comandi subito, volume), tasti multimediali del Mac (`media_keys.rs`). Da provare sul Mac con l'account bloccato. Prima, 0.15.2: barra del player davvero al centro. Prima, 0.15.1: Soloist per gli account bloccati, benvenuto nuovo, correzioni Mac. Visti a schermo su Windows (benvenuto, guida di Soloist con stati finti, player, striscia, coda, menu); da provare: Soloist vero con un account bloccato e tutto il Mac.
 

@@ -30,7 +30,7 @@ use librespot_protocol::player::{ContextPlayerOptions, PlayerState, ProvidedTrac
 use protobuf::{EnumOrUnknown, Message as _, MessageField};
 use tokio::sync::mpsc;
 
-use super::{core, internal, track_path};
+use super::{core, internal, soloist, track_path};
 
 const NAME: &str = "LumiFi";
 const VOLUME_STEPS: i32 = 64;
@@ -85,6 +85,8 @@ pub struct RemoteNow {
     pub at_ms: i64,
     pub duration_ms: i64,
     pub shuffle: bool,
+    /// Playing, but still buffering: the position waits.
+    pub waiting: bool,
 }
 
 impl RemoteNow {
@@ -96,8 +98,10 @@ impl RemoteNow {
     }
 
     pub fn position_now_ms(&self) -> i64 {
-        if self.paused {
+        if self.paused || self.waiting {
             self.position_ms
+        } else if self.duration_ms <= 0 {
+            self.position_ms + now_ms() - self.at_ms
         } else {
             (self.position_ms + now_ms() - self.at_ms).min(self.duration_ms.max(0))
         }
@@ -317,8 +321,42 @@ pub fn devices() -> Vec<Remote> {
     shared().devices.clone()
 }
 
+/// Soloist, when it has the account's music and its own line is open: what it says itself is
+/// newer and more exact than what comes back from Spotify's servers.
+fn soloist_now() -> Option<(Remote, RemoteNow)> {
+    let live = soloist::live().filter(|l| l.active)?;
+    let mut device = soloist::device()?;
+    device.volume = live.volume;
+    let now = RemoteNow {
+        device: device.id.clone(),
+        track: live.track,
+        paused: live.paused,
+        position_ms: live.position_ms,
+        at_ms: live.at_ms,
+        duration_ms: live.duration_ms,
+        shuffle: live.shuffle,
+        waiting: !live.moving,
+    };
+    Some((device, now))
+}
+
+/// Sends a button straight to Soloist, when it is the device in charge.
+fn to_soloist(name: &str, fields: serde_json::Value) -> bool {
+    let ours = soloist_now()
+        .is_some_and(|(mine, _)| in_charge().is_some_and(|(device, _)| device.id == mine.id));
+    ours && soloist::command(name, fields)
+}
+
+/// The device LumiFi's buttons go to, even when it is paused.
+pub fn choose(device: Option<&str>) {
+    shared().chosen = device.map(str::to_owned);
+}
+
 /// The device playing now, if it isn't LumiFi.
 pub fn remote_now() -> Option<(Remote, RemoteNow)> {
+    if let Some(now) = soloist_now() {
+        return Some(now);
+    }
     let s = shared();
     let now = s.remote.clone()?;
     let device = s.devices.iter().find(|d| d.id == now.device)?.clone();
@@ -387,6 +425,16 @@ fn show_asked(change: impl FnOnce(&mut Asked, &mut RemoteNow)) {
 }
 
 pub fn remote_pause() -> anyhow::Result<()> {
+    if to_soloist("pause", serde_json::json!({})) {
+        soloist::expect(|live| {
+            if live.moving {
+                live.position_ms += now_ms() - live.at_ms;
+            }
+            live.paused = true;
+            live.moving = false;
+        });
+        return Ok(());
+    }
     to_remote(command("pause", serde_json::json!({})))?;
     show_asked(|asked, remote| {
         remote.set_paused(true);
@@ -396,6 +444,10 @@ pub fn remote_pause() -> anyhow::Result<()> {
 }
 
 pub fn remote_resume() -> anyhow::Result<()> {
+    if to_soloist("play", serde_json::json!({})) {
+        soloist::expect(|live| live.paused = false);
+        return Ok(());
+    }
     to_remote(command("resume", serde_json::json!({})))?;
     show_asked(|asked, remote| {
         remote.set_paused(false);
@@ -405,14 +457,27 @@ pub fn remote_resume() -> anyhow::Result<()> {
 }
 
 pub fn remote_next() -> anyhow::Result<()> {
+    if to_soloist("skip_next", serde_json::json!({})) {
+        return Ok(());
+    }
     to_remote(command("skip_next", serde_json::json!({})))
 }
 
 pub fn remote_previous() -> anyhow::Result<()> {
+    if to_soloist("skip_prev", serde_json::json!({})) {
+        return Ok(());
+    }
     to_remote(command("skip_prev", serde_json::json!({})))
 }
 
 pub fn remote_seek(ms: u64) -> anyhow::Result<()> {
+    if to_soloist("seek", serde_json::json!({ "position_ms": ms })) {
+        soloist::expect(|live| {
+            live.position_ms = ms as i64;
+            live.at_ms = now_ms();
+        });
+        return Ok(());
+    }
     to_remote(command("seek_to", serde_json::json!({ "value": ms })))?;
     show_asked(|asked, remote| {
         let at = now_ms();
@@ -424,6 +489,10 @@ pub fn remote_seek(ms: u64) -> anyhow::Result<()> {
 }
 
 pub fn remote_shuffle(on: bool) -> anyhow::Result<()> {
+    if to_soloist("set_shuffle", serde_json::json!({ "enabled": on })) {
+        soloist::expect(|live| live.shuffle = on);
+        return Ok(());
+    }
     to_remote(command(
         "set_shuffling_context",
         serde_json::json!({ "value": on }),
@@ -436,6 +505,11 @@ pub fn remote_shuffle(on: bool) -> anyhow::Result<()> {
 }
 
 pub fn remote_volume(volume: f32) -> anyhow::Result<()> {
+    let percent = (volume.clamp(0., 1.) * 100.).round() as i64;
+    if to_soloist("set_volume", serde_json::json!({ "volume": percent })) {
+        soloist::expect(|live| live.volume = percent as f32 / 100.);
+        return Ok(());
+    }
     let to = in_charge()
         .map(|(d, _)| d.id)
         .ok_or_else(|| anyhow!("nessun dispositivo sta suonando"))?;
@@ -685,6 +759,7 @@ fn apply_cluster(cluster: &Cluster, me: &str, we_were_active: bool) -> bool {
                 },
                 duration_ms: state.duration,
                 shuffle: state.options.as_ref().is_some_and(|o| o.shuffling_context),
+                waiting: false,
             })
         });
     let mut remote = remote;
@@ -1058,7 +1133,11 @@ async fn sender(session: Session, me: String, mut out: mpsc::UnboundedReceiver<O
                     log::warn!("spotify connect: command to {to}: {error:#}");
                     super::connect_failed(crate::tr!(
                         "Il dispositivo non ha risposto: {error}",
-                        "The device did not answer: {error}"
+                        "The device did not answer: {error}",
+                        "O dispositivo não respondeu: {error}",
+                        "L'appareil n'a pas répondu : {error}",
+                        "Das Gerät hat nicht geantwortet: {error}",
+                        "El dispositivo no ha respondido: {error}"
                     ));
                 }
             }
@@ -1068,7 +1147,11 @@ async fn sender(session: Session, me: String, mut out: mpsc::UnboundedReceiver<O
                     log::warn!("spotify connect: transfer to {to}: {error:#}");
                     super::connect_failed(crate::tr!(
                         "Non riesco a passare la musica a quel dispositivo: {error}",
-                        "Can't move the music to that device: {error}"
+                        "Can't move the music to that device: {error}",
+                        "Não foi possível passar a música para esse dispositivo: {error}",
+                        "Impossible de transférer la musique vers cet appareil : {error}",
+                        "Die Musik lässt sich nicht auf dieses Gerät verschieben: {error}",
+                        "No se puede pasar la música a ese dispositivo: {error}"
                     ));
                 }
             }

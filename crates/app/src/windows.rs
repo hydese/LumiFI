@@ -219,6 +219,15 @@ pub fn close_library(window: &mut gpui::Window, cx: &mut App) -> bool {
 /// Mini player ⇄ library. The new window opens before the old one closes, so LumiFi never has
 /// no player window (which would quit it).
 pub fn toggle_library(cx: &mut App) {
+    let began = std::time::Instant::now();
+    switch_windows(cx);
+    // Long enough to be seen: worth knowing when someone says it lags.
+    if began.elapsed().as_millis() > 150 {
+        log::info!("library ⇄ mini player took {:?}", began.elapsed());
+    }
+}
+
+fn switch_windows(cx: &mut App) {
     windows(cx).back_to_mini = false;
     let library = windows(cx).library.take();
     if let Some(handle) = library

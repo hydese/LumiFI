@@ -14,6 +14,7 @@ use super::spotify_pages::cover_of;
 use super::{CONTENT_PAD, LibraryWindow, Page};
 use crate::spotify::{self, catalog};
 use crate::theme::Theme;
+use crate::widgets::OneLine as _;
 use crate::widgets::icon;
 
 /// How many tiles the recently played block shows.
@@ -98,7 +99,7 @@ impl LibraryWindow {
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
-                    .truncate()
+                    .one_line()
                     .child(crate::i18n::t("Tutte le playlist")),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.go(Page::SpPlaylists, cx)))
@@ -202,7 +203,7 @@ impl LibraryWindow {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
+                            .one_line()
                             .child(track.title.clone()),
                     )
                     .child(match crate::spotify::artists_of(&path) {
@@ -216,7 +217,7 @@ impl LibraryWindow {
                         None => div()
                             .text_size(px(12.))
                             .text_color(theme.muted)
-                            .truncate()
+                            .one_line()
                             .child(track.artists.join(", "))
                             .into_any_element(),
                     }),
@@ -312,6 +313,7 @@ impl LibraryWindow {
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .rounded(px(14.))
                                         .bg(theme.accent)
                                         .child(icon("heart-filled", 20., theme.on_accent)),
                                 )
@@ -329,7 +331,7 @@ impl LibraryWindow {
                                 .flex_1()
                                 .min_w_0()
                                 .pr(px(10.))
-                                .truncate()
+                                .one_line()
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::BOLD)
                                 .child(name.clone()),
@@ -421,7 +423,15 @@ impl LibraryWindow {
                         .and_then(|n| n.split_whitespace().next().map(str::to_owned))
                         .filter(|n| !n.is_empty() && n.chars().count() <= 20);
                     match name {
-                        Some(name) => crate::tr!("{}, {name}", "{}, {name}", greeting()),
+                        Some(name) => crate::tr!(
+                            "{}, {name}",
+                            "{}, {name}",
+                            "{}, {name}",
+                            "{}, {name}",
+                            "{}, {name}",
+                            "{}, {name}",
+                            greeting()
+                        ),
                         None => greeting().to_owned(),
                     }
                 })
@@ -444,7 +454,16 @@ impl LibraryWindow {
         if !data.tracks.is_empty() && !folders.is_empty() {
             let mut tiles: Vec<(SharedString, SharedString, &'static str, Page)> = vec![(
                 crate::i18n::t("Tutti i brani").into(),
-                crate::tr!("{} brani", "{} songs", super::thousands(data.tracks.len())).into(),
+                crate::tr!(
+                    "{} brani",
+                    "{} songs",
+                    "{} músicas",
+                    "{} titres",
+                    "{} Songs",
+                    "{} canciones",
+                    super::thousands(data.tracks.len())
+                )
+                .into(),
                 "note",
                 Page::Tracks,
             )];
@@ -535,7 +554,13 @@ impl LibraryWindow {
                 }
                 continue;
             }
-            if shelf.title == "Le tue playlist" {
+            // A Home saved before the rows had a key has Italian titles.
+            let key = if shelf.key.is_empty() {
+                &shelf.title
+            } else {
+                &shelf.key
+            };
+            if key == "Le tue playlist" {
                 continue;
             }
             let cards: Vec<AnyElement> = shelf
@@ -547,13 +572,13 @@ impl LibraryWindow {
                 continue;
             }
             // Two names that read alike: the second one says what it is.
-            let shown: SharedString = if shelf.title == "Continua ad ascoltare" {
+            let shown: SharedString = if key == "Continua ad ascoltare" {
                 crate::i18n::t("Ci torni spesso").into()
             } else {
                 shelf.title.clone().into()
             };
             rows.push((
-                shelf.title.clone(),
+                key.clone(),
                 vec![
                     self.shelf_title(&format!("sp-{i}"), shown, None, theme, cx),
                     Self::shelf(&format!("sp-{i}"), cards, card, this.clone(), theme),
@@ -646,7 +671,12 @@ impl LibraryWindow {
             .track_scroll(&crate::library_window::autoscroll::shown(&self.home_scroll))
             .flex()
             .flex_col()
-            .children(blocks)
+            .children(super::parts::only_near(
+                "home",
+                &self.home_scroll,
+                window,
+                blocks,
+            ))
             .into_any_element()
     }
 }

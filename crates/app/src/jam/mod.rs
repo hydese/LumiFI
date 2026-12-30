@@ -84,6 +84,15 @@ pub struct Jam {
     item_since: i64,
     /// The item this LumiFi already said it finished.
     ended_sent: Option<String>,
+    /// This LumiFi made the jam: it opens it to everyone's buttons once inside.
+    created: bool,
+    /// Soloist: jumps made since the jam last changed, how long one takes to be heard (ms), and
+    /// whether the next look measures the last one.
+    jumps: u32,
+    lag: i64,
+    measuring: bool,
+    /// How many times the jam's track was put on Soloist without it showing up.
+    tries: u32,
     _events: Option<Task<()>>,
     _ticker: Option<Task<()>>,
     _job: Option<Task<()>>,
@@ -148,6 +157,11 @@ impl Jam {
             opened: None,
             item_since: 0,
             ended_sent: None,
+            created: false,
+            jumps: 0,
+            lag: 150,
+            measuring: false,
+            tries: 0,
             _events: None,
             _ticker: None,
             _job: None,
@@ -211,6 +225,7 @@ impl Jam {
                 Ok(code) => {
                     this.status = Status::Off;
                     this.join(&code, cx);
+                    this.created = this.status == Status::Connecting;
                 }
                 Err(error) => {
                     log::warn!("jam: cannot create: {error:#}");
@@ -218,7 +233,11 @@ impl Jam {
                     this.error = Some(
                         crate::tr!(
                             "Il server della Jam non risponde.",
-                            "The Jam server does not answer."
+                            "The Jam server does not answer.",
+                            "O servidor da Jam não responde.",
+                            "Le serveur de la Jam ne répond pas.",
+                            "Der Jam-Server antwortet nicht.",
+                            "El servidor de la Jam no responde."
                         )
                         .into(),
                     );
@@ -236,7 +255,11 @@ impl Jam {
             self.notice = Some(
                 crate::tr!(
                     "Sei già in una Jam: esci, poi entra con il codice {code}.",
-                    "You are already in a Jam: leave it, then join with the code {code}."
+                    "You are already in a Jam: leave it, then join with the code {code}.",
+                    "Você já está em uma Jam: saia e entre com o código {code}.",
+                    "Vous êtes déjà dans une Jam : quittez-la, puis entrez avec le code {code}.",
+                    "Du bist schon in einer Jam: Verlass sie, dann tritt mit dem Code {code} bei.",
+                    "Ya estás en una Jam: sal y luego entra con el código {code}."
                 )
                 .into(),
             );
@@ -253,7 +276,11 @@ impl Jam {
             self.error = Some(
                 crate::tr!(
                     "Il codice è di 6 lettere e numeri.",
-                    "The code is 6 letters and digits."
+                    "The code is 6 letters and digits.",
+                    "O código tem 6 letras e números.",
+                    "Le code comporte 6 lettres et chiffres.",
+                    "Der Code hat 6 Buchstaben und Ziffern.",
+                    "El código tiene 6 letras y números."
                 )
                 .into(),
             );
@@ -314,6 +341,7 @@ impl Jam {
         self._events = None;
         self._ticker = None;
         self._resume = None;
+        self.created = false;
     }
 
     fn send(&self, message: Send) {
@@ -329,7 +357,15 @@ impl Jam {
                     self.you = Some(you);
                     self.status = Status::On;
                     crate::playback::playback(cx).update(cx, |p, cx| p.jam_enter(cx));
+                    // Pause is for everyone, as in Spotify's jams; the host can take it back.
+                    let open = std::mem::take(&mut self.created).then_some(Permissions {
+                        can_pause: true,
+                        ..state.settings
+                    });
                     self.changed(state, cx);
+                    if let Some(open) = open {
+                        self.set_permissions(open, cx);
+                    }
                 }
                 Receive::State { state } => self.changed(state, cx),
                 Receive::Pong { t0, server } => {
@@ -341,14 +377,29 @@ impl Jam {
                         match code.as_str() {
                             "not_allowed" => crate::tr!(
                                 "Chi ha creato la Jam non lo permette.",
-                                "The jam's host does not allow it."
+                                "The jam's host does not allow it.",
+                                "Quem criou a Jam não permite.",
+                                "L'hôte de la Jam ne le permet pas.",
+                                "Wer die Jam erstellt hat, erlaubt das nicht.",
+                                "Quien creó la Jam no lo permite."
                             ),
                             "bad_track" => crate::tr!(
                                 "Questo brano non si può condividere.",
-                                "This track cannot be shared."
+                                "This track cannot be shared.",
+                                "Esta música não pode ser compartilhada.",
+                                "Ce titre ne peut pas être partagé.",
+                                "Dieser Song lässt sich nicht teilen.",
+                                "Esta canción no se puede compartir."
                             ),
                             _ => {
-                                crate::tr!("La Jam ha risposto: {code}", "The jam answered: {code}")
+                                crate::tr!(
+                                    "La Jam ha risposto: {code}",
+                                    "The jam answered: {code}",
+                                    "A Jam respondeu: {code}",
+                                    "La Jam a répondu : {code}",
+                                    "Die Jam hat geantwortet: {code}",
+                                    "La Jam ha respondido: {code}"
+                                )
                             }
                         }
                         .into(),
@@ -361,12 +412,23 @@ impl Jam {
                     self.error = Some(if self.status == Status::Connecting {
                         crate::tr!(
                             "Jam non trovata, o il server non risponde.",
-                            "Jam not found, or the server does not answer."
+                            "Jam not found, or the server does not answer.",
+                            "Jam não encontrada, ou o servidor não responde.",
+                            "Jam introuvable, ou le serveur ne répond pas.",
+                            "Jam nicht gefunden, oder der Server antwortet nicht.",
+                            "No se encuentra la Jam, o el servidor no responde."
                         )
                         .into()
                     } else {
-                        crate::tr!("Connessione alla Jam persa.", "Lost the jam's connection.")
-                            .into()
+                        crate::tr!(
+                            "Connessione alla Jam persa.",
+                            "Lost the jam's connection.",
+                            "Conexão com a Jam perdida.",
+                            "Connexion à la Jam perdue.",
+                            "Verbindung zur Jam verloren.",
+                            "Se ha perdido la conexión con la Jam."
+                        )
+                        .into()
                     });
                     self.reset(cx);
                 }
@@ -388,6 +450,20 @@ impl Jam {
             self.pings += 1;
             self.send(Send::Ping { t0: now });
         }
+        // The track just put on Soloist is there: no need to wait the rest of the time.
+        if self.tries > 0
+            && let Some(live) = crate::spotify::soloist::live()
+            && live.active
+            && live.moving
+            && live.track.as_deref()
+                == self
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.playing.as_ref())
+                    .and_then(|p| p.track.spotify.as_deref())
+        {
+            self.settle_until = 0;
+        }
         if self.clock.is_known() && now >= self.settle_until {
             self.follow(cx);
         }
@@ -401,6 +477,9 @@ impl Jam {
         if before != state.playing.as_ref() {
             self.settle_until = 0;
             self._resume = None;
+            self.jumps = 0;
+            self.measuring = false;
+            self.tries = 0;
         }
         if before.map(|p| &p.item) != state.playing.as_ref().map(|p| &p.item) {
             self.item_since = local_ms();
@@ -423,6 +502,10 @@ impl Jam {
 
     /// Brings the local player where the jam is.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        if crate::spotify::soloist::takes_over() {
+            self.follow_on_soloist(cx);
+            return;
+        }
         let playback = crate::playback::playback(cx);
         let Some(playing) = self.state.as_ref().and_then(|s| s.playing.clone()) else {
             // Nothing plays any more (the last track was skipped): silence here too.
@@ -534,6 +617,121 @@ impl Jam {
         }
     }
 
+    /// The same for the accounts Spotify doesn't let play inside LumiFi: the jam's music comes
+    /// out of Soloist, commanded on its own line.
+    fn follow_on_soloist(&mut self, cx: &mut Context<Self>) {
+        use crate::spotify::{connect, soloist};
+        let at = local_ms();
+        let Some(live) = soloist::live() else {
+            // Still starting (LumiFi was just opened), or it ended.
+            soloist::start();
+            self.settle_until = at + 500;
+            return;
+        };
+        let device = soloist::device();
+        let playback = crate::playback::playback(cx);
+        let playing = self.state.as_ref().and_then(|s| s.playing.clone());
+        let Some((playing, id)) = playing.and_then(|p| p.track.spotify.clone().map(|id| (p, id)))
+        else {
+            // Nothing in the jam: what the user was hearing, or what Spotify goes on with by
+            // itself after the last track, stops.
+            self.opened = None;
+            if live.active && !live.paused {
+                soloist::command("pause", serde_json::json!({}));
+                self.settle_until = at + 1000;
+            }
+            return;
+        };
+        let path = crate::spotify::track_path(&id);
+        // Again when its title arrives, if nobody here had met the track yet.
+        let named = playback.read(cx).current_path() != Some(path.as_path())
+            && crate::spotify::describe(&path).is_some();
+        if self.opened.as_ref() != Some(&playing.item) || named {
+            self.opened = Some(playing.item.clone());
+            playback.update(cx, |p, cx| p.jam_show(&path, cx));
+        }
+        // Pause and the rest stay LumiFi's even while Soloist is paused.
+        connect::choose(device.as_ref().map(|d| d.id.as_str()));
+        let target = sync::target(&playing, self.server_now());
+        let end = if live.track.as_ref() == Some(&id) && live.duration_ms > 0 {
+            live.duration_ms
+        } else {
+            playing.track.duration as i64
+        };
+        // The end: it finishes by itself, and the others are told once.
+        if target.running && target.position >= end - 1500 {
+            if target.position >= end && self.ended_sent.as_ref() != Some(&playing.item) {
+                self.ended_sent = Some(playing.item.clone());
+                self.send(Send::Ended {
+                    item: playing.item.clone(),
+                });
+            }
+            return;
+        }
+        let far = sync::Far {
+            same_track: live.active && live.track.as_ref() == Some(&id),
+            paused: !live.active || live.paused,
+            waiting: !live.moving,
+            position: if live.moving {
+                live.position_ms + at - live.at_ms
+            } else {
+                live.position_ms
+            },
+        };
+        if far.same_track {
+            self.tries = 0;
+        }
+        // Where the last jump really landed says how early the next one must be.
+        if std::mem::take(&mut self.measuring) && far.same_track && !far.waiting {
+            let off = far.position - target.position;
+            if off.abs() < 2000 {
+                self.lag = (self.lag - off).clamp(0, 1500);
+            }
+        }
+        let action = sync::plan_far(target, far, self.lag, self.jumps);
+        if action != sync::FarAction::Nothing {
+            log::info!("jam on soloist: {action:?} (target {target:?}, soloist {far:?})");
+        }
+        let settle = match action {
+            sync::FarAction::Nothing => return,
+            sync::FarAction::Play => {
+                let uri = format!("spotify:track:{id}");
+                self.tries += 1;
+                // Its own line first; if the track doesn't show up, through Spotify Connect.
+                if self.tries % 2 == 1 {
+                    if !live.active {
+                        soloist::command("activate", serde_json::json!({}));
+                    }
+                    soloist::command("play", serde_json::json!({ "uri": uri }));
+                } else if let Some(device) = &device {
+                    let from = target.position.max(0) as u64;
+                    if let Err(error) = connect::remote_play(&device.id, &[id], 0, from) {
+                        log::warn!("jam: soloist: {error:#}");
+                    }
+                }
+                // Looked at again as soon as the track is on (see below).
+                if self.tries > 2 { 8000 } else { 4000 }
+            }
+            sync::FarAction::Pause => {
+                soloist::command("pause", serde_json::json!({}));
+                500
+            }
+            sync::FarAction::Resume => {
+                soloist::command("play", serde_json::json!({}));
+                700
+            }
+            sync::FarAction::Seek(ms) => {
+                soloist::command("seek", serde_json::json!({ "position_ms": ms }));
+                if target.running {
+                    self.jumps += 1;
+                    self.measuring = true;
+                }
+                1000
+            }
+        };
+        self.settle_until = at + settle;
+    }
+
     fn nudge(&mut self, millionths: i32, cx: &mut Context<Self>) {
         let on = millionths != 0;
         if on || self.nudged {
@@ -597,7 +795,11 @@ impl Jam {
                 self.error = Some(
                     crate::tr!(
                         "Nella Jam la coda è di tutti: va in ordine.",
-                        "In a jam the queue is everyone's: it plays in order."
+                        "In a jam the queue is everyone's: it plays in order.",
+                        "Na Jam a fila é de todos: toca em ordem.",
+                        "Dans la Jam, la file est à tout le monde : elle suit l'ordre.",
+                        "In der Jam gehört die Warteschlange allen: Sie läuft der Reihe nach.",
+                        "En la Jam la cola es de todos: va en orden."
                     )
                     .into(),
                 );
@@ -619,7 +821,11 @@ impl Jam {
             self.error = Some(
                 crate::tr!(
                     "Nella Jam vanno solo brani Spotify.",
-                    "Only Spotify tracks can go in a jam."
+                    "Only Spotify tracks can go in a jam.",
+                    "Na Jam só entram músicas do Spotify.",
+                    "Dans la Jam, seuls les titres Spotify fonctionnent.",
+                    "In der Jam gehen nur Spotify-Songs.",
+                    "En la Jam solo van canciones de Spotify."
                 )
                 .into(),
             );
@@ -662,14 +868,40 @@ impl Jam {
             .filter_map(|t| t.spotify.clone())
             .collect();
         if tracks.is_empty() {
-            self.notice =
-                Some(crate::tr!("Non è ancora suonato niente.", "Nothing has played yet.").into());
+            self.notice = Some(
+                crate::tr!(
+                    "Non è ancora suonato niente.",
+                    "Nothing has played yet.",
+                    "Ainda não tocou nada.",
+                    "Rien n'a encore été joué.",
+                    "Es lief noch nichts.",
+                    "Todavía no ha sonado nada."
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
         let date = chrono::Local::now().format("%d/%m/%Y").to_string();
-        let name = crate::tr!("Jam del {date}", "Jam of {date}");
-        self.notice = Some(crate::tr!("Salvataggio…", "Saving…").into());
+        let name = crate::tr!(
+            "Jam del {date}",
+            "Jam of {date}",
+            "Jam de {date}",
+            "Jam du {date}",
+            "Jam vom {date}",
+            "Jam del {date}"
+        );
+        self.notice = Some(
+            crate::tr!(
+                "Salvataggio…",
+                "Saving…",
+                "Salvando…",
+                "Enregistrement…",
+                "Wird gespeichert …",
+                "Guardando…"
+            )
+            .into(),
+        );
         cx.notify();
         let job = cx.background_spawn(async move {
             use crate::spotify::playlists;
@@ -686,12 +918,24 @@ impl Jam {
                 this.notice = Some(match result {
                     Ok(()) => crate::tr!(
                         "Salvata tra le tue playlist.",
-                        "Saved among your playlists."
+                        "Saved among your playlists.",
+                        "Salva entre suas playlists.",
+                        "Enregistrée parmi vos playlists.",
+                        "Bei deinen Playlists gespeichert.",
+                        "Guardada entre tus playlists."
                     )
                     .into(),
                     Err(error) => {
                         log::warn!("jam: cannot save: {error:#}");
-                        crate::tr!("Non sono riuscito a salvarla.", "Could not save it.").into()
+                        crate::tr!(
+                            "Non sono riuscito a salvarla.",
+                            "Could not save it.",
+                            "Não foi possível salvar.",
+                            "Impossible de l'enregistrer.",
+                            "Speichern hat nicht geklappt.",
+                            "No se ha podido guardar."
+                        )
+                        .into()
                     }
                 });
                 cx.notify();

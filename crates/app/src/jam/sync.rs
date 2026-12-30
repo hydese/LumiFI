@@ -179,6 +179,63 @@ pub fn plan(target: Target, local: Local, remote: bool) -> Action {
     }
 }
 
+// Soloist ---------------------------------------------------------------------------------------
+
+/// What Soloist (Spotify's own player, for the accounts LumiFi can't play) is doing. It has no
+/// finer controls than play, pause and seek.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Far {
+    pub same_track: bool,
+    pub paused: bool,
+    /// Playing, but the music has not started moving yet.
+    pub waiting: bool,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FarAction {
+    Nothing,
+    /// Put the jam's track on.
+    Play,
+    Pause,
+    Resume,
+    Seek(i64),
+}
+
+/// Out of step by more than this, Soloist jumps to the right place.
+pub const FAR_STEP_MS: i64 = 80;
+/// After a few jumps in a row that did not get closer: good enough.
+pub const FAR_LOOSE_MS: i64 = 400;
+
+/// What to ask of Soloist. `lag` is how long a jump takes to be heard; `jumps` how many were
+/// already made for this stretch of music.
+pub fn plan_far(target: Target, far: Far, lag: i64, jumps: u32) -> FarAction {
+    if !far.same_track {
+        return match (target.running, far.paused) {
+            (true, _) => FarAction::Play,
+            // The jam is still: whatever plays there stops.
+            (false, false) => FarAction::Pause,
+            (false, true) => FarAction::Nothing,
+        };
+    }
+    let lead = far.position - target.position;
+    match (target.running, far.paused) {
+        (false, false) => FarAction::Pause,
+        (false, true) if lead.abs() > FAR_STEP_MS => FarAction::Seek(target.position.max(0)),
+        (false, true) => FarAction::Nothing,
+        (true, true) => FarAction::Resume,
+        (true, false) if far.waiting => FarAction::Nothing,
+        (true, false) => {
+            let allowed = if jumps < 4 { FAR_STEP_MS } else { FAR_LOOSE_MS };
+            if lead.abs() > allowed {
+                FarAction::Seek((target.position + lag).max(0))
+            } else {
+                FarAction::Nothing
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::protocol::Track;
@@ -233,6 +290,65 @@ mod tests {
         assert_eq!(before.position, 29_000);
         assert!(!target(&p, 11_000).running);
         assert_eq!(target(&p, 11_000).position, 30_000);
+    }
+
+    #[test]
+    fn plans_for_soloist() {
+        let target = |position, running| Target {
+            position,
+            running,
+            change_in: None,
+        };
+        let far = |position, paused| Far {
+            same_track: true,
+            paused,
+            waiting: false,
+            position,
+        };
+        let other = Far {
+            same_track: false,
+            ..far(0, false)
+        };
+        let plan = |t, f, jumps| plan_far(t, f, 150, jumps);
+        assert_eq!(plan(target(5_000, true), other, 0), FarAction::Play);
+        // Paused jam: the user's own music stops, the jam's track waits its turn.
+        assert_eq!(plan(target(5_000, false), other, 0), FarAction::Pause);
+        assert_eq!(
+            plan(target(5_000, true), far(5_050, false), 0),
+            FarAction::Nothing
+        );
+        assert_eq!(
+            plan(target(5_000, true), far(4_000, false), 0),
+            FarAction::Seek(5_150)
+        );
+        // Enough jumps: a small difference stays, a big one does not.
+        assert_eq!(
+            plan(target(5_000, true), far(4_800, false), 4),
+            FarAction::Nothing
+        );
+        assert_eq!(
+            plan(target(5_000, true), far(3_000, false), 4),
+            FarAction::Seek(5_150)
+        );
+        // Someone paused, then resumed.
+        assert_eq!(
+            plan(target(5_000, false), far(5_000, false), 0),
+            FarAction::Pause
+        );
+        assert_eq!(
+            plan(target(5_000, false), far(5_300, true), 0),
+            FarAction::Seek(5_000)
+        );
+        assert_eq!(
+            plan(target(5_000, true), far(5_000, true), 0),
+            FarAction::Resume
+        );
+        // Buffering: jumping now would only make it start over.
+        let waiting = Far {
+            waiting: true,
+            ..far(0, false)
+        };
+        assert_eq!(plan(target(5_000, true), waiting, 0), FarAction::Nothing);
     }
 
     #[test]

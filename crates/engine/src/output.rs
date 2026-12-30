@@ -122,14 +122,16 @@ pub fn pick_config(device: &cpal::Device, rate: u32, channels: u16) -> Result<Ou
 
 /// A configuration for a stream that will play many tracks: exactly `rate` when the device
 /// can, otherwise the device's own default rate (the engine then resamples). At least stereo,
-/// so a mono track followed by a stereo one keeps both channels.
+/// so a mono track followed by a stereo one keeps both channels. With `match_rate` off, always
+/// the device's default rate.
 pub fn pick_lasting_config(
     device: &cpal::Device,
     rate: u32,
     channels: u16,
+    match_rate: bool,
 ) -> Result<OutputConfig> {
     let wanted = channels.max(2);
-    if let Ok(config) = pick_config(device, rate, wanted) {
+    if match_rate && let Ok(config) = pick_config(device, rate, wanted) {
         return Ok(config);
     }
     let default = device.default_output_config()?;

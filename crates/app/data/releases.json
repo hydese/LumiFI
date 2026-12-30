@@ -2,6 +2,88 @@
   "$comment": "Novità dopo un aggiornamento, come in LumiPDF. Una voce per ogni versione, la più nuova in cima. L'app mostra una volta la voce della sua versione, al primo avvio dopo l'aggiornamento, e lo stesso testo diventa la nota della release su GitHub. Un test fallisce se la versione in Cargo.toml non ha una voce. Tag: new, better, fixed.",
   "releases": [
     {
+      "version": "0.17.0-beta",
+      "date": "2026-12-30",
+      "title": "LumiFi Beta 0.17",
+      "items": [
+        {
+          "tag": "new",
+          "title": "Coda e cronologia insieme",
+          "text": "La coda è stata ridisegnata: in alto il brano in ascolto, poi i prossimi e, scorrendo, quelli già ascoltati. L'orologio porta dritto alla cronologia. Uguale nella libreria e nella striscia."
+        },
+        {
+          "tag": "better",
+          "title": "La Jam ha il suo riquadro",
+          "text": "La Jam si apre da un pulsante suo nella barra, in un piccolo riquadro separato dalla coda."
+        },
+        {
+          "tag": "new",
+          "title": "Jam anche con Soloist",
+          "text": "Chi ascolta con Soloist può seguire la Jam: brano, pausa e avanzamento. Chi crea la Jam può lasciare a tutti pausa e avanzamento, oppure no."
+        },
+        {
+          "tag": "better",
+          "title": "Soloist più pronto",
+          "text": "Pulsanti e volume arrivano a Soloist direttamente, senza passare dai server di Spotify."
+        },
+        {
+          "tag": "better",
+          "title": "Curve più morbide",
+          "text": "Copertine, riquadri, menu e barre hanno gli angoli con la curva continua di Apple. La striscia ha la stessa forma della barra del player."
+        },
+        {
+          "tag": "better",
+          "title": "Pulsanti nuovi",
+          "text": "Icone del player ridisegnate, nella libreria e nella striscia. A finestra i tasti sono un po' più piccoli, a schermo intero più grandi."
+        },
+        {
+          "tag": "new",
+          "title": "Sei lingue",
+          "text": "Italiano, inglese, portoghese, francese, tedesco e spagnolo. Si sceglie da un menu in Impostazioni › Generale."
+        },
+        {
+          "tag": "new",
+          "title": "Un tema tutto tuo",
+          "text": "Il tema «Personalizzato»: scegli i colori di sfondo, riquadri e testo. L'accento può essere di qualsiasi colore, e le sfumature seguono la canzone o restano di un colore fisso."
+        },
+        {
+          "tag": "new",
+          "title": "Modalità prestazioni",
+          "text": "Per i computer meno potenti: toglie sfumature, ombre e animazioni."
+        },
+        {
+          "tag": "better",
+          "title": "Scorrimento più fluido",
+          "text": "La Home e le playlist lunghe scorrono molto più lisce."
+        },
+        {
+          "tag": "new",
+          "title": "Persone nella ricerca",
+          "text": "Tra i risultati compaiono anche i profili di Spotify."
+        },
+        {
+          "tag": "better",
+          "title": "Copertine più nitide",
+          "text": "Dove si vedono grandi, le copertine arrivano a una risoluzione più alta."
+        },
+        {
+          "tag": "better",
+          "title": "Scrivere nei campi",
+          "text": "Ctrl e le frecce per saltare le parole, Ctrl+Z per annullare, doppio clic per una parola e triplo per tutto."
+        },
+        {
+          "tag": "fixed",
+          "title": "Intensità dei colori",
+          "text": "L'intensità del colore della copertina vale anche per la barra e la striscia, e «Spento» le spegne davvero."
+        },
+        {
+          "tag": "fixed",
+          "title": "Angoli e titoli",
+          "text": "Le copertine non quadrate restavano con gli angoli vivi, e i titoli lunghi erano tagliati di netto: ora finiscono con «…»."
+        }
+      ]
+    },
+    {
       "version": "0.16.0-beta",
       "date": "2026-12-13",
       "title": "LumiFi Beta 0.16",

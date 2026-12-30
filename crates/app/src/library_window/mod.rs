@@ -10,6 +10,7 @@ mod jam_panel;
 mod overlays;
 mod pages;
 pub(crate) mod parts;
+pub(crate) mod queue_list;
 mod queue_panel;
 mod search_suggest;
 mod sidebar;
@@ -92,14 +93,6 @@ pub enum Page {
     SpPeople(String, bool),
 }
 
-/// The two tabs of the queue panel.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum QueueTab {
-    Next,
-    History,
-    Jam,
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Drag {
     None,
@@ -166,7 +159,10 @@ pub struct LibraryWindow {
     search: Entity<TextInput>,
     settings_page: Entity<SettingsPage>,
     queue_open: bool,
-    queue_tab: QueueTab,
+    /// The Jam's small panel, over the player bar.
+    jam_open: bool,
+    /// In it, what the others may do is unfolded.
+    jam_rules: bool,
     /// The queue's left edge is being dragged.
     resizing_queue: bool,
     autoscroll: autoscroll::Autoscroll,
@@ -209,8 +205,19 @@ impl LibraryWindow {
             cx.new(|cx| TextInput::new(crate::i18n::t("Cerca brani, playlist, artisti"), cx));
         let sp_filter = cx.new(|cx| TextInput::new(crate::i18n::t("Cerca tra le playlist"), cx));
         let pick_filter = cx.new(|cx| TextInput::new(crate::i18n::t("Cerca una playlist"), cx));
-        let jam_code =
-            cx.new(|cx| TextInput::new(crate::tr!("Codice, es. XDKDZ8", "Code, e.g. XDKDZ8"), cx));
+        let jam_code = cx.new(|cx| {
+            TextInput::new(
+                crate::tr!(
+                    "Codice, es. XDKDZ8",
+                    "Code, e.g. XDKDZ8",
+                    "Código, ex. XDKDZ8",
+                    "Code, ex. XDKDZ8",
+                    "Code, z. B. XDKDZ8",
+                    "Código, p. ej. XDKDZ8"
+                ),
+                cx,
+            )
+        });
         let guide = soloist_guide::Guide::new(cx);
         let settings_page = cx.new(|cx| SettingsPage::new(Section::General, window, cx));
         let welcome = (!settings.read(cx).value.welcome_done).then_some(0);
@@ -321,7 +328,8 @@ impl LibraryWindow {
             search,
             settings_page,
             queue_open: false,
-            queue_tab: QueueTab::Next,
+            jam_open: false,
+            jam_rules: false,
             resizing_queue: false,
             autoscroll: Default::default(),
             smooth: Default::default(),
@@ -498,8 +506,7 @@ impl LibraryWindow {
     }
 
     pub fn show_jam(&mut self, cx: &mut Context<Self>) {
-        self.queue_open = true;
-        self.queue_tab = QueueTab::Jam;
+        self.jam_open = true;
         cx.notify();
     }
 
@@ -759,6 +766,10 @@ impl LibraryWindow {
             crate::tr!(
                 "Riproduci dopo · {} brani",
                 "Play next · {} songs",
+                "Tocar a seguir · {} músicas",
+                "Lire ensuite · {} titres",
+                "Als Nächstes spielen · {} Songs",
+                "Reproducir a continuación · {} canciones",
                 paths.len()
             )
             .into()
@@ -899,6 +910,7 @@ impl LibraryWindow {
 
 impl Render for LibraryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::frames::begin();
         autoscroll::new_frame();
         // The zoom: every size in the library is in rems.
         let zoom = settings(cx).read(cx).value.zoom.clamp(0.5, 2.0);
@@ -913,8 +925,20 @@ impl Render for LibraryWindow {
         let theme = Theme::current(window, cx);
         // The cover's colours on the bar, as on the strip: one from the left, one from the right
         // (unless switched off in the settings).
-        let bar_colour = settings(cx).read(cx).value.bar_colour;
-        let colours = (bar_colour && settings(cx).read(cx).value.cover_glow > 0)
+        let (bar_colour, level) = {
+            let value = &settings(cx).read(cx).value;
+            // Kept on by itself, with nothing behind the library: as strong as normal.
+            let level = if value.glow_level() == 0 {
+                2
+            } else {
+                value.cover_glow
+            };
+            (
+                value.bar_colour && !value.performance,
+                glow::edge_level(level),
+            )
+        };
+        let colours = bar_colour
             .then(|| glow::playing(&self.playback, cx))
             .flatten()
             .and_then(|(path, cover)| {
@@ -922,7 +946,9 @@ impl Render for LibraryWindow {
             });
         let bar_glow = [0, 1].map(|side| {
             let wanted = colours.map(|c| gpui::Rgba::from(c[side]));
-            self.bar_glow[side].at(wanted, window)
+            self.bar_glow[side]
+                .at(wanted, window)
+                .map(|(colour, strength)| (colour, strength * level))
         });
         let compact = crate::zoom::width(window) < COMPACT_WIDTH;
         let look = (self.settings.read(cx).value.theme != crate::theme::ThemeMode::System)
@@ -978,6 +1004,7 @@ impl Render for LibraryWindow {
                     self.render_sp_people(&id, following, &theme, compact, window, cx)
                 }
             };
+            crate::frames::mark("page");
             div()
                 .flex()
                 .flex_1()
@@ -996,6 +1023,7 @@ impl Render for LibraryWindow {
                 .when(self.queue_open, |d| d.child(self.render_queue(&theme, cx)))
                 .into_any_element()
         };
+        crate::frames::mark("sidebar");
         div()
             .id("library-window")
             .size_full()
@@ -1075,7 +1103,11 @@ impl Render for LibraryWindow {
                             s.notify_user(
                                 crate::tr!(
                                     "Tema non installato: {error:#}",
-                                    "Theme not installed: {error:#}"
+                                    "Theme not installed: {error:#}",
+                                    "Tema não instalado: {error:#}",
+                                    "Thème non installé : {error:#}",
+                                    "Theme nicht installiert: {error:#}",
+                                    "Tema no instalado: {error:#}"
                                 ),
                                 cx,
                             )
@@ -1136,7 +1168,11 @@ impl Render for LibraryWindow {
                 let fade = self.bar_fade(bar_glow, &theme, window, cx);
                 self.render_player_bar(&theme, bar_glow, fade, window, cx)
             })
+            .when(self.jam_open, |d| {
+                d.children(self.render_jam(&theme, window, cx))
+            })
             .children(self.render_overlays(&theme, cx))
+            .children(crate::frames::end())
     }
 }
 
@@ -1147,7 +1183,7 @@ impl LibraryWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
-        let level = settings(cx).read(cx).value.cover_glow;
+        let level = settings(cx).read(cx).value.glow_level();
         let strength = glow::strength(level, theme.dark);
         let now = glow::playing(&self.playback, cx);
         self.glow_fade.under = Some(theme.ground);
@@ -1524,8 +1560,23 @@ impl LibraryWindow {
                         .map(|i| i.title.clone())
                         .unwrap_or_else(|| crate::i18n::t("Spotify").into()),
                     SharedString::from(match info.as_ref() {
-                        Some(i) => crate::tr!("{} · su {device}", "{} · on {device}", i.artist),
-                        None => crate::tr!("In riproduzione su {device}", "Playing on {device}"),
+                        Some(i) => crate::tr!(
+                            "{} · su {device}",
+                            "{} · on {device}",
+                            "{} · em {device}",
+                            "{} · sur {device}",
+                            "{} · auf {device}",
+                            "{} · en {device}",
+                            i.artist
+                        ),
+                        None => crate::tr!(
+                            "In riproduzione su {device}",
+                            "Playing on {device}",
+                            "Tocando em {device}",
+                            "En lecture sur {device}",
+                            "Läuft auf {device}",
+                            "Sonando en {device}"
+                        ),
                     }),
                     None,
                     None,
@@ -1537,6 +1588,10 @@ impl LibraryWindow {
                     SharedString::from(crate::tr!(
                         "In riproduzione su {}",
                         "Playing on {}",
+                        "Tocando em {}",
+                        "En lecture sur {}",
+                        "Läuft auf {}",
+                        "Sonando en {}",
                         device.name
                     )),
                     None,
@@ -1553,12 +1608,20 @@ impl LibraryWindow {
                             if playback.is_loading() {
                                 SharedString::from(crate::tr!(
                                     "{artist} · caricamento…",
-                                    "{artist} · loading…"
+                                    "{artist} · loading…",
+                                    "{artist} · carregando…",
+                                    "{artist} · chargement…",
+                                    "{artist} · wird geladen …",
+                                    "{artist} · cargando…"
                                 ))
                             } else if crate::spotify::is_spotify(&n.path) {
                                 SharedString::from(crate::tr!(
                                     "{artist} · da Spotify",
-                                    "{artist} · from Spotify"
+                                    "{artist} · from Spotify",
+                                    "{artist} · do Spotify",
+                                    "{artist} · de Spotify",
+                                    "{artist} · von Spotify",
+                                    "{artist} · de Spotify"
                                 ))
                             } else {
                                 artist
@@ -1589,7 +1652,9 @@ impl LibraryWindow {
         let seek = cx.entity().downgrade();
         let vol = cx.entity().downgrade();
         let lyrics_on = self.page == Page::NowPlaying;
-        let queue_on = self.queue_open;
+        let (jam_on, queue_on) = (self.jam_open, self.queue_open);
+        let in_jam =
+            crate::jam::jam(cx).is_some_and(|j| j.read(cx).status == crate::jam::Status::On);
         // The accent dot under shuffle and repeat while they are on, as in Spotify.
         let accent_dot = theme.accent;
         let on_dot = move || {
@@ -1623,33 +1688,50 @@ impl LibraryWindow {
                 .rounded_full()
                 .cursor_pointer()
                 .hover(|d| d.bg(theme.hover))
+                .active(|d| d.bg(theme.pressed))
                 .child(icon(name, size, color))
                 .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+        };
+        // The buttons on the right: a size down while the window is not maximized, so they leave
+        // the scene to play and its neighbours.
+        let small = compact || !window.is_maximized();
+        let (button, glyph) = match (compact, small) {
+            (true, _) => (28., 14.),
+            (_, true) => (30., 15.),
+            _ => (36., 18.),
         };
         // Lit while the equalizer window is open.
         let eq_on = crate::windows::equalizer_is_open(cx);
         let toggle = |id: &'static str, name: &'static str, on: bool| {
             div()
                 .id(id)
-                .size(px(32.))
+                .size(px(button))
                 .flex()
+                .flex_none()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded_full()
                 .cursor_pointer()
-                .when(on, |d| d.bg(theme.accent_soft))
                 .hover(|d| d.bg(right.hover))
+                .active(|d| d.bg(right.pressed))
+                .when(on, |d| d.bg(theme.accent_soft))
                 .child(icon(
                     name,
-                    15.,
-                    if on { theme.accent_text } else { right.muted },
+                    glyph,
+                    if on { theme.accent_text } else { right.text },
                 ))
         };
 
         // The middle takes what the buttons on the right leave on both sides, so play stays in the
         // centre of the window; below about 860 there is no room for that and the title gives way.
         let room = width - 2. * (14. + 14. + 20.);
-        let side = if compact { 282. } else { 340. };
+        let side = if compact {
+            290.
+        } else if small {
+            362.
+        } else {
+            398.
+        };
         let middle = (room * 0.4).min(room - 2. * side).max(204.);
 
         // The cover's colours, as on the strip: the first from the left, the second from the
@@ -1712,12 +1794,12 @@ impl LibraryWindow {
                 a: if theme.dark { 0.86 } else { 0.9 },
                 ..theme.raised
             })
-            .shadow(vec![gpui::BoxShadow {
+            .shadow(crate::widgets::shadows(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.12 }),
                 offset: gpui::point(gpui::px(0.), gpui::px(14.)),
                 blur_radius: gpui::px(36.),
                 spread_radius: gpui::px(0.),
-            }])
+            }]))
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
                 let delta = event.delta;
                 this.playback.update(cx, |p, cx| p.wheel_volume(delta, cx));
@@ -1873,17 +1955,17 @@ impl LibraryWindow {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(2.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.))
+                            .gap(px(8.))
                             .child(
                                 control(
                                     "bar-shuffle",
                                     "shuffle",
-                                    15.,
+                                    17.,
                                     shuffle_color,
                                     Box::new(ToggleShuffle),
                                 )
@@ -1893,14 +1975,14 @@ impl LibraryWindow {
                             .child(control(
                                 "bar-previous",
                                 "previous",
-                                17.,
+                                20.,
                                 theme.text,
                                 Box::new(Previous),
                             ))
                             .child(
                                 div()
                                     .id("bar-play")
-                                    .size(px(36.))
+                                    .size(px(40.))
                                     .rounded_full()
                                     .bg(theme.accent)
                                     .shadow(crate::widgets::accent_halo(theme, 20.))
@@ -1910,19 +1992,21 @@ impl LibraryWindow {
                                     .cursor_pointer()
                                     .child(icon(
                                         if paused { "play" } else { "pause" },
-                                        15.,
+                                        19.,
                                         theme.on_accent,
                                     ))
+                                    .hover(|d| d.opacity(0.92))
+                                    .active(|d| d.opacity(0.75))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(Box::new(TogglePlay), cx)
                                     }),
                             )
-                            .child(control("bar-next", "next", 17., theme.text, Box::new(Next)))
+                            .child(control("bar-next", "next", 20., theme.text, Box::new(Next)))
                             .child(
                                 control(
                                     "bar-repeat",
                                     repeat_icon,
-                                    15.,
+                                    17.,
                                     repeat_color,
                                     Box::new(CycleRepeat),
                                 )
@@ -1980,49 +2064,87 @@ impl LibraryWindow {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(if compact { 2. } else { 6. }))
+                    .gap(px(if compact { 2. } else { 4. }))
+                    // Together in a pill of their own, the open ones lit.
                     .child(
                         div()
-                            .id("bar-mini")
-                            .size(px(36.))
                             .flex()
                             .flex_none()
                             .items_center()
-                            .justify_center()
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(right.hover))
-                            .child(icon("minimize", 17., right.text))
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(ToggleLibrary), cx)
-                            }),
+                            .gap(px(if compact { 0. } else { 2. }))
+                            .p(px(3.))
+                            .mr(px(if compact { 2. } else { 6. }))
+                            .rounded_full()
+                            .bg(gpui::Rgba {
+                                a: 0.07,
+                                ..right.text
+                            })
+                            .child(
+                                toggle("bar-lyrics", "mic", lyrics_on)
+                                    .tooltip(|_, cx| {
+                                        parts::tip(crate::i18n::t("Testo del brano"), cx)
+                                    })
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        if this.page == Page::NowPlaying {
+                                            this.back(cx)
+                                        } else {
+                                            this.go(Page::NowPlaying, cx)
+                                        }
+                                    })),
+                            )
+                            .child(
+                                toggle("bar-queue", "queue", queue_on)
+                                    .tooltip(|_, cx| parts::tip(crate::i18n::t("Coda"), cx))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.queue_open = !this.queue_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                toggle("bar-jam", "people", jam_on)
+                                    .relative()
+                                    // In a jam: a dot, even with the panel closed.
+                                    .when(in_jam, |d| {
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(4.))
+                                                .right(px(4.))
+                                                .size(px(7.))
+                                                .rounded_full()
+                                                .bg(theme.accent),
+                                        )
+                                    })
+                                    .tooltip(|_, cx| parts::tip("Jam", cx))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.jam_open = !this.jam_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                toggle("bar-devices", "devices", remote_on)
+                                    .tooltip(|_, cx| parts::tip(crate::i18n::t("Dispositivi"), cx))
+                                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                        this.devices_menu(event.position(), cx);
+                                    })),
+                            )
+                            .child(
+                                toggle("bar-eq", "eq", eq_on)
+                                    .tooltip(|_, cx| {
+                                        parts::tip(crate::i18n::t("Equalizzatore"), cx)
+                                    })
+                                    .on_click(|_, _, cx| {
+                                        cx.defer(crate::windows::toggle_equalizer)
+                                    }),
+                            )
+                            .child(
+                                toggle("bar-mini", "minimize", false)
+                                    .tooltip(|_, cx| parts::tip("Mini player", cx))
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(ToggleLibrary), cx)
+                                    }),
+                            ),
                     )
-                    .child(
-                        toggle("bar-eq", "eq", eq_on)
-                            .on_click(|_, _, cx| cx.defer(crate::windows::toggle_equalizer)),
-                    )
-                    .child(toggle("bar-lyrics", "mic", lyrics_on).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            if this.page == Page::NowPlaying {
-                                this.back(cx)
-                            } else {
-                                this.go(Page::NowPlaying, cx)
-                            }
-                        },
-                    )))
-                    .child(
-                        toggle("bar-devices", "devices", remote_on).on_click(cx.listener(
-                            |this, event: &ClickEvent, _, cx| {
-                                this.devices_menu(event.position(), cx);
-                            },
-                        )),
-                    )
-                    .child(toggle("bar-queue", "queue", queue_on).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            this.queue_open = !this.queue_open;
-                            cx.notify();
-                        },
-                    )))
                     .child(control(
                         "bar-mute",
                         if volume == 0.0 {
@@ -2030,12 +2152,12 @@ impl LibraryWindow {
                         } else {
                             "volume"
                         },
-                        15.,
-                        right.muted,
+                        glyph,
+                        right.text,
                         Box::new(ToggleMute),
                     ))
                     .child(
-                        div().w(px(if compact { 70. } else { 96. })).child(slider(
+                        div().w(px(if compact { 66. } else { 90. })).child(slider(
                             "bar-volume",
                             self.drag == Drag::Volume,
                             div()
@@ -2056,7 +2178,7 @@ impl LibraryWindow {
 
 /// How strong a cover's colour is drawn at the bar's ends: as white is, for every colour.
 fn bar_alpha(strength: f32) -> f32 {
-    glow::edge_alpha(BAR_GLOW_ALPHA * strength)
+    glow::edge_drawn(BAR_GLOW_ALPHA, strength)
 }
 
 /// The layers of the cover's colours on the player bar: the first colour from the left, the

@@ -1,67 +1,152 @@
-//! The interface in Italian (as written in the code) or in English.
+//! The interface's languages: the same as LumiPDF's. English is the main one.
 //!
-//! Every text on screen goes through [`t`] with its Italian wording; in English it is looked up
-//! in `data/en.json`. A text missing there stays in Italian.
+//! Texts are written in Italian in the code. [`t`] looks the Italian wording up in the
+//! language's table (`data/<code>.json`), then in the English one; the texts with values inside
+//! carry every language where they are used ([`tr!`](crate::tr)).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
-static ENGLISH: AtomicBool = AtomicBool::new(false);
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Language {
+    English,
+    Italian,
+    Portuguese,
+    French,
+    German,
+    Spanish,
+}
 
-static TABLE: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
-    let pairs: HashMap<String, String> =
-        serde_json::from_str(include_str!("../data/en.json")).unwrap_or_default();
+impl Language {
+    /// In the order the menus list them.
+    pub const ALL: [Self; 6] = [
+        Self::English,
+        Self::Italian,
+        Self::Portuguese,
+        Self::French,
+        Self::German,
+        Self::Spanish,
+    ];
+
+    /// As the settings write it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Italian => "it",
+            Self::Portuguese => "pt-BR",
+            Self::French => "fr",
+            Self::German => "de",
+            Self::Spanish => "es",
+        }
+    }
+
+    /// Its name, in itself.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::Italian => "Italiano",
+            Self::Portuguese => "Português",
+            Self::French => "Français",
+            Self::German => "Deutsch",
+            Self::Spanish => "Español",
+        }
+    }
+
+    fn of(code: &str) -> Option<Self> {
+        let base = code.split(['-', '_']).next()?.to_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|language| language.code().split('-').next() == Some(&base))
+    }
+}
+
+static CURRENT: AtomicU8 = AtomicU8::new(Language::Italian as u8);
+
+type Table = HashMap<&'static str, &'static str>;
+
+fn read(json: &str) -> Table {
+    let pairs: HashMap<String, String> = serde_json::from_str(json).unwrap_or_default();
     pairs
         .into_iter()
-        .map(|(it, en)| -> (&'static str, &'static str) {
+        .map(|(it, text)| -> (&'static str, &'static str) {
             (
                 Box::leak(it.into_boxed_str()),
-                Box::leak(en.into_boxed_str()),
+                Box::leak(text.into_boxed_str()),
             )
         })
         .collect()
-});
+}
+
+/// A language's table; Italian needs none.
+fn table(language: Language) -> Option<&'static Table> {
+    static EN: LazyLock<Table> = LazyLock::new(|| read(include_str!("../data/en.json")));
+    static PT: LazyLock<Table> = LazyLock::new(|| read(include_str!("../data/pt-BR.json")));
+    static FR: LazyLock<Table> = LazyLock::new(|| read(include_str!("../data/fr.json")));
+    static DE: LazyLock<Table> = LazyLock::new(|| read(include_str!("../data/de.json")));
+    static ES: LazyLock<Table> = LazyLock::new(|| read(include_str!("../data/es.json")));
+    match language {
+        Language::Italian => None,
+        Language::English => Some(&EN),
+        Language::Portuguese => Some(&PT),
+        Language::French => Some(&FR),
+        Language::German => Some(&DE),
+        Language::Spanish => Some(&ES),
+    }
+}
 
 /// The text in the interface's language.
 pub fn t(italian: &'static str) -> &'static str {
-    if !ENGLISH.load(Ordering::Relaxed) {
+    text_in(current(), italian)
+}
+
+fn text_in(language: Language, italian: &'static str) -> &'static str {
+    let Some(own) = table(language) else {
         return italian;
-    }
-    TABLE.get(italian).copied().unwrap_or(italian)
-}
-
-/// Whether the interface is in English.
-pub fn english() -> bool {
-    ENGLISH.load(Ordering::Relaxed)
-}
-
-/// Applies the "Lingua" setting: "it", "en", or empty for the system's language.
-pub fn apply(setting: &str) {
-    let english = match setting {
-        "en" => true,
-        "it" => false,
-        _ => system_is_english(),
     };
-    ENGLISH.store(english, Ordering::Relaxed);
+    own.get(italian)
+        .or_else(|| table(Language::English)?.get(italian))
+        .copied()
+        .unwrap_or(italian)
 }
 
-/// Italian computers get Italian; every other language gets English.
-fn system_is_english() -> bool {
-    sys_locale::get_locale()
-        .map(|locale| !locale.to_lowercase().starts_with("it"))
-        .unwrap_or(false)
+/// The interface's language.
+pub fn current() -> Language {
+    Language::ALL
+        .into_iter()
+        .find(|language| *language as u8 == CURRENT.load(Ordering::Relaxed))
+        .unwrap_or(Language::English)
 }
 
-/// `format!` in the interface's language: the Italian text, then the English one, then the
-/// values both use.
+/// Applies the "Lingua" setting: a language's code, or empty for the system's language.
+pub fn apply(setting: &str) {
+    let language = Language::of(setting).unwrap_or_else(system);
+    CURRENT.store(language as u8, Ordering::Relaxed);
+}
+
+/// The first of the computer's languages LumiFi speaks, in any country's variety; English when
+/// it speaks none.
+fn system() -> Language {
+    sys_locale::get_locales()
+        .find_map(|locale| Language::of(&locale))
+        .unwrap_or(Language::English)
+}
+
+/// `format!` in the interface's language: the text in Italian, English, Portuguese, French,
+/// German and Spanish, then the values they all use. The compiler checks that no language
+/// leaves a value out.
 #[macro_export]
 macro_rules! tr {
-    ($it:literal, $en:literal $(, $arg:expr)* $(,)?) => {
-        if $crate::i18n::english() {
-            format!($en $(, $arg)*)
-        } else {
-            format!($it $(, $arg)*)
+    ($it:literal, $en:literal, $pt:literal, $fr:literal, $de:literal, $es:literal
+     $(, $arg:expr)* $(,)?) => {
+        match $crate::i18n::current() {
+            $crate::i18n::Language::Italian => format!($it $(, $arg)*),
+            $crate::i18n::Language::English => format!($en $(, $arg)*),
+            $crate::i18n::Language::Portuguese => format!($pt $(, $arg)*),
+            $crate::i18n::Language::French => format!($fr $(, $arg)*),
+            $crate::i18n::Language::German => format!($de $(, $arg)*),
+            $crate::i18n::Language::Spanish => format!($es $(, $arg)*),
         }
     };
 }
@@ -71,15 +156,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_table_reads_and_every_entry_is_filled() {
-        assert!(TABLE.len() > 300);
-        for (it, en) in TABLE.iter() {
-            assert!(!en.trim().is_empty(), "{it}");
+    fn every_language_has_every_text() {
+        let english = table(Language::English).unwrap();
+        assert!(english.len() > 300);
+        for language in Language::ALL {
+            let Some(own) = table(language) else { continue };
+            for italian in english.keys() {
+                let text = own.get(italian).copied().unwrap_or_default();
+                assert!(!text.trim().is_empty(), "{}: {italian}", language.code());
+            }
+            for italian in own.keys() {
+                assert!(
+                    english.contains_key(italian),
+                    "{}: no longer used: {italian}",
+                    language.code()
+                );
+            }
         }
-        ENGLISH.store(true, Ordering::Relaxed);
-        assert_eq!(t("Impostazioni"), "Settings");
-        assert_eq!(t("nessuna traduzione qui"), "nessuna traduzione qui");
-        ENGLISH.store(false, Ordering::Relaxed);
-        assert_eq!(t("Impostazioni"), "Impostazioni");
+        assert_eq!(text_in(Language::English, "Impostazioni"), "Settings");
+        assert_eq!(text_in(Language::German, "Impostazioni"), "Einstellungen");
+        assert_eq!(text_in(Language::Italian, "Impostazioni"), "Impostazioni");
+        assert_eq!(
+            text_in(Language::French, "nessuna traduzione"),
+            "nessuna traduzione"
+        );
+    }
+
+    #[test]
+    fn a_country_gets_its_language() {
+        assert_eq!(Language::of("pt-PT"), Some(Language::Portuguese));
+        assert_eq!(Language::of("es_MX"), Some(Language::Spanish));
+        assert_eq!(Language::of("it-IT"), Some(Language::Italian));
+        assert_eq!(Language::of("ja-JP"), None);
+        assert_eq!(Language::of(""), None);
     }
 }

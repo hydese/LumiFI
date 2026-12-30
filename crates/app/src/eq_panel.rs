@@ -388,7 +388,15 @@ impl EqPanel {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(crate::i18n::t("Nome del preset"), cx);
             input.set_text(
-                crate::tr!("Il mio preset {}", "My preset {}", count + 1),
+                crate::tr!(
+                    "Il mio preset {}",
+                    "My preset {}",
+                    "Minha predefinição {}",
+                    "Mon préréglage {}",
+                    "Meine Voreinstellung {}",
+                    "Mi preajuste {}",
+                    count + 1
+                ),
                 cx,
             );
             input.select_all_text(cx);
@@ -1229,7 +1237,11 @@ impl EqPanel {
                             .text_color(theme.muted)
                             .child(SharedString::from(crate::tr!(
                                 "Salvato per: {device}",
-                                "Saved for: {device}"
+                                "Saved for: {device}",
+                                "Salvo para: {device}",
+                                "Enregistré pour : {device}",
+                                "Gespeichert für: {device}",
+                                "Guardado para: {device}"
                             ))),
                     ),
             )

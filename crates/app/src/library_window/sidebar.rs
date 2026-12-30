@@ -181,7 +181,11 @@ impl LibraryWindow {
                             crate::spotify::Status::Failed(error) => {
                                 crate::tr!(
                                     "Spotify non è collegato: {error}",
-                                    "Spotify isn't connected: {error}"
+                                    "Spotify isn't connected: {error}",
+                                    "O Spotify não está conectado: {error}",
+                                    "Spotify n'est pas connecté : {error}",
+                                    "Spotify ist nicht verbunden: {error}",
+                                    "Spotify no está conectado: {error}"
                                 )
                             }
                             _ => crate::i18n::t(
@@ -269,15 +273,30 @@ impl LibraryWindow {
                                 .truncate()
                                 .child(match folders {
                                     0 => {
-                                        crate::tr!("{all_lists} playlist", "{all_lists} playlists")
+                                        crate::tr!(
+                                            "{all_lists} playlist",
+                                            "{all_lists} playlists",
+                                            "{all_lists} playlists",
+                                            "{all_lists} playlists",
+                                            "{all_lists} Playlists",
+                                            "{all_lists} playlists"
+                                        )
                                     }
                                     1 => crate::tr!(
                                         "{all_lists} playlist · 1 cartella",
-                                        "{all_lists} playlists · 1 folder"
+                                        "{all_lists} playlists · 1 folder",
+                                        "{all_lists} playlists · 1 pasta",
+                                        "{all_lists} playlists · 1 dossier",
+                                        "{all_lists} Playlists · 1 Ordner",
+                                        "{all_lists} playlists · 1 carpeta"
                                     ),
                                     n => crate::tr!(
                                         "{all_lists} playlist · {n} cartelle",
-                                        "{all_lists} playlists · {n} folders"
+                                        "{all_lists} playlists · {n} folders",
+                                        "{all_lists} playlists · {n} pastas",
+                                        "{all_lists} playlists · {n} dossiers",
+                                        "{all_lists} Playlists · {n} Ordner",
+                                        "{all_lists} playlists · {n} carpetas"
                                     ),
                                 }),
                         ),
@@ -560,7 +579,11 @@ impl LibraryWindow {
                         } else {
                             crate::tr!(
                                 "Leggo la libreria: {read} di {found}",
-                                "Reading the library: {read} of {found}"
+                                "Reading the library: {read} of {found}",
+                                "Lendo a biblioteca: {read} de {found}",
+                                "Lecture de la bibliothèque : {read} sur {found}",
+                                "Bibliothek wird gelesen: {read} von {found}",
+                                "Leyendo la biblioteca: {read} de {found}"
                             )
                         })
                         .child(plain_bar(

@@ -30,15 +30,18 @@ const SQUARE_EXTRA: f32 = 100.0;
 
 // The strip's layout, in design points (560 × 72): cover, text, the speaker beside the bar it
 // turns into the volume, then shuffle, previous, play, next, repeat. It is symmetric: the
-// cover's centre is as far from the left end (24 + 48 / 2 = 48) as repeat's centre from the
-// right end (33 + 30 / 2). Nothing appears, vanishes or moves: every button stays in its place.
+// cover's centre is as far from the left end (12 + 48 / 2 = 36) as repeat's centre from the
+// right end (21 + 30 / 2). Nothing appears, vanishes or moves: every button stays in its place.
 // Under repeat, a small triangle opens and closes the docked queue.
 const STRIP_WIDTH: f32 = 560.0;
-/// The cover: 12 from top and bottom, and 24 from the left end, so its round corners (12) sit
-/// concentric with the pill's round end (36 = 24 + 12) instead of crowding it.
+/// The strip's corners: the same as the library's player bar and the docked queue. Not a full
+/// pill, whose ends would leave Apple's curve no straight side to start from.
+pub const STRIP_RADIUS: f32 = 24.0;
+/// The cover: 12 from top and bottom, and from the left end, so its round corners (12) sit
+/// concentric with the strip's corners (24 = 12 + 12).
 const STRIP_COVER: f32 = 48.0;
-const STRIP_PAD_LEFT: f32 = 24.0;
-const STRIP_PAD_RIGHT: f32 = 33.0;
+const STRIP_PAD_LEFT: f32 = 12.0;
+const STRIP_PAD_RIGHT: f32 = 21.0;
 const STRIP_COVER_GAP: f32 = 12.0;
 /// Between the text and the first button.
 const STRIP_TEXT_GAP: f32 = 14.0;
@@ -691,7 +694,7 @@ impl Render for MiniPlayer {
         let theme = Theme::current(window, cx);
         let shape = match &self.skin {
             Some(skin) => skin.shape.clone(),
-            // LumiFi's strip is a pill drawn in a transparent window, with smooth edges: no
+            // LumiFi's strip is a rounded bar drawn in a transparent window, with smooth edges: no
             // cut-out shape (Windows cuts with hard, pixelated edges).
             None => crate::skin::Shape::Rect,
         };
@@ -734,7 +737,7 @@ impl MiniPlayer {
             Vec::new()
         } else {
             let strength = crate::library_window::glow::strength(
-                crate::settings::settings(cx).read(cx).value.cover_glow,
+                crate::settings::settings(cx).read(cx).value.glow_level(),
                 theme.dark,
             );
             let now = crate::library_window::glow::playing(&self.playback, cx);
@@ -742,7 +745,7 @@ impl MiniPlayer {
             self.glow_fade.layers(now, strength, window)
         };
         let radius = if self.style == MiniStyle::Strip {
-            36.
+            STRIP_RADIUS
         } else {
             16.
         };
@@ -868,12 +871,28 @@ impl MiniPlayer {
                     let artist = now.artist.clone().unwrap_or_else(|| now.subtitle.clone());
                     (
                         now.title.clone(),
-                        crate::tr!("{artist} · su {device}", "{artist} · on {device}").into(),
+                        crate::tr!(
+                            "{artist} · su {device}",
+                            "{artist} · on {device}",
+                            "{artist} · em {device}",
+                            "{artist} · sur {device}",
+                            "{artist} · auf {device}",
+                            "{artist} · en {device}"
+                        )
+                        .into(),
                     )
                 }
                 None => (
                     crate::i18n::t("Spotify").into(),
-                    crate::tr!("In riproduzione su {device}", "Playing on {device}").into(),
+                    crate::tr!(
+                        "In riproduzione su {device}",
+                        "Playing on {device}",
+                        "Tocando em {device}",
+                        "En lecture sur {device}",
+                        "Läuft auf {device}",
+                        "Sonando en {device}"
+                    )
+                    .into(),
                 ),
             };
         }
@@ -1015,7 +1034,7 @@ impl MiniPlayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The pill "N2" (approved 3/12), 560 × 72 points: the theme's surface with the cover's
+        // The bar "N2" (approved 3/12), 560 × 72 points: the theme's surface with the cover's
         // colour as a glow from behind the cover; a square cover with round corners; title,
         // artist and a real progress bar with the time; the speaker; then shuffle, previous,
         // play, next and repeat, always in the same place. A click on the speaker (or the wheel)
@@ -1041,21 +1060,23 @@ impl MiniPlayer {
             _ => format_time(gone).into(),
         };
         // The cover's colour, when the setting is on and it is known.
-        let glow_on = self.settings.read(cx).value.cover_glow > 0;
-        let glow = playback
-            .shown_now()
-            .filter(|_| glow_on)
-            .and_then(|now| {
-                let cover = now.cover.clone()?;
+        let glow_level = self.settings.read(cx).value.glow_level();
+        let glow = crate::library_window::glow::playing(&self.playback, cx)
+            .filter(|_| glow_level > 0)
+            .and_then(|(path, cover)| {
                 crate::library_window::glow::colours(
-                    crate::library_window::glow::key_of(&now.path),
+                    crate::library_window::glow::key_of(&path),
                     move || cover.bytes.clone(),
                 )
             })
             .map(|[a, _]| Rgba::from(a));
         let (glow_alpha, base) = (STRIP_GLOW_ALPHA, theme.surface);
         // It dissolves from the last song's colour: `strength` scales the glow while it fades.
-        let glow = self.strip_glow.at(glow, window);
+        let level = crate::library_window::glow::edge_level(glow_level);
+        let glow = self
+            .strip_glow
+            .at(glow, window)
+            .map(|(colour, strength)| (colour, strength * level));
         let cover_image = playback.shown_now().and_then(|n| n.cover.clone());
         // What is under a point of the strip, `x` points from the left: the surface with the glow
         // fading over it. The title's soft edges are painted in this colour.
@@ -1065,7 +1086,7 @@ impl MiniPlayer {
             .map(|(glow, strength)| {
                 crate::library_window::glow::edge_layers(
                     glow,
-                    crate::library_window::glow::edge_alpha(glow_alpha * strength),
+                    crate::library_window::glow::edge_drawn(glow_alpha, strength),
                     STRIP_GLOW_END,
                     crate::tune::value("white_hold", 0.6),
                     false,
@@ -1085,7 +1106,7 @@ impl MiniPlayer {
             Some((glow, strength)) => crate::library_window::glow::ink_on(
                 theme,
                 glow,
-                crate::library_window::glow::edge_alpha(glow_alpha * strength),
+                crate::library_window::glow::edge_drawn(glow_alpha, strength),
             ),
             None => *theme,
         };
@@ -1132,7 +1153,7 @@ impl MiniPlayer {
                 .font_weight(FontWeight::BOLD)
                 .child(title.clone())
         };
-        let title_view = if overflow {
+        let title_view = if overflow && !crate::widgets::plain() {
             let gap = 40.0 * self.scale;
             let cycle = text_width + gap;
             let pause = 1.6;
@@ -1194,6 +1215,12 @@ impl MiniPlayer {
         let hover_bg = theme.hover;
         let round = move |id: &'static str, name: &'static str, width: f32, lit: Option<bool>| {
             let on = lit.unwrap_or(true);
+            // The two that skip are filled: a little bigger, to weigh as much as play.
+            let size = if matches!(name, "previous" | "next") {
+                19.
+            } else {
+                16.
+            };
             div()
                 .id(id)
                 .w(u(width))
@@ -1206,7 +1233,8 @@ impl MiniPlayer {
                 .rounded_full()
                 .cursor_pointer()
                 .hover(move |d| d.bg(hover_bg))
-                .child(icon(name, 15., if on { text } else { soft }))
+                .active(|d| d.opacity(0.6))
+                .child(icon(name, size, if on { text } else { soft }))
                 .when(lit == Some(true), |d| {
                     d.child(
                         div()
@@ -1395,7 +1423,7 @@ impl MiniPlayer {
         let mut strip = div()
             .absolute()
             .inset_0()
-            .rounded(u(36.))
+            .rounded(u(STRIP_RADIUS))
             .overflow_hidden()
             .border_1()
             .border_color(theme.hairline)
@@ -1419,16 +1447,16 @@ impl MiniPlayer {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .rounded(u(36.))
+                    .rounded(u(STRIP_RADIUS))
                     .object_fit(ObjectFit::Fill),
             );
         } else if let Some((glow, strength)) = glow {
-            strip = strip.child(div().absolute().inset_0().rounded(u(36.)).bg(
+            strip = strip.child(div().absolute().inset_0().rounded(u(STRIP_RADIUS)).bg(
                 gpui::linear_gradient(
                     90.,
                     gpui::linear_color_stop(
                         Rgba {
-                            a: crate::library_window::glow::edge_alpha(glow_alpha * strength),
+                            a: crate::library_window::glow::edge_drawn(glow_alpha, strength),
                             ..glow
                         },
                         0.,
@@ -1552,11 +1580,13 @@ impl MiniPlayer {
                     "play",
                     STRIP_PLAY,
                     STRIP_PLAY,
-                    icon(if paused { "play" } else { "pause" }, 15., theme.surface),
+                    icon(if paused { "play" } else { "pause" }, 19., theme.surface),
                     TogglePlay,
                 )
                 .mx(u(STRIP_PLAY_MARGIN))
                 .rounded_full()
+                .hover(|d| d.opacity(0.9))
+                .active(|d| d.opacity(0.7))
                 .bg(text),
             )
             .child(

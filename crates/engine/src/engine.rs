@@ -38,6 +38,29 @@ pub struct Opened {
     path: PathBuf,
     start: Duration,
     source: Source,
+    /// The output already looked after for it, if any: how things stood, and the new stream
+    /// (`None`: the one there will do).
+    output: Option<(Option<Running>, Option<Output>)>,
+}
+
+/// The stream there is, as far as choosing another goes.
+#[derive(Debug, Clone, PartialEq)]
+struct Running {
+    rate: u32,
+    channels: u16,
+    requested: Option<String>,
+    matched: bool,
+}
+
+/// All it takes to open the output for a track, away from the engine: opening a device takes
+/// time, and on Windows it makes the thread's windows answer in the middle of it, so it never
+/// happens on the app's own thread.
+#[derive(Clone)]
+pub struct OutputPlan {
+    device: Option<String>,
+    match_rate: bool,
+    running: Option<Running>,
+    shared: Arc<Shared>,
 }
 
 /// State shared with the audio callback and the decoder.
@@ -84,6 +107,8 @@ struct Output {
     device_name: String,
     /// The device asked for (`None`: the system default) when this stream was built.
     requested: Option<String>,
+    /// It was opened to follow the tracks' own rates.
+    matched: bool,
 }
 
 struct Decoder {
@@ -100,6 +125,7 @@ pub struct Engine {
     decoder: Option<Decoder>,
     replaygain: ReplayGain,
     gapless: bool,
+    match_rate: bool,
 }
 
 impl Default for Engine {
@@ -128,6 +154,7 @@ impl Engine {
             decoder: None,
             replaygain: ReplayGain::Off,
             gapless: true,
+            match_rate: true,
         }
     }
 
@@ -178,6 +205,12 @@ impl Engine {
         self.gapless = on;
     }
 
+    /// Whether the device runs at each track's own sample rate (the default) or always at the
+    /// system's. Takes effect at the next `load`.
+    pub fn set_match_rate(&mut self, on: bool) {
+        self.match_rate = on;
+    }
+
     /// How long the end of a track fades into the start of the next (zero: none). Applies
     /// from the next change of track; needs gapless on and the track's length known.
     pub fn set_crossfade(&self, length: Duration) {
@@ -205,7 +238,32 @@ impl Engine {
             path: path.to_path_buf(),
             start,
             source,
+            output: None,
         })
+    }
+
+    /// Like `open`, with the output made ready too. Off the main thread as well.
+    pub fn open_with(path: &Path, start: Duration, plan: &OutputPlan) -> Result<Opened> {
+        let mut opened = Self::open(path, start)?;
+        let info = opened.source.info();
+        let output = open_output(plan, info.sample_rate, info.channels)?;
+        opened.output = Some((plan.running.clone(), output));
+        Ok(opened)
+    }
+
+    /// What [`Engine::open_with`] needs to know.
+    pub fn output_plan(&self) -> OutputPlan {
+        OutputPlan {
+            device: self.device.clone(),
+            match_rate: self.match_rate,
+            running: self.output.as_ref().map(|o| Running {
+                rate: o.rate,
+                channels: o.channels,
+                requested: o.requested.clone(),
+                matched: o.matched,
+            }),
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     /// Like `load`, with a track already opened.
@@ -215,6 +273,7 @@ impl Engine {
             path,
             start,
             source,
+            output,
         } = opened;
         let info = source.info().clone();
         let tags = source.tags().clone();
@@ -223,7 +282,26 @@ impl Engine {
         if channels == 0 || channels > MAX_CHANNELS {
             return Err(EngineError::Unsupported("more than 8 channels"));
         }
-        self.ensure_output(info.sample_rate, info.channels)?;
+        let plan = self.output_plan();
+        match output {
+            Some((before, fresh))
+                if fresh
+                    .as_ref()
+                    .map_or(before == plan.running, |o| o.requested == plan.device) =>
+            {
+                self.take_output(fresh)
+            }
+            _ => {
+                let (rate, channels) = (info.sample_rate, info.channels);
+                let fresh = thread::scope(|scope| {
+                    scope
+                        .spawn(|| open_output(&plan, rate, channels))
+                        .join()
+                        .unwrap_or(Err(EngineError::NoOutputDevice))
+                })?;
+                self.take_output(fresh);
+            }
+        }
         let (rate, out_channels) = {
             let output = self.output.as_ref().expect("ensured above");
             (output.rate, usize::from(output.channels))
@@ -388,54 +466,59 @@ impl Engine {
         }
     }
 
-    /// Opens (or reopens) the stream when there is none, the device changed, or the track's
-    /// own rate is possible and the stream runs at another one.
-    fn ensure_output(&mut self, rate: u32, channels: u16) -> Result<()> {
-        let device_changed = self
-            .output
-            .as_ref()
-            .is_none_or(|o| o.requested != self.device);
-        let wants_more_channels = self
-            .output
-            .as_ref()
-            .is_some_and(|o| o.channels < channels.max(2));
-        let rate_differs = self.output.as_ref().is_some_and(|o| o.rate != rate);
-        if !device_changed && !wants_more_channels && !rate_differs {
-            return Ok(());
-        }
-        let device = output::device_named(self.device.as_deref())?;
-        let config = output::pick_lasting_config(&device, rate, channels)?;
-        if !device_changed
-            && !wants_more_channels
-            && self
-                .output
-                .as_ref()
-                .is_some_and(|o| o.rate == config.stream.sample_rate)
+    fn take_output(&mut self, fresh: Option<Output>) {
+        if let Some(fresh) = fresh
+            && let Some(old) = self.output.replace(fresh)
         {
-            // The device cannot run at the track's rate either way: keep the stream.
-            return Ok(());
-        }
-        if let Some(old) = self.output.take() {
             let _ = old.stream.pause();
         }
-        let device_name = device
-            .description()
-            .map(|d| d.to_string())
-            .unwrap_or_else(|_| "default device".to_owned());
-        let stream_rate = config.stream.sample_rate;
-        let stream_channels = config.device_channels;
-        let stream = build_stream(&device, &config, Arc::clone(&self.shared))?;
-        stream.play()?;
-        log::info!("output: {device_name} at {stream_rate} Hz, {stream_channels} channels");
-        self.output = Some(Output {
-            stream,
-            rate: stream_rate,
-            channels: stream_channels,
-            device_name,
-            requested: self.device.clone(),
-        });
-        Ok(())
     }
+}
+
+/// Opens the stream when there is none, the device or the way of choosing the rate changed, or
+/// the track's own rate is possible and the stream runs at another one. `None`: the stream there
+/// is will do.
+fn open_output(plan: &OutputPlan, rate: u32, channels: u16) -> Result<Option<Output>> {
+    let must = match &plan.running {
+        None => true,
+        Some(o) => {
+            o.requested != plan.device
+                || o.matched != plan.match_rate
+                || o.channels < channels.max(2)
+        }
+    };
+    let rate_differs = plan.match_rate && plan.running.as_ref().is_some_and(|o| o.rate != rate);
+    if !must && !rate_differs {
+        return Ok(None);
+    }
+    let device = output::device_named(plan.device.as_deref())?;
+    let config = output::pick_lasting_config(&device, rate, channels, plan.match_rate)?;
+    if !must
+        && plan
+            .running
+            .as_ref()
+            .is_some_and(|o| o.rate == config.stream.sample_rate)
+    {
+        // The device cannot run at the track's rate either way: keep the stream.
+        return Ok(None);
+    }
+    let device_name = device
+        .description()
+        .map(|d| d.to_string())
+        .unwrap_or_else(|_| "default device".to_owned());
+    let stream_rate = config.stream.sample_rate;
+    let stream_channels = config.device_channels;
+    let stream = build_stream(&device, &config, Arc::clone(&plan.shared))?;
+    stream.play()?;
+    log::info!("output: {device_name} at {stream_rate} Hz, {stream_channels} channels");
+    Ok(Some(Output {
+        stream,
+        rate: stream_rate,
+        channels: stream_channels,
+        device_name,
+        requested: plan.device.clone(),
+        matched: plan.match_rate,
+    }))
 }
 
 impl Drop for Engine {

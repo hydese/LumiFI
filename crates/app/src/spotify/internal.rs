@@ -783,6 +783,7 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
         albums: albums.into_iter().take(10).collect(),
         artists: artists.into_iter().take(10).collect(),
         playlists: Vec::new(),
+        people: Vec::new(),
     })
 }
 

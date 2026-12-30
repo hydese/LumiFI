@@ -44,6 +44,7 @@ static ICONS: &[(&str, &[u8])] = icons![
     "next",
     "note",
     "pause",
+    "people",
     "phone",
     "pin",
     "play",

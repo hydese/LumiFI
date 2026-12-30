@@ -43,17 +43,68 @@ pub fn strength(level: u8, dark: bool) -> f32 {
     }
 }
 
+/// How much of a player's edge colour the same setting leaves, on the bar and on the strip:
+/// "normale" is the look chosen for the bar, the others a little less and a little more.
+pub fn edge_level(level: u8) -> f32 {
+    match level {
+        0 => 0.0,
+        1 => 0.5,
+        3 => 1.25,
+        _ => 1.0,
+    }
+}
+
 /// The key a track's glow is kept under.
 pub fn key_of(path: &std::path::Path) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault};
     BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default().hash_one(path)
 }
 
-/// The song playing and its cover, for [`Fade::layers`].
+/// A colour chosen in the settings, dressed as a cover: a picture all of that colour, under a
+/// path of its own.
+fn one_colour(colour: gpui::Rgba) -> (PathBuf, std::sync::Arc<gpui::Image>) {
+    type Cover = (PathBuf, std::sync::Arc<gpui::Image>);
+    static LAST: Mutex<Option<Cover>> = Mutex::new(None);
+    let path = PathBuf::from(format!("colour:{}", crate::themes::hex(colour)));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((of, image)) = last.as_ref()
+        && *of == path
+    {
+        return (path, image.clone());
+    }
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    let flat = image::RgbaImage::from_pixel(
+        32,
+        32,
+        image::Rgba([byte(colour.r), byte(colour.g), byte(colour.b), 255]),
+    );
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    if let Err(error) = flat.write_to(&mut bytes, image::ImageFormat::Png) {
+        log::warn!("glow of one colour: {error}");
+    }
+    let image = std::sync::Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        bytes.into_inner(),
+    ));
+    // The players take it as it was chosen, not made more vivid as a cover's.
+    if let Ok(mut map) = COLOURS.lock() {
+        map.get_or_insert_with(HashMap::new)
+            .insert(key_of(&path), Some([colour.into(), colour.into()]));
+    }
+    *last = Some((path.clone(), image.clone()));
+    (path, image)
+}
+
+/// The song playing and its cover (or the one colour chosen in the settings), for
+/// [`Fade::layers`].
 pub fn playing(
     playback: &gpui::Entity<Playback>,
     cx: &gpui::App,
 ) -> Option<(PathBuf, std::sync::Arc<gpui::Image>)> {
+    let chosen = &crate::settings::settings(cx).read(cx).value.glow_colour;
+    if let Some(colour) = crate::themes::parse_color(chosen) {
+        return Some(one_colour(colour));
+    }
     let now = playback.read(cx).shown_now()?;
     Some((now.path.clone(), now.cover.clone()?))
 }
@@ -399,6 +450,12 @@ pub fn edge_alpha(alpha: f32) -> f32 {
     player_alpha(white, alpha)
 }
 
+/// The same, `strength` times as strong (see [`edge_level`]; less while a colour dissolves):
+/// never quite solid, which the fades could not be worked out from.
+pub fn edge_drawn(alpha: f32, strength: f32) -> f32 {
+    (edge_alpha(alpha) * strength).clamp(0.0, 0.96)
+}
+
 /// A colour coming in from one edge of a player: three fades stacked from the edge, ending
 /// further and further in (`reach`, then `hold` of it, then `hold` of that), together
 /// `alpha` at the edge. Full colour for a while, then a soft fade.
@@ -660,6 +717,23 @@ fn make(bytes: &[u8]) -> anyhow::Result<RgbaImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_strength_of_the_players_can_be_drawn() {
+        for level in 0..=3 {
+            let drawn = edge_drawn(0.5, edge_level(level));
+            assert!((0.0..1.0).contains(&drawn));
+            for layer in edge_layers(gpui::rgb(0xff0000), drawn, 0.4, 0.6, false) {
+                assert!(
+                    (0.0..1.0).contains(&layer.alpha),
+                    "{level}: {}",
+                    layer.alpha
+                );
+            }
+        }
+        assert!(edge_drawn(0.5, edge_level(1)) < edge_drawn(0.5, edge_level(2)));
+        assert!(edge_drawn(0.5, edge_level(2)) < edge_drawn(0.5, edge_level(3)));
+    }
 
     #[test]
     fn the_glow_covers_the_top_and_fades_down() {

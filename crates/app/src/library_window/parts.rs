@@ -24,7 +24,12 @@ pub fn thousands(n: usize) -> String {
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('.');
+            out.push(match crate::i18n::current() {
+                crate::i18n::Language::English => ',',
+                // A space that doesn't break.
+                crate::i18n::Language::French => '\u{202f}',
+                _ => '.',
+            });
         }
         out.push(c);
     }
@@ -368,6 +373,102 @@ pub fn artist_links(
                     d.child(div().flex_none().child(",\u{a0}"))
                 })
         }))
+}
+
+/// The small label that shows under the mouse on a button.
+struct Tip(SharedString);
+
+impl gpui::Render for Tip {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let theme = Theme::current(window, cx);
+        div()
+            .px(px(9.))
+            .py(px(5.))
+            .rounded(px(8.))
+            .bg(theme.raised)
+            .border_1()
+            .border_color(theme.hairline)
+            .text_size(px(12.))
+            .text_color(theme.text)
+            .child(self.0.clone())
+    }
+}
+
+pub fn tip(text: impl Into<SharedString>, cx: &mut gpui::App) -> gpui::AnyView {
+    use gpui::AppContext as _;
+    let text = text.into();
+    cx.new(|_| Tip(text)).into()
+}
+
+/// The blocks of a page that scrolls, stacked: the ones far from what is on screen are left as
+/// empty room of the same height, so a long page costs as much as a short one. `key` names the
+/// page and `scroll` is its own scrolling.
+pub fn only_near(
+    key: &'static str,
+    scroll: &gpui::ScrollHandle,
+    window: &gpui::Window,
+    blocks: Vec<AnyElement>,
+) -> Vec<AnyElement> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    /// Where each block was last drawn: its top in the page, and its height.
+    type Places = Rc<RefCell<HashMap<usize, (f32, f32)>>>;
+    /// A page's places, with the width and the number of blocks they are good for.
+    type Page = ((f32, usize), Places);
+    thread_local! {
+        static PAGES: RefCell<HashMap<&'static str, Page>> = RefCell::default();
+    }
+    let good_for = (
+        f32::from(window.viewport_size().width) * f32::from(window.rem_size()),
+        blocks.len(),
+    );
+    let places = PAGES.with(|pages| {
+        let mut pages = pages.borrow_mut();
+        let page = pages.entry(key).or_default();
+        if page.0 != good_for {
+            *page = (good_for, Places::default());
+        }
+        page.1.clone()
+    });
+    let view = f32::from(window.viewport_size().height);
+    let from = -f32::from(scroll.offset().y);
+    blocks
+        .into_iter()
+        .enumerate()
+        .map(|(i, block)| {
+            let known = places.borrow().get(&i).copied();
+            let far = known.filter(|(top, height)| {
+                top + height < from - 1.5 * view || *top > from + 2.5 * view
+            });
+            let (places, scroll) = (places.clone(), scroll.clone());
+            let measure = gpui::canvas(
+                move |bounds, _, _| {
+                    let top = f32::from(bounds.top() - scroll.bounds().top() - scroll.offset().y);
+                    places
+                        .borrow_mut()
+                        .insert(i, (top, f32::from(bounds.size.height)));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0();
+            div()
+                .relative()
+                .flex_none()
+                .w_full()
+                .map(|d| match far {
+                    Some((_, height)) => d.h(gpui::px(height)),
+                    None => d.child(block),
+                })
+                .child(measure)
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// A row of cards that goes on past the right edge: it slides sideways with the arrows that

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.16.0-beta"
+version = "0.17.0-beta"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-or-later"
@@ -49,3 +49,4 @@ strip = false
 [patch.crates-io]
 xattr = { path = "patches/xattr-0.2.3" }
 librespot-core = { path = "patches/librespot-core-0.8.0" }
+gpui = { path = "patches/gpui-0.2.2" }

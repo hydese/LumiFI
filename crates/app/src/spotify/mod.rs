@@ -147,6 +147,8 @@ pub struct Found {
     pub albums: Vec<String>,
     pub artists: Vec<String>,
     pub playlists: Vec<String>,
+    /// Other users' profiles.
+    pub people: Vec<catalog::Person>,
 }
 
 /// The windows' view of Spotify. One per app.
@@ -865,7 +867,7 @@ impl Spotify {
                 }
                 crate::tr!(
                     "Spotify non lascia suonare questo account dentro LumiFi: la musica va all'app Spotify su «{}» e la comandi da qui.",
-                    "Spotify doesn't let this account play inside LumiFi: the music goes to the Spotify app on “{}” and you control it from here.",
+                    "Spotify doesn't let this account play inside LumiFi: the music goes to the Spotify app on “{}” and you control it from here.", "O Spotify não deixa esta conta tocar dentro do LumiFi: a música vai para o app do Spotify em “{}” e você controla daqui.", "Spotify n'autorise pas ce compte à jouer dans LumiFi : la musique va à l'application Spotify sur « {} » et vous la pilotez d'ici.", "Spotify lässt dieses Konto nicht in LumiFi abspielen: Die Musik geht an die Spotify-App auf „{}“ und du steuerst sie von hier.", "Spotify no deja que esta cuenta suene dentro de LumiFi: la música va a la app de Spotify en «{}» y la controlas desde aquí.",
                     device.name
                 )
             }
@@ -936,6 +938,25 @@ pub struct Describe {
     pub duration: Option<Duration>,
     /// A cover already on disk.
     pub cover: Option<PathBuf>,
+    /// It is the big one (or no bigger one exists).
+    pub sharp: bool,
+}
+
+/// Like [`describe`], with the big cover (for the track playing). While that downloads, the
+/// normal one, not `sharp`.
+pub fn describe_large(path: &Path) -> Option<Describe> {
+    let mut d = describe(path)?;
+    let image = catalog()
+        .read()
+        .ok()?
+        .tracks
+        .get(track_id(path)?)?
+        .image
+        .clone();
+    if let Some(image) = image {
+        (d.cover, d.sharp) = covers::cover_large(&image);
+    }
+    Some(d)
 }
 
 pub fn describe(path: &Path) -> Option<Describe> {
@@ -948,6 +969,7 @@ pub fn describe(path: &Path) -> Option<Describe> {
         album: track.album.clone().into(),
         duration: (track.duration_ms > 0).then(|| Duration::from_millis(track.duration_ms)),
         cover: track.image.as_deref().and_then(covers::cover_path),
+        sharp: false,
     })
 }
 

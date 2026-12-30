@@ -280,6 +280,10 @@ pub struct Settings {
     pub replaygain: GainMode,
     /// Seconds the end of a track fades into the next (0: none).
     pub crossfade: u8,
+    /// The device runs at each song's own sample rate.
+    pub match_rate: bool,
+    /// Songs follow each other without silence.
+    pub gapless: bool,
     /// The equalizer for each output device, by name ("" for the system default).
     pub eq: BTreeMap<String, EqProfile>,
     /// The user's own equalizer presets.
@@ -311,19 +315,28 @@ pub struct Settings {
     /// Library folders open in the sidebar's folder tree.
     pub open_folders: Vec<PathBuf>,
     /// The library's theme: empty for LumiFi's own (light or dark as chosen), a ready-made
-    /// theme's id, or "file:<id>" for an installed `.lumitheme`.
+    /// theme's id, "file:<id>" for an installed `.lumitheme`, or "custom:…" with its colours in
+    /// it (`themes::Custom`).
     pub library_theme: String,
-    /// The accent, by its name in the family palette; empty for LumiFi's red-orange.
+    /// The last custom theme, to go back to it after trying another.
+    pub custom_theme: String,
+    /// The accent, by its name in the family palette or "#rrggbb"; empty for LumiFi's
+    /// red-orange.
     pub accent: String,
     /// The colour of the cover playing behind the library and the mini player: 0 off,
     /// 1 tenue, 2 normale, 3 forte.
     pub cover_glow: u8,
-    /// The player bar at the bottom of the library takes the cover's colours too, while
-    /// `cover_glow` is on.
+    /// The player bar at the bottom of the library takes the cover's colours too: as strong as
+    /// `cover_glow` says, normal when that is off. Choosing "off" there switches this off too,
+    /// but it can be put back on by itself.
     pub bar_colour: bool,
+    /// Where those colours come from: empty for the cover playing, or one colour ("#rrggbb").
+    pub glow_colour: String,
+    /// "Modalità prestazioni": no fades, shadows or glides, for slow computers.
+    pub performance: bool,
     /// The library's zoom: 1 is normal size (Ctrl + and Ctrl −).
     pub zoom: f32,
-    /// The interface's language: "it", "en", or empty to follow the computer.
+    /// The interface's language: its code ("it", "pt-BR"), or empty to follow the computer.
     pub language: String,
 }
 
@@ -360,11 +373,16 @@ impl Default for Settings {
             playlist_sort: "recent".into(),
             open_folders: Vec::new(),
             library_theme: String::new(),
+            custom_theme: String::new(),
             accent: String::new(),
             cover_glow: 2,
             bar_colour: true,
+            glow_colour: String::new(),
+            performance: false,
             zoom: 1.0,
             crossfade: 0,
+            match_rate: true,
+            gapless: true,
             language: String::new(),
         }
     }
@@ -417,6 +435,11 @@ impl Settings {
     pub fn eq_profile_mut(&mut self) -> &mut EqProfile {
         let key = self.output_device.clone().unwrap_or_default();
         self.eq.entry(key).or_default()
+    }
+
+    /// How strong the fades are: `cover_glow`, or none in "modalità prestazioni".
+    pub fn glow_level(&self) -> u8 {
+        if self.performance { 0 } else { self.cover_glow }
     }
 
     /// Reads the saved settings, or the defaults when there are none (or they are unreadable).

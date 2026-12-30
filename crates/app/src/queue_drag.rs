@@ -64,7 +64,15 @@ pub struct TracksDrag {
 impl Render for TracksDrag {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = if self.paths.len() > 1 {
-            SharedString::from(crate::tr!("{} brani", "{} songs", self.paths.len()))
+            SharedString::from(crate::tr!(
+                "{} brani",
+                "{} songs",
+                "{} músicas",
+                "{} titres",
+                "{} Songs",
+                "{} canciones",
+                self.paths.len()
+            ))
         } else {
             self.title.clone()
         };

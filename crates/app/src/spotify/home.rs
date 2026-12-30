@@ -16,6 +16,7 @@ use super::catalog::{self, HomeShelf, SpAlbum, SpArtist, SpPlaylist};
 use super::internal::wire::{Value, fields};
 use super::internal::{encode, learn_tracks, pick, run};
 use super::{Found, core};
+use crate::i18n::Language;
 
 /// Extended metadata kind with a playlist's name, owner and picture (Spotify's ListMetadataV2).
 const LIST_METADATA_V2: i32 = 205;
@@ -37,7 +38,12 @@ fn text(data: &[u8], field: u32) -> String {
         .unwrap_or_default()
 }
 
+/// For what a person reads: in the interface's language.
 fn headers() -> http::HeaderMap {
+    headers_in(crate::i18n::current())
+}
+
+fn headers_in(language: Language) -> http::HeaderMap {
     let mut headers = http::HeaderMap::new();
     headers.insert(
         "Accept",
@@ -45,10 +51,9 @@ fn headers() -> http::HeaderMap {
     );
     // Search refuses requests that don't say which platform they come from.
     headers.insert("app-platform", http::HeaderValue::from_static("Linux"));
-    // The titles of the Home's rows in Italian.
     headers.insert(
         "Accept-Language",
-        http::HeaderValue::from_static("it-IT,it;q=0.9,en;q=0.5"),
+        http::HeaderValue::from_static(language.code()),
     );
     headers
 }
@@ -104,6 +109,7 @@ fn parse_home(data: &[u8]) -> Vec<HomeShelf> {
             if !items.is_empty() {
                 out.push(HomeShelf {
                     title: String::new(),
+                    key: String::new(),
                     items,
                     shortcuts: true,
                 });
@@ -114,6 +120,7 @@ fn parse_home(data: &[u8]) -> Vec<HomeShelf> {
             if !items.is_empty() {
                 out.push(HomeShelf {
                     title: first(shelf, 1).map(heading).unwrap_or_default(),
+                    key: String::new(),
                     items,
                     shortcuts: false,
                 });
@@ -126,6 +133,7 @@ fn parse_home(data: &[u8]) -> Vec<HomeShelf> {
             if uri.starts_with("spotify:") {
                 out.push(HomeShelf {
                     title: first(single, 1).map(heading).unwrap_or_default(),
+                    key: String::new(),
                     items: vec![uri],
                     shortcuts: false,
                 });
@@ -133,6 +141,27 @@ fn parse_home(data: &[u8]) -> Vec<HomeShelf> {
         }
     }
     out
+}
+
+/// Gives the rows the titles they have in another language: the same row is the one with the same
+/// things in it, or in the same place with the most of them.
+fn name_shelves(shelves: &mut [HomeShelf], translated: Vec<HomeShelf>) {
+    for (i, shelf) in shelves.iter_mut().enumerate() {
+        let same = translated
+            .iter()
+            .find(|t| t.items == shelf.items)
+            .or_else(|| {
+                translated.get(i).filter(|t| {
+                    let shared = t.items.iter().filter(|i| shelf.items.contains(i)).count();
+                    shared * 2 > shelf.items.len()
+                })
+            });
+        if let Some(same) = same
+            && !same.title.is_empty()
+        {
+            shelf.title = same.title.clone();
+        }
+    }
 }
 
 /// `spotify:image:<hex>` and `spotify:mosaic:a:b:c:d` as addresses that can be downloaded.
@@ -382,7 +411,10 @@ async fn learn_owners(session: &Session) {
                 .chain(c.found_playlists.values())
                 .map(|p| p.owner.clone())
                 .filter(|o| {
-                    !o.is_empty() && !o.eq_ignore_ascii_case("spotify") && !c.owners.contains_key(o)
+                    !o.is_empty()
+                        && !o.eq_ignore_ascii_case("spotify")
+                        && !catalog::is_a_name(o)
+                        && !c.owners.contains_key(o)
                 })
                 .collect();
             wanted.sort();
@@ -631,15 +663,30 @@ pub fn load() -> anyhow::Result<()> {
     }
     let zone = iana_time_zone::get_timezone().unwrap_or_else(|_| "Europe/Rome".into());
     let shelves = run(async {
-        let data = get(
-            &session,
-            &format!(
-                "/casita/v1/home/default?timezone={}&locale=it",
-                encode(&zone)
-            ),
-        )
-        .await?;
-        let shelves = parse_home(&data);
+        let ask = async |language: Language| -> anyhow::Result<Vec<HomeShelf>> {
+            let path = format!(
+                "/casita/v1/home/default?timezone={}&locale={}",
+                encode(&zone),
+                language.code()
+            );
+            let data = session
+                .spclient()
+                .request(&http::Method::GET, &path, Some(headers_in(language)), None)
+                .await?;
+            Ok(parse_home(&data))
+        };
+        // In Italian, to know the rows by their names, and then in the interface's language.
+        let mut shelves = ask(Language::Italian).await?;
+        for shelf in &mut shelves {
+            shelf.key = shelf.title.clone();
+        }
+        let language = crate::i18n::current();
+        if language != Language::Italian {
+            match ask(language).await {
+                Ok(translated) => name_shelves(&mut shelves, translated),
+                Err(error) => log::warn!("spotify home in {}: {error:#}", language.code()),
+            }
+        }
         let uris: Vec<String> = shelves
             .iter()
             .flat_map(|s| s.items.iter().cloned())
@@ -695,6 +742,47 @@ async fn search_kind(
     Ok(bytes_of(&data, 1).map(<[u8]>::to_vec).collect())
 }
 
+/// Users whose name matches. What the search calls them is not written anywhere: the names it
+/// may have are tried until one answers with users, then only that one is asked.
+async fn search_people(session: &Session, query: &str) -> Vec<catalog::Person> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const NAMES: [&str; 4] = ["user_profile", "profile", "user", "users"];
+    static KNOWN: AtomicUsize = AtomicUsize::new(usize::MAX);
+    let known = KNOWN.load(Ordering::Relaxed);
+    for (i, name) in NAMES.iter().enumerate() {
+        if known != usize::MAX && known != i {
+            continue;
+        }
+        let hits = match search_kind(session, query, name, 12).await {
+            Ok(hits) => hits,
+            Err(error) => {
+                log::info!("spotify search of people as {name}: {error:#}");
+                continue;
+            }
+        };
+        let people: Vec<catalog::Person> = hits
+            .iter()
+            .filter_map(|hit| {
+                let uri = text(hit, 1);
+                let name = text(hit, 2);
+                (uri.starts_with("spotify:user:") && !name.is_empty()).then(|| catalog::Person {
+                    uri,
+                    name,
+                    image: image_address(&text(hit, 3)),
+                })
+            })
+            .collect();
+        if !people.is_empty() {
+            if known == usize::MAX {
+                log::info!("spotify search: people are \"{name}\"");
+                KNOWN.store(i, Ordering::Relaxed);
+            }
+            return people;
+        }
+    }
+    Vec::new()
+}
+
 fn id_of(uri: &str, kind: &str) -> Option<String> {
     uri.strip_prefix(&format!("spotify:{kind}:"))
         .map(str::to_owned)
@@ -705,7 +793,7 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
     let session = core::session()?;
     // All at once; the tracks' details are fetched as soon as the tracks are found, while the
     // other kinds are still on their way.
-    let (tracks, albums, artists, lists) = run(async {
+    let (tracks, albums, artists, lists, people) = run(async {
         let tracks = async {
             let hits = search_kind(&session, query, "track", 10).await?;
             let ids: Vec<String> = hits
@@ -715,17 +803,19 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
             learn_tracks(&session, &ids).await?;
             anyhow::Ok(hits)
         };
-        let (t, a, r, p) = tokio::join!(
+        let (t, a, r, p, u) = tokio::join!(
             tracks,
             search_kind(&session, query, "album", 12),
             search_kind(&session, query, "artist", 12),
             search_kind(&session, query, "playlist", 12),
+            search_people(&session, query),
         );
         Ok((
             t?,
             a.unwrap_or_default(),
             r.unwrap_or_default(),
             p.unwrap_or_default(),
+            u,
         ))
     })?;
     // Hit: uri 1, name 2, image 3, album 6 { artist names 1, year 3 }, playlist 7 { tracks 3, owner 5 }.
@@ -792,6 +882,7 @@ pub fn search(query: &str) -> anyhow::Result<Found> {
         albums: found_albums.iter().map(|a| a.id.clone()).collect(),
         artists: found_artists.iter().map(|a| a.id.clone()).collect(),
         playlists: found_lists.iter().map(|p| p.id.clone()).collect(),
+        people,
     };
     catalog::update(|c| {
         for album in found_albums {

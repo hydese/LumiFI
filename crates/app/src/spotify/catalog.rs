@@ -151,7 +151,10 @@ pub struct Catalog {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HomeShelf {
+    /// In the interface's language.
     pub title: String,
+    /// The title in Italian, which tells the rows apart whatever the language.
+    pub key: String,
     pub items: Vec<String>,
     /// The tiles at the top (recently played), not a row.
     pub shortcuts: bool,
@@ -378,6 +381,14 @@ pub fn clear() {
     }
     let _ = std::fs::remove_file(file());
     super::changed();
+}
+
+/// A playlist's owner as the search and the Home say it: already the name people read, not the
+/// account's (those are lowercase, without spaces).
+pub fn is_a_name(owner: &str) -> bool {
+    owner
+        .chars()
+        .any(|c| c.is_uppercase() || c.is_whitespace() || !c.is_ascii())
 }
 
 #[cfg(test)]

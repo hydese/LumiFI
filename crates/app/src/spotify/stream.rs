@@ -294,7 +294,7 @@ fn build(name: &str) -> anyhow::Result<RemoteStream> {
         .image_large
         .as_deref()
         .or(track.image.as_deref())
-        .and_then(covers::bytes_now)
+        .and_then(|url| covers::bytes_now(&covers::sized(url, true)))
         .map(|data| Artwork {
             media_type: Some("image/jpeg".into()),
             data,

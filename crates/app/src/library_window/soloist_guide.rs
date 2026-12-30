@@ -384,7 +384,7 @@ impl LibraryWindow {
                     .child(text(
                         crate::tr!(
                             "Lo scarico da Spotify… {percent}%",
-                            "Downloading it from Spotify… {percent}%"
+                            "Downloading it from Spotify… {percent}%", "Baixando do Spotify… {percent}%", "Téléchargement depuis Spotify… {percent}%", "Wird von Spotify geladen … {percent}%", "Descargándolo de Spotify… {percent}%"
                         ),
                         theme,
                     ))
@@ -420,7 +420,7 @@ impl LibraryWindow {
                             match spotify(cx).read(cx).user_name() {
                                 Some(name) => crate::tr!(
                                     "Forse nell'app Spotify c'è un altro account. In LumiFi sei entrato come «{name}»: usa lo stesso nell'app, poi collega di nuovo.",
-                                    "The Spotify app may be using another account. In LumiFi you are signed in as “{name}”: use the same one in the app, then link again."
+                                    "The Spotify app may be using another account. In LumiFi you are signed in as “{name}”: use the same one in the app, then link again.", "Talvez o app do Spotify use outra conta. No LumiFi você entrou como “{name}”: use a mesma no app e vincule de novo.", "L'application Spotify utilise peut-être un autre compte. Dans LumiFi, vous êtes connecté en tant que « {name} » : utilisez le même dans l'application, puis associez à nouveau.", "Vielleicht nutzt die Spotify-App ein anderes Konto. In LumiFi bist du als „{name}“ angemeldet: Nimm in der App dasselbe und verbinde neu.", "Quizá la app de Spotify use otra cuenta. En LumiFi has entrado como «{name}»: usa la misma en la app y vincula de nuevo."
                                 ),
                                 None => crate::i18n::t("Accedi prima a Spotify dentro LumiFi (Impostazioni › Servizi), con lo stesso account dell'app.").to_owned(),
                             },
@@ -510,7 +510,7 @@ impl LibraryWindow {
         let explained: SharedString = match &what {
             Problem::Download(reason) => crate::tr!(
                 "Non riesco a scaricare Soloist da Spotify. Controlla la connessione e riprova. ({reason})",
-                "Can't download Soloist from Spotify. Check the connection and try again. ({reason})"
+                "Can't download Soloist from Spotify. Check the connection and try again. ({reason})", "Não foi possível baixar o Soloist do Spotify. Verifique a conexão e tente de novo. ({reason})", "Impossible de télécharger Soloist depuis Spotify. Vérifiez la connexion et réessayez. ({reason})", "Soloist lässt sich nicht von Spotify laden. Prüf die Verbindung und versuch es noch einmal. ({reason})", "No se puede descargar Soloist de Spotify. Comprueba la conexión e inténtalo de nuevo. ({reason})"
             )
             .into(),
             Problem::Key => crate::i18n::t("Spotify non accetta questa chiave. Di solito è copiata a metà, oppure ne hai creata una nuova e questa non vale più.").into(),

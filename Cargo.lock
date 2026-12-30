@@ -2522,8 +2522,6 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",
@@ -3816,7 +3814,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumifi"
-version = "0.16.0-beta"
+version = "0.17.0-beta"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3857,7 +3855,7 @@ dependencies = [
 
 [[package]]
 name = "lumifi-cli"
-version = "0.16.0-beta"
+version = "0.17.0-beta"
 dependencies = [
  "anyhow",
  "clap",
@@ -3867,7 +3865,7 @@ dependencies = [
 
 [[package]]
 name = "lumifi-engine"
-version = "0.16.0-beta"
+version = "0.17.0-beta"
 dependencies = [
  "cpal",
  "hound",

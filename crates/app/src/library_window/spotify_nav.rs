@@ -342,9 +342,41 @@ impl LibraryWindow {
             }
         }
         groups.sort_by_key(|(f, _)| !f.is_empty());
-        let (_, card) = self.grid_columns(window, compact);
+        let (columns, card) = self.grid_columns(window, compact);
         let this = cx.entity().downgrade();
         let count = playlists.len();
+        // Row by row, so only the ones near the screen are drawn.
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (folder, ids) in groups {
+            if !folder.is_empty() {
+                rows.push(
+                    div()
+                        .px(px(CONTENT_PAD))
+                        .pb(px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted)
+                        .child(crate::widgets::icon("folder", 14., theme.muted))
+                        .child(folder)
+                        .into_any_element(),
+                );
+            }
+            rows.extend(ids.chunks(columns).map(|row| {
+                div()
+                    .px(px(CONTENT_PAD))
+                    .pb(px(super::pages::CARD_GAP))
+                    .flex()
+                    .gap(px(super::pages::CARD_GAP))
+                    .children(
+                        row.iter()
+                            .map(|id| Self::sp_playlist_card(id, card, theme, this.clone())),
+                    )
+                    .into_any_element()
+            }));
+        }
         div()
             .id("sp-playlists")
             .flex_1()
@@ -423,38 +455,12 @@ impl LibraryWindow {
                         ),
                     ),
             )
-            .children(groups.into_iter().map(|(folder, ids)| {
-                div()
-                    .px(px(CONTENT_PAD))
-                    .pb(px(22.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .when(!folder.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.muted)
-                                .child(crate::widgets::icon("folder", 14., theme.muted))
-                                .child(folder),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(super::pages::CARD_GAP))
-                            .children(
-                                ids.iter().map(|id| {
-                                    Self::sp_playlist_card(id, card, theme, this.clone())
-                                }),
-                            ),
-                    )
-            }))
+            .children(super::parts::only_near(
+                "sp-playlists",
+                &crate::library_window::autoscroll::keyed("sp-playlists"),
+                window,
+                rows,
+            ))
             .into_any_element()
     }
 }

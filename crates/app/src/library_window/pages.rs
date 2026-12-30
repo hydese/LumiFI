@@ -872,7 +872,15 @@ impl LibraryWindow {
         let found = data.search(&query);
         let more = self.search_more;
         let header = page_header(
-            crate::tr!("Risultati per «{}»", "Results for “{}”", query.trim()),
+            crate::tr!(
+                "Risultati per «{}»",
+                "Results for “{}”",
+                "Resultados para “{}”",
+                "Résultats pour « {} »",
+                "Ergebnisse für „{}“",
+                "Resultados de «{}»",
+                query.trim()
+            ),
             None,
             more.is_some(),
             theme,
@@ -960,7 +968,11 @@ impl LibraryWindow {
                                     .hover(|d| d.text_color(theme.text))
                                     .child(crate::tr!(
                                         "Mostra tutti ({total})",
-                                        "Show all ({total})"
+                                        "Show all ({total})",
+                                        "Mostrar tudo ({total})",
+                                        "Tout afficher ({total})",
+                                        "Alle anzeigen ({total})",
+                                        "Mostrar todo ({total})"
                                     ))
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.search_more = Some(SearchMore::Tracks);

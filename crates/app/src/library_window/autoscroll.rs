@@ -4,12 +4,11 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, ScrollHandle, ScrollWheelEvent, Styled, Task,
-    UniformListScrollHandle, Window, div, point, px,
+    ParentElement, Pixels, Point, ScrollHandle, ScrollWheelEvent, Styled, UniformListScrollHandle,
+    Window, div, point, px,
 };
 
 use super::LibraryWindow;
@@ -116,7 +115,7 @@ pub(super) struct Smooth {
     sideways: bool,
     target: f32,
     last: Option<std::time::Instant>,
-    _tick: Option<Task<()>>,
+    moving: bool,
 }
 
 #[derive(Default)]
@@ -125,7 +124,8 @@ pub(super) struct Autoscroll {
     mouse: Point<Pixels>,
     /// Moved far while the wheel was held: letting go stops.
     dragged: bool,
-    _tick: Option<Task<()>>,
+    last: Option<std::time::Instant>,
+    going: bool,
 }
 
 impl Autoscroll {
@@ -148,17 +148,8 @@ impl LibraryWindow {
         self.autoscroll.mark = Some(event.position);
         self.autoscroll.mouse = event.position;
         self.autoscroll.dragged = false;
-        self.autoscroll._tick = Some(cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                let going = this.update_in(cx, |this, window, cx| this.autoscroll_tick(window, cx));
-                if !matches!(going, Ok(true)) {
-                    break;
-                }
-            }
-        }));
+        self.autoscroll.last = None;
+        self.next_autoscroll(window, cx);
         cx.notify();
     }
 
@@ -179,22 +170,45 @@ impl LibraryWindow {
 
     pub(super) fn stop_autoscroll(&mut self, cx: &mut Context<Self>) {
         if self.autoscroll.on() {
-            self.autoscroll = Autoscroll::default();
+            self.autoscroll = Autoscroll {
+                going: self.autoscroll.going,
+                ..Default::default()
+            };
             cx.notify();
         }
     }
 
+    fn next_autoscroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // One chain of steps at a time, however often it is started and stopped.
+        if std::mem::replace(&mut self.autoscroll.going, true) {
+            return;
+        }
+        cx.on_next_frame(window, |this, window, cx| {
+            this.autoscroll.going = false;
+            if this.autoscroll_tick(cx) {
+                this.next_autoscroll(window, cx);
+            }
+        });
+        cx.notify();
+    }
+
     /// One step: false when it has stopped.
-    fn autoscroll_tick(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn autoscroll_tick(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(mark) = self.autoscroll.mark else {
             return false;
         };
+        let now = std::time::Instant::now();
+        let frames = self
+            .autoscroll
+            .last
+            .replace(now)
+            .map_or(1.0, |t| now.duration_since(t).as_secs_f32() * 60.0);
         let distance = f32::from(self.autoscroll.mouse.y) - f32::from(mark.y);
         if distance.abs() > STILL {
-            // Points a frame: slow near the mark, quick far from it.
+            // Points each sixtieth of a second: slow near the mark, quick far from it.
             let speed = (distance.abs() - STILL) / 6.0;
             let speed = speed * (1.0 + speed / 40.0);
-            let step = speed.min(120.0) * distance.signum();
+            let step = speed.min(120.0) * distance.signum() * frames.min(4.0);
             if let Some(area) = area_under(self.autoscroll.mouse) {
                 let offset = area.offset();
                 let lowest = -f32::from(area.max_offset().height);
@@ -244,7 +258,8 @@ impl LibraryWindow {
         let gpui::ScrollDelta::Lines(lines) = event.delta else {
             return false;
         };
-        if self.autoscroll.on() || event.modifiers.secondary() {
+        // In "modalità prestazioni" the areas move on their own, at once.
+        if self.autoscroll.on() || event.modifiers.secondary() || crate::widgets::plain() {
             return false;
         }
         // Shift and the wheel, or a wheel that tilts: the row of cards under the mouse slides.
@@ -264,7 +279,7 @@ impl LibraryWindow {
             return false;
         };
         let lowest = -f32::from(area.max_offset().height);
-        let gliding = self.smooth._tick.is_some()
+        let gliding = self.smooth.moving
             && self
                 .smooth
                 .area
@@ -292,7 +307,14 @@ impl LibraryWindow {
         cx: &mut Context<Self>,
     ) {
         let lowest = -f32::from(row.max_offset().width);
-        let gliding = self.smooth._tick.is_some()
+        if crate::widgets::plain() {
+            let offset = row.offset();
+            let x = (f32::from(offset.x) + step).clamp(lowest, 0.0);
+            row.set_offset(point(px(x), offset.y));
+            cx.notify();
+            return;
+        }
+        let gliding = self.smooth.moving
             && self.smooth.sideways
             && self
                 .smooth
@@ -310,26 +332,28 @@ impl LibraryWindow {
         self.start_glide(window, cx);
     }
 
+    /// Each step comes with the screen's own frame, just before it is drawn: a timer of ours would
+    /// fall now early and now late, and the page would shake.
     fn start_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.smooth._tick.is_none() {
-            self.smooth._tick = Some(cx.spawn_in(window, async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(8))
-                        .await;
-                    let going = this.update(cx, |this, cx| this.smooth_tick(cx));
-                    if !matches!(going, Ok(true)) {
-                        break;
-                    }
-                }
-            }));
+        if !self.smooth.moving {
+            self.smooth.moving = true;
+            self.next_glide(window, cx);
         }
+    }
+
+    fn next_glide(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, |this, window, cx| {
+            if this.smooth_tick(cx) {
+                this.next_glide(window, cx);
+            }
+        });
+        cx.notify();
     }
 
     /// One frame of the glide: false when it has arrived.
     fn smooth_tick(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(area) = self.smooth.area.clone() else {
-            self.smooth._tick = None;
+            self.smooth.moving = false;
             return false;
         };
         let offset = area.offset();
@@ -339,7 +363,7 @@ impl LibraryWindow {
         let dt = self
             .smooth
             .last
-            .map_or(0.008, |t| now.duration_since(t).as_secs_f32());
+            .map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f32());
         self.smooth.last = Some(now);
         let left = self.smooth.target - y;
         let done = left.abs() < 0.5;

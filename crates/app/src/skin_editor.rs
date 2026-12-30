@@ -169,7 +169,7 @@ impl SkinEditor {
                     self.status = Some(
                         crate::tr!(
                             "skin.json non si legge: riparto da una skin nuova, la tua è in {}.",
-                            "skin.json can't be read: starting from a new skin, yours is in {}.",
+                            "skin.json can't be read: starting from a new skin, yours is in {}.", "Não dá para ler o skin.json: começo com uma skin nova, a sua está em {}.", "skin.json est illisible : je repars d'une nouvelle skin, la vôtre est dans {}.", "skin.json ist nicht lesbar: Ich beginne mit einer neuen Skin, deine liegt in {}.", "No se puede leer skin.json: empiezo con una skin nueva, la tuya está en {}.",
                             doc::BACKUP
                         )
                         .into(),
@@ -257,8 +257,17 @@ impl SkinEditor {
         match doc::write(&self.folder, &self.doc) {
             Ok(()) => self.status = None,
             Err(e) => {
-                self.status =
-                    Some(crate::tr!("Non riesco a salvare: {e}", "Can't save: {e}").into())
+                self.status = Some(
+                    crate::tr!(
+                        "Non riesco a salvare: {e}",
+                        "Can't save: {e}",
+                        "Não foi possível salvar: {e}",
+                        "Impossible d'enregistrer : {e}",
+                        "Speichern nicht möglich: {e}",
+                        "No se puede guardar: {e}"
+                    )
+                    .into(),
+                )
             }
         }
         if self.live {
@@ -459,7 +468,11 @@ impl SkinEditor {
                         self.status = Some(
                             crate::tr!(
                                 "\"{text}\" non è un colore: si scrive come #f0613d.",
-                                "\"{text}\" isn't a colour: write it like #f0613d."
+                                "\"{text}\" isn't a colour: write it like #f0613d.",
+                                "\"{text}\" não é uma cor: escreve-se como #f0613d.",
+                                "\"{text}\" n'est pas une couleur : écrivez-la comme #f0613d.",
+                                "\"{text}\" ist keine Farbe: Schreib sie wie #f0613d.",
+                                "\"{text}\" no es un color: se escribe como #f0613d."
                             )
                             .into(),
                         );
@@ -553,7 +566,11 @@ impl SkinEditor {
                         this.status = Some(
                             crate::tr!(
                                 "Non riesco a copiare l'immagine: {e}",
-                                "Can't copy the picture: {e}"
+                                "Can't copy the picture: {e}",
+                                "Não foi possível copiar a imagem: {e}",
+                                "Impossible de copier l'image : {e}",
+                                "Das Bild lässt sich nicht kopieren: {e}",
+                                "No se puede copiar la imagen: {e}"
                             )
                             .into(),
                         );
@@ -874,7 +891,11 @@ impl SkinEditor {
                     self.status = Some(
                         crate::tr!(
                             "Non riesco a copiare il file: {e}",
-                            "Can't copy the file: {e}"
+                            "Can't copy the file: {e}",
+                            "Não foi possível copiar o arquivo: {e}",
+                            "Impossible de copier le fichier : {e}",
+                            "Die Datei lässt sich nicht kopieren: {e}",
+                            "No se puede copiar el archivo: {e}"
                         )
                         .into(),
                     );
@@ -899,7 +920,7 @@ impl SkinEditor {
                     self.status = Some(
                         crate::tr!(
                             "Font aggiunto: {name}. Scrivi il nome della sua famiglia in \"Font\".",
-                            "Font added: {name}. Write its family name in \"Font\"."
+                            "Font added: {name}. Write its family name in \"Font\".", "Fonte adicionada: {name}. Escreva o nome da família em \"Fonte\".", "Police ajoutée : {name}. Écrivez le nom de sa famille dans \"Police\".", "Schrift hinzugefügt: {name}. Schreib den Namen ihrer Familie in \"Schrift\".", "Fuente añadida: {name}. Escribe el nombre de su familia en \"Fuente\"."
                         )
                         .into(),
                     );
@@ -1010,8 +1031,25 @@ impl SkinEditor {
             }
             let _ = this.update(cx, |this, cx| {
                 this.status = Some(match doc::export(&this.folder, &path) {
-                    Ok(()) => crate::tr!("Esportata: {}", "Exported: {}", path.display()).into(),
-                    Err(e) => crate::tr!("Non riesco a esportare: {e}", "Can't export: {e}").into(),
+                    Ok(()) => crate::tr!(
+                        "Esportata: {}",
+                        "Exported: {}",
+                        "Exportada: {}",
+                        "Exportée : {}",
+                        "Exportiert: {}",
+                        "Exportada: {}",
+                        path.display()
+                    )
+                    .into(),
+                    Err(e) => crate::tr!(
+                        "Non riesco a esportare: {e}",
+                        "Can't export: {e}",
+                        "Não foi possível exportar: {e}",
+                        "Impossible d'exporter : {e}",
+                        "Exportieren nicht möglich: {e}",
+                        "No se puede exportar: {e}"
+                    )
+                    .into(),
                 });
                 cx.notify();
             });
@@ -1062,7 +1100,15 @@ impl SkinEditor {
             }
             Err(e) => {
                 self.status = Some(
-                    crate::tr!("Non riesco a installarla: {e}", "Can't install it: {e}").into(),
+                    crate::tr!(
+                        "Non riesco a installarla: {e}",
+                        "Can't install it: {e}",
+                        "Não foi possível instalar: {e}",
+                        "Impossible de l'installer : {e}",
+                        "Installieren nicht möglich: {e}",
+                        "No se puede instalar: {e}"
+                    )
+                    .into(),
                 )
             }
         }
@@ -1076,7 +1122,11 @@ impl SkinEditor {
                 self.status = Some(
                     crate::tr!(
                         "Non riesco a creare la skin: {e}",
-                        "Can't create the skin: {e}"
+                        "Can't create the skin: {e}",
+                        "Não foi possível criar a skin: {e}",
+                        "Impossible de créer la skin : {e}",
+                        "Die Skin lässt sich nicht erstellen: {e}",
+                        "No se puede crear la skin: {e}"
                     )
                     .into(),
                 );
@@ -1579,7 +1629,7 @@ impl SkinEditor {
                     .text_color(theme.faint)
                     .child(crate::tr!(
                         "{}% · frecce per spostare di 1 (Maiusc: 10) · Alt mentre trascini: senza calamita · trascina qui immagini e font",
-                        "{}% · arrows move by 1 (Shift: 10) · Alt while dragging: no snapping · drop pictures and fonts here",
+                        "{}% · arrows move by 1 (Shift: 10) · Alt while dragging: no snapping · drop pictures and fonts here", "{}% · setas movem 1 (Shift: 10) · Alt ao arrastar: sem ímã · arraste aqui imagens e fontes", "{}% · flèches pour déplacer de 1 (Maj : 10) · Alt en glissant : sans magnétisme · déposez ici images et polices", "{}% · Pfeile verschieben um 1 (Umschalt: 10) · Alt beim Ziehen: ohne Einrasten · Bilder und Schriften hierher ziehen", "{}% · flechas para mover 1 (Mayús: 10) · Alt al arrastrar: sin imán · arrastra aquí imágenes y fuentes",
                         (z * 100.0).round()
                     )),
             )

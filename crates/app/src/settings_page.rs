@@ -2,6 +2,7 @@
 //! window: sections on the left, grouped rows on the right. Things that do not exist yet are shown with an "In arrivo" label
 //! and do nothing, instead of pretending to work.
 
+mod colour_picker;
 mod themes_block;
 
 use crate::zoom::px;
@@ -78,6 +79,12 @@ pub struct SettingsPage {
     skin_problem: Option<SharedString>,
     /// A theme that could not be imported or saved.
     theme_problem: Option<SharedString>,
+    /// The colour being chosen, with its sliders open.
+    picker: Option<colour_picker::Picker>,
+    /// The list of languages is open.
+    language_open: bool,
+    /// It opens upwards: there is no room for it under its button.
+    language_up: bool,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -102,6 +109,9 @@ impl SettingsPage {
             skins: crate::skin::installed(),
             skin_problem: None,
             theme_problem: None,
+            picker: None,
+            language_open: false,
+            language_up: false,
             _subscriptions: subscriptions,
         };
         this.refresh_devices(cx);
@@ -484,13 +494,21 @@ impl SettingsPage {
             UpdateState::Checking => crate::i18n::t("Controllo in corso…").into(),
             UpdateState::UpToDate { checked_at } => crate::tr!(
                 "Hai l'ultima versione · controllato {checked_at}",
-                "You have the latest version · checked {checked_at}"
+                "You have the latest version · checked {checked_at}",
+                "Você tem a versão mais recente · verificado {checked_at}",
+                "Vous avez la dernière version · vérifié {checked_at}",
+                "Du hast die neueste Version · geprüft {checked_at}",
+                "Tienes la última versión · comprobado {checked_at}"
             )
             .into(),
             UpdateState::Available(release) => match &install {
                 Install::Downloading(Some(f)) => crate::tr!(
                     "Download in corso… {}%",
                     "Downloading… {}%",
+                    "Baixando… {}%",
+                    "Téléchargement… {}%",
+                    "Wird heruntergeladen … {}%",
+                    "Descargando… {}%",
                     (f * 100.0).round() as u32
                 )
                 .into(),
@@ -505,12 +523,20 @@ impl SettingsPage {
                 Install::Installing => crate::i18n::t("Installazione in corso…").into(),
                 Install::Failed(reason) => crate::tr!(
                     "L'aggiornamento non è stato installato: {reason}",
-                    "The update wasn't installed: {reason}"
+                    "The update wasn't installed: {reason}",
+                    "A atualização não foi instalada: {reason}",
+                    "La mise à jour n'a pas été installée : {reason}",
+                    "Das Update wurde nicht installiert: {reason}",
+                    "La actualización no se ha instalado: {reason}"
                 )
                 .into(),
                 Install::None => crate::tr!(
                     "È disponibile LumiFi {}",
                     "LumiFi {} is available",
+                    "LumiFi {} está disponível",
+                    "LumiFi {} est disponible",
+                    "LumiFi {} ist verfügbar",
+                    "LumiFi {} está disponible",
                     crate::updates::label(&release.version)
                 )
                 .into(),
@@ -576,36 +602,6 @@ impl SettingsPage {
             .flex_col()
             .gap(px(18.))
             .child(title(crate::i18n::t("Generale")))
-            .child(group(
-                "",
-                theme,
-                vec![
-                    row(
-                        crate::i18n::t("Lingua"),
-                        Some(crate::i18n::t("L'interfaccia di LumiFi. Sistema segue la lingua del computer.")),
-                        {
-                            let current = value.language.clone();
-                            let mut choices = segments(theme);
-                            for (id, label, code) in [
-                                ("lang-system", crate::i18n::t("Sistema"), ""),
-                                ("lang-it", "Italiano", "it"),
-                                ("lang-en", "English", "en"),
-                            ] {
-                                choices = choices.child(
-                                    segment(id, label, current == code, theme).on_click(
-                                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                            this.change(cx, |v| v.language = code.to_owned())
-                                        }),
-                                    ),
-                                );
-                            }
-                            choices
-                        },
-                        theme,
-                    )
-                    .into_any_element(),
-                ],
-            ))
             .child(group(
                 crate::i18n::t("Aggiornamenti"),
                 theme,
@@ -720,6 +716,19 @@ impl SettingsPage {
                 ],
             ))
             .child(group(
+                "",
+                theme,
+                vec![
+                    row(
+                        crate::i18n::t("Lingua"),
+                        Some(crate::i18n::t("L'interfaccia di LumiFi. Sistema segue la lingua del computer.")),
+                        self.language_menu(&value.language, theme, cx),
+                        theme,
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(group(
                 crate::i18n::t("Avvio"),
                 theme,
                 vec![
@@ -778,7 +787,17 @@ impl SettingsPage {
         let default_name = devices
             .iter()
             .find(|d| d.is_default)
-            .map(|d| crate::tr!("ora: {}", "now: {}", d.name))
+            .map(|d| {
+                crate::tr!(
+                    "ora: {}",
+                    "now: {}",
+                    "agora: {}",
+                    "actuel : {}",
+                    "jetzt: {}",
+                    "ahora: {}",
+                    d.name
+                )
+            })
             .unwrap_or_default();
         let device_row = |id: SharedString,
                           name: SharedString,
@@ -852,7 +871,15 @@ impl SettingsPage {
                     } else {
                         format!("{khz:.1}").replace('.', ",")
                     };
-                    crate::tr!("Ora: {device} a {khz} kHz.", "Now: {device} at {khz} kHz.").into()
+                    crate::tr!(
+                        "Ora: {device} a {khz} kHz.",
+                        "Now: {device} at {khz} kHz.",
+                        "Agora: {device} a {khz} kHz.",
+                        "Actuellement : {device} à {khz} kHz.",
+                        "Jetzt: {device} mit {khz} kHz.",
+                        "Ahora: {device} a {khz} kHz."
+                    )
+                    .into()
                 });
 
         div()
@@ -886,28 +913,23 @@ impl SettingsPage {
                 vec![
                     row(
                         crate::i18n::t("Adatta la frequenza al brano"),
-                        Some(crate::i18n::t("Il dispositivo passa alla frequenza di ogni file, che arriva così com'è. Se non può, LumiFi converte con un ricampionatore di alta qualità.")),
-                        badge(crate::i18n::t("Sempre attivo"), theme),
-                        theme,
-                    )
-                    .into_any_element(),
-                    row(
-                        crate::i18n::t("Modalità esclusiva"),
-                        Some(crate::i18n::t("Mentre LumiFi suona, le altre app non usano l'uscita. Utile con un DAC. La libreria audio di LumiFi non la permette ancora: arriva appena la aggiunge.")),
-                        // Off and not yet switchable: cpal has no exclusive mode yet.
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(badge(crate::i18n::t("In arrivo"), theme))
-                            .child(div().opacity(0.4).child(switch(false, theme).id("exclusive"))),
+                        Some(crate::i18n::t("Il dispositivo passa alla frequenza di ogni file, che arriva così com'è. Se non può, LumiFi converte con un ricampionatore di alta qualità. Spento, l'uscita resta alla frequenza del sistema. Vale dal brano successivo.")),
+                        switch(value.match_rate, theme).id("match-rate").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.change(cx, |v| v.match_rate = !v.match_rate)
+                            },
+                        )),
                         theme,
                     )
                     .into_any_element(),
                     row(
                         crate::i18n::t("Riproduzione senza pause"),
-                        Some(crate::i18n::t("Niente silenzio tra i brani di un album dal vivo o di un concept.")),
-                        badge(crate::i18n::t("Sempre attivo"), theme),
+                        Some(crate::i18n::t("Niente silenzio tra i brani di un album dal vivo o di un concept. Con la dissolvenza accesa è sempre attiva.")),
+                        switch(value.gapless, theme).id("gapless").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.change(cx, |v| v.gapless = !v.gapless)
+                            },
+                        )),
                         theme,
                     )
                     .into_any_element(),
@@ -1026,13 +1048,21 @@ impl SettingsPage {
             Some((read, found)) if found > 0 => {
                 crate::tr!(
                     "Sto leggendo la libreria: {read} di {found}",
-                    "Reading the library: {read} of {found}"
+                    "Reading the library: {read} of {found}",
+                    "Lendo a biblioteca: {read} de {found}",
+                    "Lecture de la bibliothèque : {read} sur {found}",
+                    "Bibliothek wird gelesen: {read} von {found}",
+                    "Leyendo la biblioteca: {read} de {found}"
                 )
             }
             Some(_) => crate::i18n::t("Cerco la musica…").to_owned(),
             None => crate::tr!(
                 "{} brani · {} album · {} artisti",
                 "{} songs · {} albums · {} artists",
+                "{} músicas · {} álbuns · {} artistas",
+                "{} titres · {} albums · {} artistes",
+                "{} Songs · {} Alben · {} Künstler",
+                "{} canciones · {} álbumes · {} artistas",
                 data.tracks.len(),
                 data.albums.len(),
                 data.artists.len()
@@ -1106,7 +1136,7 @@ impl SettingsPage {
                     .into_any_element(),
                     row(
                         crate::i18n::t("Colore della copertina dietro la libreria"),
-                        Some(crate::i18n::t("Il colore della canzone in ascolto, anche nel mini player. Spento lascia i colori del tema.")),
+                        Some(crate::i18n::t("Il colore della canzone in ascolto, anche nel mini player. Spento lascia i colori del tema. La barra del player segue la stessa intensità.")),
                         {
                             let level = value.cover_glow;
                             let mut choices = segments(theme);
@@ -1118,7 +1148,14 @@ impl SettingsPage {
                             ] {
                                 choices = choices.child(segment(id, label, level == l, theme).on_click(
                                     cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.change(cx, |v| v.cover_glow = l)
+                                        this.change(cx, |v| {
+                                            // Off means off for the bar too; its own switch can
+                                            // put it back.
+                                            if (l == 0) != (v.cover_glow == 0) {
+                                                v.bar_colour = l > 0;
+                                            }
+                                            v.cover_glow = l
+                                        })
                                     }),
                                 ));
                             }
@@ -1159,11 +1196,23 @@ impl SettingsPage {
                     .into_any_element(),
                     row(
                         crate::i18n::t("Colore della copertina sul player"),
-                        Some(crate::i18n::t("Anche la barra del player in basso prende i colori della canzone.")),
-                        switch(value.bar_colour && value.cover_glow > 0, theme)
+                        Some(crate::i18n::t("Anche la barra del player in basso prende i colori della canzone. Si può tenere anche con il colore dietro la libreria spento.")),
+                        switch(value.bar_colour, theme)
                             .id("bar-colour")
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.change(cx, |v| v.bar_colour = !v.bar_colour)
+                            })),
+                        theme,
+                    )
+                    .into_any_element(),
+                    self.fade_colour(value, theme, cx),
+                    row(
+                        crate::i18n::t("Modalità prestazioni"),
+                        Some(crate::i18n::t("Per i computer lenti o senza scheda grafica: niente sfumature, ombre e scorrimento morbido. Le scelte qui sopra restano salvate.")),
+                        switch(value.performance, theme)
+                            .id("performance")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.change(cx, |v| v.performance = !v.performance)
                             })),
                         theme,
                     )
@@ -1190,6 +1239,111 @@ impl SettingsPage {
                     .into_any_element(),
                 ],
             ))
+            .into_any_element()
+    }
+}
+
+impl SettingsPage {
+    /// The language in use; a click opens the list of the others under it.
+    fn language_menu(&self, now: &str, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        const WIDTH: f32 = 170.;
+        let (open, up) = (self.language_open, self.language_up);
+        let choices: Vec<(&'static str, &'static str)> =
+            std::iter::once(("", crate::i18n::t("Sistema")))
+                .chain(crate::i18n::Language::ALL.map(|l| (l.code(), l.name())))
+                .collect();
+        let name = choices
+            .iter()
+            .find(|(code, _)| *code == now)
+            .map_or(choices[0].1, |(_, name)| *name);
+        div()
+            .relative()
+            .child(
+                div()
+                    .id("language")
+                    .w(px(WIDTH))
+                    .h(px(32.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(theme.hairline)
+                    .bg(theme.segment)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.hover))
+                    .child(name)
+                    .child(icon("chevron-down", 12., theme.muted))
+                    // Open, a press here is one outside the list, which closes it.
+                    .when(!open, |d| {
+                        d.on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                            let room = window.viewport_size().height - event.position().y;
+                            let height = 260. * crate::zoom::factor(window);
+                            this.language_up = f32::from(room) < height;
+                            this.language_open = true;
+                            cx.notify();
+                        }))
+                    }),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(if up { -4. } else { 36. }))
+                        .left_0()
+                        .child(gpui::deferred(
+                            gpui::anchored()
+                                .anchor(if up {
+                                    gpui::Corner::BottomLeft
+                                } else {
+                                    gpui::Corner::TopLeft
+                                })
+                                .snap_to_window_with_margin(gpui::px(8.))
+                                .child(
+                                    div()
+                                        .w(px(WIDTH))
+                                        .p(px(4.))
+                                        .occlude()
+                                        .flex()
+                                        .flex_col()
+                                        .rounded(px(10.))
+                                        .border_1()
+                                        .border_color(theme.hairline_strong)
+                                        .bg(theme.raised)
+                                        .shadow_lg()
+                                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                            this.language_open = false;
+                                            cx.notify();
+                                        }))
+                                        .children(choices.into_iter().map(|(code, name)| {
+                                            div()
+                                                .id(SharedString::from(format!("language-{code}")))
+                                                .h(px(30.))
+                                                .px(px(8.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .rounded(px(6.))
+                                                .cursor_pointer()
+                                                .hover(|d| d.bg(theme.hover))
+                                                .child(name)
+                                                .when(code == now, |d| {
+                                                    d.child(icon("check", 13., theme.accent_text))
+                                                })
+                                                .on_click(cx.listener(
+                                                    move |this, _: &ClickEvent, _, cx| {
+                                                        this.language_open = false;
+                                                        this.change(cx, |v| {
+                                                            v.language = code.to_owned()
+                                                        })
+                                                    },
+                                                ))
+                                        })),
+                                ),
+                        )),
+                )
+            })
             .into_any_element()
     }
 }
@@ -1237,8 +1391,17 @@ impl SettingsPage {
                     skin.name.clone().into(),
                     [
                         (!skin.author.is_empty()).then(|| format!("di {}", skin.author)),
-                        (!skin.version.is_empty())
-                            .then(|| crate::tr!("versione {}", "version {}", skin.version)),
+                        (!skin.version.is_empty()).then(|| {
+                            crate::tr!(
+                                "versione {}",
+                                "version {}",
+                                "versão {}",
+                                "version {}",
+                                "Version {}",
+                                "versión {}",
+                                skin.version
+                            )
+                        }),
                         Some(format!("{}×{}", skin.width, skin.height)),
                     ]
                     .into_iter()
@@ -1249,7 +1412,15 @@ impl SettingsPage {
                 ),
                 Err(e) => (
                     folder.clone().into(),
-                    crate::tr!("Non si può usare: {e}", "Can't be used: {e}").into(),
+                    crate::tr!(
+                        "Non si può usare: {e}",
+                        "Can't be used: {e}",
+                        "Não pode ser usado: {e}",
+                        "Inutilisable : {e}",
+                        "Nicht verwendbar: {e}",
+                        "No se puede usar: {e}"
+                    )
+                    .into(),
                 ),
             };
             let usable = read.is_ok();
@@ -1372,7 +1543,11 @@ impl SettingsPage {
                                     this.skin_problem = Some(
                                         crate::tr!(
                                             "Non riesco a creare la skin: {e}",
-                                            "Can't create the skin: {e}"
+                                            "Can't create the skin: {e}",
+                                            "Não foi possível criar a skin: {e}",
+                                            "Impossible de créer la skin : {e}",
+                                            "Die Skin lässt sich nicht erstellen: {e}",
+                                            "No se puede crear la skin: {e}"
                                         )
                                         .into(),
                                     );
@@ -1430,6 +1605,10 @@ impl SettingsPage {
                     SharedString::from(crate::tr!(
                         "Modalità creatore: {}",
                         "Creator mode: {}",
+                        "Modo criador: {}",
+                        "Mode créateur : {}",
+                        "Ersteller-Modus: {}",
+                        "Modo creador: {}",
                         folder.display()
                     )),
                     Some(crate::i18n::t("La skin si ricarica da sola quando salvi.")),
@@ -1512,6 +1691,10 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
         Status::SignedIn => crate::tr!(
             "Collegato come {} · {} brani che ti piacciono · {} playlist{}",
             "Signed in as {} · {} liked songs · {} playlists{}",
+            "Conectado como {} · {} músicas curtidas · {} playlists{}",
+            "Connecté en tant que {} · {} titres likés · {} playlists{}",
+            "Angemeldet als {} · {} Lieblingssongs · {} Playlists{}",
+            "Conectado como {} · {} canciones que te gustan · {} playlists{}",
             user.unwrap_or_else(|| "te".into()),
             crate::library_window::parts::thousands(counts.0),
             counts.1,
@@ -1522,9 +1705,15 @@ fn spotify_card(theme: &Theme, cx: &mut Context<SettingsPage>) -> AnyElement {
             }
         )
         .into(),
-        Status::Failed(error) => {
-            crate::tr!("Non collegato: {error}", "Not connected: {error}").into()
-        }
+        Status::Failed(error) => crate::tr!(
+            "Non collegato: {error}",
+            "Not connected: {error}",
+            "Não conectado: {error}",
+            "Non connecté : {error}",
+            "Nicht verbunden: {error}",
+            "No conectado: {error}"
+        )
+        .into(),
     };
     let buttons = div().flex().gap(px(8.)).flex_none();
     let buttons = match status {

@@ -183,6 +183,73 @@ pub struct ThemeFile {
     pub colors: std::collections::BTreeMap<String, String>,
 }
 
+/// A theme made in the settings: a base and three colours, from which the others come. It is
+/// written whole in the setting: "custom:dark:#101820:#182430:#eeeeee".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Custom {
+    pub dark: bool,
+    pub ground: Rgba,
+    pub surface: Rgba,
+    pub text: Rgba,
+}
+
+impl Custom {
+    /// One to start from: the colours of `theme`.
+    pub fn from_theme(theme: &Theme) -> Self {
+        let ground = over(theme.ground, rgb(0x000000));
+        Self {
+            dark: theme.dark,
+            ground,
+            surface: over(theme.surface, ground),
+            text: over(theme.text, ground),
+        }
+    }
+
+    pub fn read(setting: &str) -> Option<Self> {
+        let mut parts = setting.strip_prefix("custom:")?.split(':');
+        let dark = parts.next()? == "dark";
+        let mut colour = || parse_color(parts.next()?);
+        Some(Self {
+            dark,
+            ground: colour()?,
+            surface: colour()?,
+            text: colour()?,
+        })
+    }
+
+    pub fn write(&self) -> String {
+        format!(
+            "custom:{}:{}:{}:{}",
+            if self.dark { "dark" } else { "light" },
+            hex(self.ground),
+            hex(self.surface),
+            hex(self.text)
+        )
+    }
+
+    fn apply(&self, theme: &mut Theme) {
+        theme.ground = self.ground;
+        theme.surface = self.surface;
+        theme.text = self.text;
+        // The bars stand between the background and the cards.
+        theme.bar = mix(self.ground, self.surface, 0.5);
+        theme.sidebar = mix(self.ground, self.surface, 0.25);
+        theme.raised = mix(self.surface, self.text, if self.dark { 0.06 } else { 0. });
+        theme.muted = mix(self.ground, self.text, 0.62);
+        theme.faint = mix(self.ground, self.text, 0.46);
+    }
+}
+
+/// Black or white, whichever reads better on this colour.
+pub fn ink(on: Rgba) -> Rgba {
+    let (black, white) = (rgb(0x111111), rgb(0xffffff));
+    if contrast(black, on) >= contrast(white, on) {
+        black
+    } else {
+        white
+    }
+}
+
 /// The tokens a `.lumitheme` can set.
 pub const TOKENS: [&str; 15] = [
     "ground",
@@ -237,7 +304,7 @@ pub fn installed() -> Vec<(String, ThemeFile)> {
     INSTALLED.read().map(|t| t.clone()).unwrap_or_default()
 }
 
-fn parse_color(text: &str) -> Option<Rgba> {
+pub fn parse_color(text: &str) -> Option<Rgba> {
     let hex = text.trim().strip_prefix('#')?;
     let value = u32::from_str_radix(hex, 16).ok()?;
     match hex.len() {
@@ -247,7 +314,7 @@ fn parse_color(text: &str) -> Option<Rgba> {
     }
 }
 
-fn hex(color: Rgba) -> String {
+pub fn hex(color: Rgba) -> String {
     let c = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
     if color.a >= 0.999 {
         format!("#{:02x}{:02x}{:02x}", c(color.r), c(color.g), c(color.b))
@@ -396,14 +463,8 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 /// Fixes what can be fixed alone: the colour on the accent (black or white, whichever reads
 /// better) and the accent-coloured text (moved towards the text colour until it reads).
 fn repair(theme: &mut Theme) {
-    let black = rgb(0x111111);
-    let white = rgb(0xffffff);
     if contrast(theme.on_accent, theme.accent) < 4.5 {
-        theme.on_accent = if contrast(black, theme.accent) >= contrast(white, theme.accent) {
-            black
-        } else {
-            white
-        };
+        theme.on_accent = ink(theme.accent);
     }
     let ground = over(theme.ground, rgb(0x000000));
     let mut t = 0.0;
@@ -425,6 +486,10 @@ pub fn problems(theme: &Theme) -> Vec<String> {
             out.push(crate::tr!(
                 "{what} si legge poco (contrasto {:.1}:1, ne serve almeno {}:1)",
                 "{what} is hard to read (contrast {:.1}:1, needs at least {}:1)",
+                "{what} se lê mal (contraste {:.1}:1, é preciso pelo menos {}:1)",
+                "{what} se lit mal (contraste {:.1}:1, il faut au moins {}:1)",
+                "{what} ist schlecht lesbar (Kontrast {:.1}:1, nötig sind mindestens {}:1)",
+                "{what} se lee mal (contraste {:.1}:1, hace falta al menos {}:1)",
                 ratio,
                 if min.fract() == 0.0 {
                     format!("{min:.0}")
@@ -483,16 +548,22 @@ fn apply_file(theme: &mut Theme, file: &ThemeFile) {
 }
 
 fn apply_accent(theme: &mut Theme, name: &str) {
-    let Some(color) = FAMILY.iter().find(|c| c.name == name) else {
-        return;
-    };
-    theme.accent = rgb(color.fill);
-    theme.on_accent = rgb(color.on);
-    theme.accent_text = rgb(if theme.dark {
-        color.text_dark
+    if let Some(color) = FAMILY.iter().find(|c| c.name == name) {
+        theme.accent = rgb(color.fill);
+        theme.on_accent = rgb(color.on);
+        theme.accent_text = rgb(if theme.dark {
+            color.text_dark
+        } else {
+            color.text_light
+        });
+    } else if let Some(color) = parse_color(name) {
+        theme.accent = color;
+        theme.on_accent = ink(color);
+        // `repair` moves it until it reads.
+        theme.accent_text = color;
     } else {
-        color.text_light
-    });
+        return;
+    }
     theme.accent_soft = Rgba {
         a: if theme.dark { 0.22 } else { 0.11 },
         ..theme.accent
@@ -504,6 +575,9 @@ fn apply_accent(theme: &mut Theme, name: &str) {
 pub fn base_of(library_theme: &str) -> Option<bool> {
     if let Some(preset) = PRESETS.iter().find(|p| p.id == library_theme) {
         return Some(preset.dark);
+    }
+    if let Some(custom) = Custom::read(library_theme) {
+        return Some(custom.dark);
     }
     let id = library_theme.strip_prefix("file:")?;
     let all = INSTALLED.read().ok()?;
@@ -523,6 +597,8 @@ pub fn styled(mut theme: Theme, library_theme: &str, accent: &str) -> Theme {
         theme.text = rgb(text);
         theme.muted = rgb(muted);
         theme.faint = rgb(faint);
+    } else if let Some(custom) = Custom::read(library_theme) {
+        custom.apply(&mut theme);
     } else if let Some(id) = library_theme.strip_prefix("file:")
         && let Ok(all) = INSTALLED.read()
         && let Some((_, file)) = all.iter().find(|(i, _)| i == id)
@@ -562,6 +638,21 @@ mod tests {
                 problems(&theme)
             );
         }
+    }
+
+    #[test]
+    fn a_custom_theme_is_kept_whole_in_its_setting() {
+        for base in [Theme::dark(), Theme::light()] {
+            let custom = Custom::from_theme(&base);
+            let setting = custom.write();
+            assert_eq!(Custom::read(&setting).unwrap().write(), setting);
+            assert_eq!(base_of(&setting), Some(base.dark));
+            let theme = styled(base, &setting, "#ffff88");
+            assert!(problems(&theme).is_empty(), "{:?}", problems(&theme));
+            assert_eq!(hex(theme.accent), "#ffff88");
+        }
+        assert_eq!(Custom::read("custom:dark:#101010"), None);
+        assert_eq!(Custom::read("oceano"), None);
     }
 
     #[test]

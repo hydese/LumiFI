@@ -15,6 +15,7 @@ use super::spotify_pages::cover_of;
 use super::{LibraryWindow, Page};
 use crate::spotify::{self, catalog};
 use crate::theme::Theme;
+use crate::widgets::OneLine as _;
 use crate::widgets::icon;
 
 /// How many of each kind the quick results show.
@@ -96,7 +97,16 @@ impl LibraryWindow {
                 picture: info.cover,
                 round: false,
                 title: info.title,
-                subtitle: crate::tr!("Brano · {}", "Song · {}", info.artist).into(),
+                subtitle: crate::tr!(
+                    "Brano · {}",
+                    "Song · {}",
+                    "Música · {}",
+                    "Titre · {}",
+                    "Song · {}",
+                    "Canción · {}",
+                    info.artist
+                )
+                .into(),
                 action: Action::Play(tracks.clone(), i),
             });
         }
@@ -133,11 +143,32 @@ impl LibraryWindow {
                     subtitle: if artists.is_empty() {
                         crate::i18n::t("Album").into()
                     } else {
-                        crate::tr!("Album · {artists}", "Album · {artists}").into()
+                        crate::tr!(
+                            "Album · {artists}",
+                            "Album · {artists}",
+                            "Álbum · {artists}",
+                            "Album · {artists}",
+                            "Album · {artists}",
+                            "Álbum · {artists}"
+                        )
+                        .into()
                     },
                     action: Action::Open(Page::SpAlbum(id.clone())),
                 });
             }
+        }
+        for p in found.people.iter().take(OTHERS) {
+            let Some(id) = p.uri.strip_prefix("spotify:user:") else {
+                continue;
+            };
+            items.push(Item {
+                key: format!("us{id}"),
+                picture: cover_of(p.image.as_deref()),
+                round: true,
+                title: p.name.clone().into(),
+                subtitle: crate::i18n::t("Profilo").into(),
+                action: Action::Open(Page::SpUser(id.to_owned())),
+            });
         }
         // The account's own playlists whose name matches, then Spotify's.
         let words: Vec<String> = crate::library::fold(&query)
@@ -194,8 +225,16 @@ impl LibraryWindow {
                 picture: info.cover,
                 round: false,
                 title: info.title,
-                subtitle: crate::tr!("Sul computer · {}", "On this computer · {}", info.artist)
-                    .into(),
+                subtitle: crate::tr!(
+                    "Sul computer · {}",
+                    "On this computer · {}",
+                    "No computador · {}",
+                    "Sur l'ordinateur · {}",
+                    "Auf diesem Computer · {}",
+                    "En el ordenador · {}",
+                    info.artist
+                )
+                .into(),
                 action: Action::Play(local_paths.clone(), i),
             });
         }
@@ -253,14 +292,14 @@ impl LibraryWindow {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
+                                .one_line()
                                 .child(title),
                         )
                         .child(
                             div()
                                 .text_size(px(12.))
                                 .text_color(theme.muted)
-                                .truncate()
+                                .one_line()
                                 .child(subtitle),
                         ),
                 )
@@ -290,11 +329,15 @@ impl LibraryWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .one_line()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(crate::tr!(
                         "Tutti i risultati per «{query}»",
-                        "All results for “{query}”"
+                        "All results for “{query}”",
+                        "Todos os resultados para “{query}”",
+                        "Tous les résultats pour « {query} »",
+                        "Alle Ergebnisse für „{query}“",
+                        "Todos los resultados de «{query}»"
                     )),
             )
             .child(div().text_size(px(11.)).child(crate::i18n::t("Invio")))
