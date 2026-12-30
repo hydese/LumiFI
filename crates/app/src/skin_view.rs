@@ -516,7 +516,7 @@ impl MiniPlayer {
             .cursor_pointer()
             .when_some(button.background, |d, bg| d.bg(bg))
             .when_some(button.background_hover, |d, bg| d.hover(|d| d.bg(bg)))
-            .children(base.map(&picture))
+            .children(base.map(picture))
             .children(button.image_hover.as_ref().map(|path| {
                 picture(path)
                     .opacity(0.)

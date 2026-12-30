@@ -714,159 +714,6 @@ fn make(bytes: &[u8]) -> anyhow::Result<RgbaImage> {
     Ok(soft)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_strength_of_the_players_can_be_drawn() {
-        for level in 0..=3 {
-            let drawn = edge_drawn(0.5, edge_level(level));
-            assert!((0.0..1.0).contains(&drawn));
-            for layer in edge_layers(gpui::rgb(0xff0000), drawn, 0.4, 0.6, false) {
-                assert!(
-                    (0.0..1.0).contains(&layer.alpha),
-                    "{level}: {}",
-                    layer.alpha
-                );
-            }
-        }
-        assert!(edge_drawn(0.5, edge_level(1)) < edge_drawn(0.5, edge_level(2)));
-        assert!(edge_drawn(0.5, edge_level(2)) < edge_drawn(0.5, edge_level(3)));
-    }
-
-    #[test]
-    fn the_glow_covers_the_top_and_fades_down() {
-        let mut png = Vec::new();
-        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
-            64,
-            64,
-            image::Rgb([200, 40, 180]),
-        ))
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .unwrap();
-        let glow = make(&png).unwrap();
-        assert_eq!(glow.dimensions(), (WIDTH, HEIGHT));
-        // Full across the top, edge to edge; nothing at the bottom.
-        assert!(glow.get_pixel(0, 0)[3] > 240);
-        assert!(glow.get_pixel(WIDTH - 1, 0)[3] > 240);
-        assert_eq!(glow.get_pixel(WIDTH / 2, HEIGHT - 1)[3], 0);
-    }
-
-    fn cover(colour: [u8; 3]) -> Vec<u8> {
-        let mut png = Vec::new();
-        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 32, image::Rgb(colour)))
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        png
-    }
-
-    #[test]
-    fn small_vivid_marks_win_over_white() {
-        // White cover with a pink mark on the left and a blue one on the right.
-        let mut picture = image::RgbImage::from_pixel(60, 60, image::Rgb([245, 245, 245]));
-        for y in 20..32 {
-            for x in 4..14 {
-                picture.put_pixel(x, y, image::Rgb([240, 60, 160]));
-            }
-            for x in 46..56 {
-                picture.put_pixel(x, y, image::Rgb([40, 150, 240]));
-            }
-        }
-        let mut png = Vec::new();
-        image::DynamicImage::ImageRgb8(picture)
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        let glow = make(&png).unwrap();
-        let Rgba([lr, lg, lb, la]) = *glow.get_pixel(0, 0);
-        let Rgba([rr, rg, rb, _]) = *glow.get_pixel(WIDTH - 1, 0);
-        // One side pink (red and blue over green), the other blue.
-        let pinkish = (lr > lg && lb > lg) || (rr > rg && rb > rg);
-        let bluish = (lb > lr && lb > lg) || (rb > rr && rb > rg);
-        assert!(pinkish && bluish, "{:?} {:?}", (lr, lg, lb), (rr, rg, rb));
-        assert!(la > 200, "a vivid cover gives the full wash");
-    }
-
-    #[test]
-    fn white_text_stays_readable_on_any_cover() {
-        // Light grey and bright yellow covers are the hard ones.
-        let ground = to_linear(0x16);
-        for colour in [
-            [200, 200, 200],
-            [250, 240, 40],
-            [255, 255, 255],
-            [20, 20, 20],
-        ] {
-            let glow = make(&cover(colour)).unwrap();
-            let Rgba([r, g, b, a]) = *glow.get_pixel(WIDTH / 2, 0);
-            let y = 0.2126 * to_linear(r) + 0.7152 * to_linear(g) + 0.0722 * to_linear(b);
-            // Drawn at the strongest setting over the dark theme's ground.
-            let alpha = a as f32 / 255.0 * strength(3, true);
-            let under = y * alpha + ground * (1.0 - alpha);
-            let contrast = 1.05 / (under + 0.05);
-            assert!(contrast >= 4.5, "{colour:?}: contrast {contrast}");
-            if colour == [20, 20, 20] {
-                assert!(a < 120, "a dark grey cover gives only a hint ({a})");
-            }
-        }
-    }
-
-    #[test]
-    fn white_counts_as_a_colour() {
-        let tones =
-            |picture: image::RgbImage| vivid_colours(&image::DynamicImage::ImageRgb8(picture));
-        let plain =
-            |colour: [u8; 3]| tones(image::RgbImage::from_pixel(48, 48, image::Rgb(colour)));
-        assert_eq!(plain([255, 255, 255]), vec![Tone::White]);
-        // Mostly white with a big dark figure (a photo on white): still white.
-        let mut photo = image::RgbImage::from_pixel(48, 48, image::Rgb([250, 250, 250]));
-        for y in 8..48 {
-            for x in 14..34 {
-                photo.put_pixel(x, y, image::Rgb([30, 28, 26]));
-            }
-        }
-        assert_eq!(
-            vivid_colours(&image::DynamicImage::ImageRgb8(photo)),
-            vec![Tone::White]
-        );
-        assert_eq!(plain([210, 210, 205]), vec![Tone::White]);
-        // A dark photo with some white and yellow writing: the yellow alone.
-        let mut photo = image::RgbImage::from_pixel(48, 48, image::Rgb([25, 25, 25]));
-        for y in 0..16 {
-            for x in 0..48 {
-                photo.put_pixel(x, y, image::Rgb([245, 245, 245]));
-            }
-        }
-        for y in 40..46 {
-            for x in 4..30 {
-                photo.put_pixel(x, y, image::Rgb([240, 200, 20]));
-            }
-        }
-        assert!(
-            matches!(tones(photo)[..], [Tone::Hue(_)]),
-            "white should not share a cover that is mostly not white"
-        );
-        assert!(plain([20, 20, 20]).is_empty());
-        assert!(plain([120, 120, 120]).is_empty());
-        assert!(matches!(plain([250, 240, 40])[..], [Tone::Hue(_)]));
-        // A white cover with a small red mark: both, one on each side.
-        let mut picture = image::RgbImage::from_pixel(60, 60, image::Rgb([245, 245, 245]));
-        for y in 0..6 {
-            for x in 0..12 {
-                picture.put_pixel(x, y, image::Rgb([230, 30, 40]));
-            }
-        }
-        let found = tones(picture);
-        assert!(
-            matches!(
-                found[..],
-                [Tone::Hue(_), Tone::White] | [Tone::White, Tone::Hue(_)]
-            ),
-            "{found:?}"
-        );
-    }
-}
-
 /// A small glow picture stretched to `width` × `height` screen pixels, smoothly, then each
 /// pixel rounded up or down at random in proportion (dithering), so a slow, dark fade shows
 /// neither steps nor blotches.
@@ -1089,5 +936,158 @@ impl FadeCache {
             let _ = window.drop_image(old);
         }
         Some(picture)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_strength_of_the_players_can_be_drawn() {
+        for level in 0..=3 {
+            let drawn = edge_drawn(0.5, edge_level(level));
+            assert!((0.0..1.0).contains(&drawn));
+            for layer in edge_layers(gpui::rgb(0xff0000), drawn, 0.4, 0.6, false) {
+                assert!(
+                    (0.0..1.0).contains(&layer.alpha),
+                    "{level}: {}",
+                    layer.alpha
+                );
+            }
+        }
+        assert!(edge_drawn(0.5, edge_level(1)) < edge_drawn(0.5, edge_level(2)));
+        assert!(edge_drawn(0.5, edge_level(2)) < edge_drawn(0.5, edge_level(3)));
+    }
+
+    #[test]
+    fn the_glow_covers_the_top_and_fades_down() {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            64,
+            64,
+            image::Rgb([200, 40, 180]),
+        ))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+        let glow = make(&png).unwrap();
+        assert_eq!(glow.dimensions(), (WIDTH, HEIGHT));
+        // Full across the top, edge to edge; nothing at the bottom.
+        assert!(glow.get_pixel(0, 0)[3] > 240);
+        assert!(glow.get_pixel(WIDTH - 1, 0)[3] > 240);
+        assert_eq!(glow.get_pixel(WIDTH / 2, HEIGHT - 1)[3], 0);
+    }
+
+    fn cover(colour: [u8; 3]) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 32, image::Rgb(colour)))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn small_vivid_marks_win_over_white() {
+        // White cover with a pink mark on the left and a blue one on the right.
+        let mut picture = image::RgbImage::from_pixel(60, 60, image::Rgb([245, 245, 245]));
+        for y in 20..32 {
+            for x in 4..14 {
+                picture.put_pixel(x, y, image::Rgb([240, 60, 160]));
+            }
+            for x in 46..56 {
+                picture.put_pixel(x, y, image::Rgb([40, 150, 240]));
+            }
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(picture)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let glow = make(&png).unwrap();
+        let Rgba([lr, lg, lb, la]) = *glow.get_pixel(0, 0);
+        let Rgba([rr, rg, rb, _]) = *glow.get_pixel(WIDTH - 1, 0);
+        // One side pink (red and blue over green), the other blue.
+        let pinkish = (lr > lg && lb > lg) || (rr > rg && rb > rg);
+        let bluish = (lb > lr && lb > lg) || (rb > rr && rb > rg);
+        assert!(pinkish && bluish, "{:?} {:?}", (lr, lg, lb), (rr, rg, rb));
+        assert!(la > 200, "a vivid cover gives the full wash");
+    }
+
+    #[test]
+    fn white_text_stays_readable_on_any_cover() {
+        // Light grey and bright yellow covers are the hard ones.
+        let ground = to_linear(0x16);
+        for colour in [
+            [200, 200, 200],
+            [250, 240, 40],
+            [255, 255, 255],
+            [20, 20, 20],
+        ] {
+            let glow = make(&cover(colour)).unwrap();
+            let Rgba([r, g, b, a]) = *glow.get_pixel(WIDTH / 2, 0);
+            let y = 0.2126 * to_linear(r) + 0.7152 * to_linear(g) + 0.0722 * to_linear(b);
+            // Drawn at the strongest setting over the dark theme's ground.
+            let alpha = a as f32 / 255.0 * strength(3, true);
+            let under = y * alpha + ground * (1.0 - alpha);
+            let contrast = 1.05 / (under + 0.05);
+            assert!(contrast >= 4.5, "{colour:?}: contrast {contrast}");
+            if colour == [20, 20, 20] {
+                assert!(a < 120, "a dark grey cover gives only a hint ({a})");
+            }
+        }
+    }
+
+    #[test]
+    fn white_counts_as_a_colour() {
+        let tones =
+            |picture: image::RgbImage| vivid_colours(&image::DynamicImage::ImageRgb8(picture));
+        let plain =
+            |colour: [u8; 3]| tones(image::RgbImage::from_pixel(48, 48, image::Rgb(colour)));
+        assert_eq!(plain([255, 255, 255]), vec![Tone::White]);
+        // Mostly white with a big dark figure (a photo on white): still white.
+        let mut photo = image::RgbImage::from_pixel(48, 48, image::Rgb([250, 250, 250]));
+        for y in 8..48 {
+            for x in 14..34 {
+                photo.put_pixel(x, y, image::Rgb([30, 28, 26]));
+            }
+        }
+        assert_eq!(
+            vivid_colours(&image::DynamicImage::ImageRgb8(photo)),
+            vec![Tone::White]
+        );
+        assert_eq!(plain([210, 210, 205]), vec![Tone::White]);
+        // A dark photo with some white and yellow writing: the yellow alone.
+        let mut photo = image::RgbImage::from_pixel(48, 48, image::Rgb([25, 25, 25]));
+        for y in 0..16 {
+            for x in 0..48 {
+                photo.put_pixel(x, y, image::Rgb([245, 245, 245]));
+            }
+        }
+        for y in 40..46 {
+            for x in 4..30 {
+                photo.put_pixel(x, y, image::Rgb([240, 200, 20]));
+            }
+        }
+        assert!(
+            matches!(tones(photo)[..], [Tone::Hue(_)]),
+            "white should not share a cover that is mostly not white"
+        );
+        assert!(plain([20, 20, 20]).is_empty());
+        assert!(plain([120, 120, 120]).is_empty());
+        assert!(matches!(plain([250, 240, 40])[..], [Tone::Hue(_)]));
+        // A white cover with a small red mark: both, one on each side.
+        let mut picture = image::RgbImage::from_pixel(60, 60, image::Rgb([245, 245, 245]));
+        for y in 0..6 {
+            for x in 0..12 {
+                picture.put_pixel(x, y, image::Rgb([230, 30, 40]));
+            }
+        }
+        let found = tones(picture);
+        assert!(
+            matches!(
+                found[..],
+                [Tone::Hue(_), Tone::White] | [Tone::White, Tone::Hue(_)]
+            ),
+            "{found:?}"
+        );
     }
 }
